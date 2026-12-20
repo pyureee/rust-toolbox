@@ -2067,7 +2067,8 @@ impl Lotus {
             .as_str()
             .filter(|last| st.config.effects.iter().any(|e| e.key == *last))
             .map(str::to_owned);
-        st.engine.armed = saved["armed"] == true;
+        st.engine.armed = saved["armed"] == true
+            || (st.config.enabled && st.config.raw["startOnLogin"] == true);
         st.current_zone = js_int(&self.model.me.snapshot()["zone"]);
         self.boot(st);
     }

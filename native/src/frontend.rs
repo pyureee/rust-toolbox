@@ -1,5 +1,6 @@
 //! UI-independent controller. GPUI and tests use this same engine owner.
 mod macro_settings;
+pub mod saved_features;
 pub mod block_settings;
 use crate::{
     camera::CameraStore,
@@ -883,12 +884,33 @@ impl Controller {
         self.touch();
         Ok(())
     }
+    /// Saved preferences are independent of profile loading and live session state.
+    pub fn module_settings_dir(&self) -> PathBuf {
+        self.root.join("modules")
+    }
+
     pub fn toggle_module(&mut self, id: &str) -> Result<()> {
+        self.change_module(id, None)
+    }
+    pub fn set_module_enabled(&mut self, id: &str, on: bool) -> Result<()> {
+        self.change_module(id, Some(on))
+    }
+    fn change_module(&mut self, id: &str, requested: Option<bool>) -> Result<()> {
         self.stopped()?;
         let _lock = crate::desktop::lock(&self.root)?;
         let mut profile = Profile::load(&self.root)?;
-        crate::desktop::toggle(&mut profile, id)?;
-        crate::desktop::write_json(&self.root.join("profile.json"), &profile)?;
+        let loaded = profile.modules.iter().find(|m| m.id == id)
+            .context("Module is not installed")?.enabled;
+        let on = requested.unwrap_or_else(|| {
+            let flags = saved_features::read(&self.module_settings_dir());
+            !flags.get(id).map_or(loaded, |flag| flag.effective(loaded))
+        });
+        if loaded != on {
+            crate::desktop::toggle(&mut profile, id)?;
+        } else {
+            profile.ensure_startable()?;
+        }
+        saved_features::commit(&self.root, &profile, id, on)?;
         self.replace_profile(profile);
         self.last_change = None;
         self.refresh_startup_blocker();

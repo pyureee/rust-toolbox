@@ -162,7 +162,9 @@ impl ModIndex {
     }
 }
 
+mod saved_features;
 pub struct Launcher {
+    saved_features: saved_features::Flags,
     controller: Arc<Mutex<Controller>>,
     state: ViewState,
     ping_ms: Option<u64>,
@@ -258,6 +260,8 @@ impl Launcher {
                 view.save_fast_connect_target(cx);
             }
         }).detach();
+        let modules_dir = controller.module_settings_dir();
+        let saved_features = saved_features::read(&modules_dir);
         let controller = Arc::new(Mutex::new(controller));
         let filter = cx.new(|cx| text_field::TextField::new("Search mods", cx));
         cx.subscribe(&filter, |view, _, event, cx| {
@@ -515,7 +519,27 @@ impl Launcher {
             }
         })
         .detach();
+        // Read only on My Mods, off the UI thread and outside the engine lock.
+        cx.spawn(async move |view, cx| {
+            loop {
+                let Ok(visible) = view.update(cx, |v, _| v.tab == Tab::Mods && !v.hidden) else { break };
+                if visible {
+                    let dir = modules_dir.clone();
+                    let flags = cx.background_executor().spawn(async move {
+                        saved_features::read(&dir)
+                    }).await;
+                    if view.update(cx, |v, cx| {
+                        if !v.busy && v.saved_features != flags {
+                            v.saved_features = flags;
+                            cx.notify();
+                        }
+                    }).is_err() { break; }
+                }
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+            }
+        }).detach();
         let mut view = Self {
+            saved_features,
             controller,
             state,
             filter,
@@ -681,19 +705,24 @@ impl Launcher {
         }
         self.busy = true;
         let controller = self.controller.clone();
+        let refresh_flags = self.tab == Tab::Mods;
         cx.notify();
         cx.spawn(async move |view, cx| {
-            let state = cx
+            let (state, flags) = cx
                 .background_executor()
                 .spawn(async move {
                     let mut controller = controller.lock().unwrap();
                     if let Err(error) = operation(&mut controller) {
                         controller.note("ERR", format!("{error:#}"));
                     }
-                    controller.snapshot()
+                    let flags = refresh_flags.then(|| saved_features::read(&controller.module_settings_dir()));
+                    (controller.snapshot(), flags)
                 })
                 .await;
             let _ = view.update(cx, |view, cx| {
+                if let Some(flags) = flags {
+                    view.saved_features = flags;
+                }
                 view.busy = false;
                 let was_running = view.state.engine.is_some();
                 if was_running && state.engine.is_none() {

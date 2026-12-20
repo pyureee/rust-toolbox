@@ -76,10 +76,13 @@ pub fn settings_path(root: &Path, id: &str) -> Result<PathBuf> {
     Ok(root.join("modules").join(id).join(name))
 }
 pub fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
+    write_bytes(path, &serde_json::to_vec_pretty(value)?)
+}
+pub(crate) fn write_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
     let parent = path.parent().context("Missing profile directory")?;
     fs::create_dir_all(parent)?;
     let mut staged = tempfile::NamedTempFile::new_in(parent)?;
-    staged.write_all(&serde_json::to_vec_pretty(value)?)?;
+    staged.write_all(bytes)?;
     staged.as_file().sync_all()?;
     staged.persist(path).context("Saving native desktop data")?;
     Ok(())

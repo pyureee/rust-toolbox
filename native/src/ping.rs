@@ -44,6 +44,20 @@ pub struct Ping {
     runtime: Runtime,
     owner: Owner,
 }
+#[test]
+fn game_ping_defaults_on_but_respects_opt_out() {
+    assert!(use_game_ping(&json!({})));
+    assert!(!use_game_ping(&json!({"usingVPN": false})));
+    for raw in [
+        include_str!("../../release/modules/ping/config.json"),
+        include_str!("../../release/modules/ping-remover-legacy/config.json"),
+    ] {
+        assert_eq!(serde_json::from_str::<Value>(raw).unwrap()["usingVPN"], true);
+    }
+}
+fn use_game_ping(config: &Value) -> bool {
+    config.get("usingVPN").is_none_or(crate::settings::truthy)
+}
 impl Ping {
     #[cfg(test)]
     pub fn prediction_fixture(
@@ -153,7 +167,7 @@ impl Ping {
         let max_size = crate::js_number::number(&config["maxPingCacheSize"]);
         let max_jitter = crate::js_number::number(&config["maxAcceptedJitter"]);
         let fake_ping = config["fakePing"] != false;
-        let using_vpn = crate::settings::truthy(&config["usingVPN"]);
+        let using_vpn = use_game_ping(&config);
         let renew_delay = crate::js_number::timeout(crate::js_number::number(&config["pingRenewTimer"]));
 
         self.max_ping_cache_size_bits.store(max_size.to_bits(), Ordering::Release);
@@ -385,7 +399,7 @@ pub(crate) fn install(
     let max_ping_cache_size = crate::js_number::number(&config["maxPingCacheSize"]);
     let max_accepted_jitter = crate::js_number::number(&config["maxAcceptedJitter"]);
     let fake_ping = config["fakePing"] != false;
-    let using_vpn = crate::settings::truthy(&config["usingVPN"]);
+    let using_vpn = use_game_ping(&config);
     let ping = Arc::new(Ping {
         state: Mutex::new(State {
             samples: vec![],

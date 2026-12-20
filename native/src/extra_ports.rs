@@ -680,7 +680,9 @@ pub(crate) fn install(
                 .model
                 .clone()
                 .context("Barsetrum requires native game state")?;
-            let enabled = Arc::new(AtomicBool::new(false));
+            let enabled = Arc::new(AtomicBool::new(
+                crate::frontend::saved_features::setting(&root.join("modules"), id).unwrap_or(false),
+            ));
             let gate = enabled.clone();
             runtime.register_command(owner, &["barsetrum"], move |_, dispatch, args| {
                 if args.first().is_none_or(String::is_empty) {

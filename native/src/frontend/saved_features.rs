@@ -1,0 +1,245 @@
+use serde_json::Value;
+use std::{collections::BTreeMap, path::Path};
+
+pub type Flags = BTreeMap<&'static str, Flag>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Flag {
+    On,
+    Off,
+    Unknown,
+}
+
+impl Flag {
+    pub fn effective(self, loaded: bool) -> bool {
+        loaded && self != Self::Off
+    }
+}
+// Only include known feature switches. A command-only tool or a module
+// with separate modes has no single saved on/off value.
+const IDS: &[&str] = &[
+    "afker",
+    "auto-banker",
+    "auto-boss-cards",
+    "auto-cutscene",
+    "auto-pet",
+    "auto-pot",
+    "auto-vanguard",
+    "auto-wine",
+    "barsetrum.js",
+    "broker-watcher",
+    "justspamf",
+    "lotus-cycle",
+    "macro-maker",
+    "ngsp_100",
+    "no-more-motes",
+    "ping-remover-legacy",
+    "resistance-tracker",
+    "salt-remover",
+    "tera-guide",
+    "translate-chat",
+];
+
+use anyhow::{ensure, Context, Result};
+fn path(dir: &Path, id: &str) -> std::path::PathBuf {
+    dir.join(id).join(match id {
+        "broker-watcher" | "no-more-motes" => "settings.json",
+        _ => "config.json",
+    })
+}
+fn key(id: &str) -> &'static str {
+    if id == "auto-cutscene" {
+        "enable"
+    } else {
+        "enabled"
+    }
+}
+fn parse(raw: &[u8]) -> Result<Value> {
+    Ok(serde_json::from_slice(
+        raw.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(raw),
+    )?)
+}
+fn decode(id: &str, raw: &[u8]) -> Option<bool> {
+    let doc = parse(raw).ok()?;
+    doc.get("data").unwrap_or(&doc).get(key(id))?.as_bool()
+}
+fn load(file: &Path, id: &str) -> std::io::Result<Vec<u8>> {
+    match std::fs::read(file) {
+        Err(e) if id == "barsetrum.js" && e.kind() == std::io::ErrorKind::NotFound => {
+            Ok(br#"{"enabled":false}"#.to_vec())
+        }
+        result => result,
+    }
+}
+pub(crate) fn setting(dir: &Path, id: &str) -> Option<bool> {
+    load(&path(dir, id), id)
+        .ok()
+        .and_then(|raw| decode(id, &raw))
+}
+pub fn read(dir: &Path) -> Flags {
+    IDS.iter()
+        .map(|&id| {
+            let flag = match setting(dir, id) {
+                Some(true) => Flag::On,
+                Some(false) => Flag::Off,
+                None => Flag::Unknown,
+            };
+            (id, flag)
+        })
+        .collect()
+}
+
+// Only change the selected mod. Dependency loading must not opt the user
+// into a different mod's automatic behavior.
+pub(super) fn commit(
+    root: &Path,
+    profile: &crate::profile::Profile,
+    id: &str,
+    on: bool,
+) -> Result<()> {
+    let save_profile = || crate::desktop::write_json(&root.join("profile.json"), profile);
+    if !IDS.contains(&id) {
+        return save_profile();
+    }
+    let file = path(&root.join("modules"), id);
+    let raw = load(&file, id).with_context(|| format!("Read {}", file.display()))?;
+    let mut doc = parse(&raw).with_context(|| format!("Invalid {}", file.display()))?;
+    let data = if doc.get("data").is_some() {
+        &mut doc["data"]
+    } else {
+        &mut doc
+    };
+    ensure!(
+        data[key(id)].is_boolean(),
+        "Missing or invalid {} in {}",
+        key(id),
+        file.display()
+    );
+    data[key(id)] = Value::Bool(on);
+    if id == "lotus-cycle" {
+        data["startOnLogin"] = Value::Bool(on);
+    }
+    crate::desktop::write_json(&file, &doc)?;
+    if let Err(error) = save_profile() {
+        crate::desktop::write_bytes(&file, &raw).with_context(|| {
+            format!(
+                "Profile save failed ({error:#}) and could not restore {}",
+                file.display()
+            )
+        })?;
+        return Err(error);
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn packaged_switches_round_trip() {
+        use crate::{frontend::Controller, profile::Profile};
+        let release = Path::new(env!("CARGO_MANIFEST_DIR")).join("../release");
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let dir = root.join("modules");
+        for file in [
+            "profile.json",
+            "camera-control.json",
+            "module-catalog.json",
+            "desktop-ui.json",
+        ] {
+            std::fs::copy(release.join("defaults").join(file), root.join(file)).unwrap();
+        }
+        for &id in IDS {
+            let file = path(&dir, id);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            if id != "barsetrum.js" {
+                std::fs::copy(path(&release.join("modules"), id), file).unwrap();
+            }
+        }
+        #[cfg(not(feature = "shinra-preview"))]
+        {
+            // The release ships with the meter, but the standalone library can omit it.
+            let mut profile = Profile::load(root).unwrap();
+            profile
+                .modules
+                .iter_mut()
+                .find(|m| m.id == "shinra-meter-asura")
+                .unwrap()
+                .enabled = false;
+            crate::desktop::write_json(&root.join("profile.json"), &profile).unwrap();
+        }
+        let original = std::fs::read(root.join("profile.json")).unwrap();
+        for &id in IDS {
+            std::fs::write(root.join("profile.json"), &original).unwrap();
+            let mut ui = Controller::open(root).unwrap();
+            if id == "ngsp_100" {
+                assert!(ui.set_module_enabled(id, true).is_err());
+                ui.set_module_enabled("ping-remover-legacy", false).unwrap();
+            }
+            let file = path(&dir, id);
+            let mut expected = parse(&load(&file, id).unwrap()).unwrap();
+            for on in [true, false, true] {
+                ui.set_module_enabled(id, on).unwrap();
+                let profile = Profile::load(root).unwrap();
+                assert_eq!(
+                    profile.modules.iter().find(|m| m.id == id).unwrap().enabled,
+                    on,
+                    "{id}"
+                );
+                assert_eq!(setting(&dir, id), Some(on), "{id}");
+                if expected.get("data").is_some() {
+                    expected["data"][key(id)] = Value::Bool(on);
+                } else {
+                    expected[key(id)] = Value::Bool(on);
+                }
+                if id == "lotus-cycle" {
+                    expected["startOnLogin"] = Value::Bool(on);
+                }
+                assert_eq!(
+                    parse(&std::fs::read(&file).unwrap()).unwrap(),
+                    expected,
+                    "{id}"
+                );
+            }
+        }
+        let mut ui = Controller::open(root).unwrap();
+        let file = path(&dir, "lotus-cycle");
+        std::fs::write(&file, b"invalid").unwrap();
+        let before = std::fs::read(root.join("profile.json")).unwrap();
+        assert!(ui.set_module_enabled("lotus-cycle", false).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"invalid");
+        assert_eq!(std::fs::read(root.join("profile.json")).unwrap(), before);
+    }
+    #[test]
+    fn failed_profile_save_restores_feature() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = crate::profile::Profile::load(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../release/defaults"),
+        )
+        .unwrap();
+        let file = path(&root.path().join("modules"), "lotus-cycle");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::create_dir(root.path().join("profile.json")).unwrap();
+        let original = br#"{"enabled": false, "custom":42}"#;
+        std::fs::write(&file, original).unwrap();
+        assert!(commit(root.path(), &profile, "lotus-cycle", true).is_err());
+        assert_eq!(std::fs::read(file).unwrap(), original);
+    }
+    #[test]
+    fn saved_switches() {
+        assert_eq!(
+            decode(
+                "lotus-cycle",
+                br#"{"enabled":false,"fastTransition":{"enabled":true}}"#
+            ),
+            Some(false)
+        );
+        assert_eq!(
+            decode("auto-pet", br#"{"version":2,"data":{"enabled":true}}"#),
+            Some(true)
+        );
+        assert_eq!(decode("auto-cutscene", br#"{"enable":true}"#), Some(true));
+        assert_eq!(decode("auto-pot", b"{}"), None);
+        assert_eq!(decode("auto-pot", b"invalid"), None);
+    }
+}

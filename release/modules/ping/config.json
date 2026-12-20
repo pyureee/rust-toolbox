@@ -2,6 +2,6 @@
     "pingRenewTimer":  150,
     "maxPingCacheSize":  25,
     "maxAcceptedJitter":  300,
-    "usingVPN":  false,
+    "usingVPN":  true,
     "fakePing":  false
 }

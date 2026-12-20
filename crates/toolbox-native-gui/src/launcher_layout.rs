@@ -358,7 +358,7 @@ fn hero_stat(label: &'static str, value: impl IntoElement, p: Palette) -> gpui::
 fn tag_chip(tag: &'static str, p: Palette) -> gpui::Div {
     let (fill, ink) = match tag {
         "Preview" => (tint_alpha(p.accent(), 0.16), p.accent()),
-        "Port pending" => (tint_alpha(p.warn(), 0.14), p.warn()),
+        "Check config" | "Port pending" => (tint_alpha(p.warn(), 0.14), p.warn()),
         _ => (tint_alpha(p.muted(), 0.13), p.muted()),
     };
     div()
@@ -1598,7 +1598,9 @@ impl Launcher {
             .map(|d| d.author.clone())
             .filter(|author| !author.is_empty())
             .unwrap_or_else(|| "—".to_owned());
-        let dim = |d: gpui::Div| d.when(!module.enabled, |d| d.opacity(0.62));
+        let flag = self.saved_features.get(id.as_str());
+        let active = flag.map_or(module.enabled, |f| f.effective(module.enabled));
+        let dim = |d: gpui::Div| d.when(!active, |d| d.opacity(0.62));
         let info = div()
             .id(SharedString::from(format!("expand-{id}")))
             .flex_1()
@@ -1621,7 +1623,10 @@ impl Launcher {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(name),
                     )
-                    .when_some(tag, |d, tag| d.child(tag_chip(tag, p))),
+                    .when_some(tag, |d, tag| d.child(tag_chip(tag, p)))
+                    .when(flag == Some(&saved_features::Flag::Unknown), |d| {
+                        d.child(tag_chip("Check config", p))
+                    }),
             )
             .child(
                 dim(div().w(px(MOD_VERSION_WIDTH)).flex_shrink_0())
@@ -1676,10 +1681,10 @@ impl Launcher {
                         .justify_end()
                         .text_size(px(11.5))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(if module.enabled { p.accent() } else { p.faint() }))
-                        .child(if module.enabled { "On" } else { "Off" }),
+                        .text_color(rgb(if active { p.accent() } else { p.faint() }))
+                        .child(if active { "On" } else { "Off" }),
                 )
-                .child(switch_track(p, module.enabled, false))
+                .child(switch_track(p, active, false))
                 .when(locked, |d| d.opacity(0.45).cursor_default())
                 .when(!locked, |d| d.cursor_pointer().hover(move |s| s.bg(tint_alpha(p.ink(), 0.06))))
                 .on_click(cx.listener(move |view, _, _, cx| {
@@ -1690,7 +1695,7 @@ impl Launcher {
                         return;
                     }
                     let id = toggle_id.clone();
-                    view.perform(move |controller| controller.toggle_module(&id), cx);
+                    view.perform(move |controller| controller.set_module_enabled(&id, !active), cx);
                 }))
                 .into_any_element()
         };
@@ -1823,6 +1828,9 @@ impl Launcher {
                     .text_color(rgb(p.muted()))
                     .child(div().h(px(1.)).bg(tint_alpha(p.ink(), 0.07)))
                     .when_some(reason, |d, reason| d.child(reason))
+                    .when_some(self.saved_features.get(id.as_str()), |d, flag| {
+                        d.child(saved_features::explanation(flag, module.enabled))
+                    })
                     .when(disabled, |d| d.child("Stop Toolbox to turn this mod on/off or remove it. Settings edit live."))
                     .child(buttons),
             );
