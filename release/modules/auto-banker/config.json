@@ -1,0 +1,24 @@
+{
+  "version": 3.0,
+  "data": {
+    "blacklist": {
+      "80095": true,
+      "88819": true,
+      "88870": true,
+      "88874": true,
+      "88877": true,
+      "88882": true,
+      "89097": true,
+      "89660": true,
+      "90842": true,
+      "90874": true,
+      "90922": true,
+      "205119": true,
+      "206975": true,
+      "282012": true,
+      "960156": true
+    },
+    "delay": 150,
+    "enabled": true
+  }
+}

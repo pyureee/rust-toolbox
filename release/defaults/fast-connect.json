@@ -1,0 +1,9 @@
+{
+    "enabled":  true,
+    "targetRttMs":  0,
+    "maxAttempts":  20,
+    "settleMs":  600,
+    "concurrency":  3,
+    "attemptTimeoutMs":  2500,
+    "maxTotalMs":  14000
+}

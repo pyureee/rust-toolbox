@@ -1,0 +1,296 @@
+{
+    "afker":  {
+                  "name":  "AFKer",
+                  "author":  "Owyn",
+                  "version":  "",
+                  "settings":  true
+              },
+    "anti-bodyblock":  {
+                           "name":  "Anti Bodyblock",
+                           "author":  "Fruit",
+                           "version":  "1.0",
+                           "settings":  false
+                       },
+    "anywhere":  {
+                     "name":  "Anywhere",
+                     "author":  "",
+                     "version":  "",
+                     "settings":  false
+                 },
+    "auto-banker":  {
+                        "name":  "Auto Banker",
+                        "author":  "Snug / Prav / Seraph",
+                        "version":  "",
+                        "settings":  true
+                    },
+    "auto-boss-cards":  {
+                            "name":  "Auto Boss Cards",
+                            "author":  "Vampic",
+                            "version":  "1.6.30-sheet.1",
+                            "settings":  true
+                        },
+    "auto-cutscene":  {
+                          "name":  "auto-cutscene",
+                          "author":  "Tsunpot/Baldera-Mods",
+                          "version":  "",
+                          "settings":  true
+                      },
+    "auto-loot":  {
+                      "name":  "Auto Loot",
+                      "author":  "",
+                      "version":  "",
+                      "settings":  true
+                  },
+    "auto-negotiate":  {
+                           "name":  "auto negotiate",
+                           "author":  "Midoriykawa",
+                           "version":  "",
+                           "settings":  false
+                       },
+    "auto-pet":  {
+                     "name":  "Auto Pet",
+                     "author":  "HSDN / PsykoDev",
+                     "version":  "",
+                     "settings":  true
+                 },
+    "auto-pot":  {
+                     "name":  "AutoPOT",
+                     "author":  "Fukki",
+                     "version":  "Kappa :v",
+                     "settings":  true
+                 },
+    "auto-vanguard":  {
+                          "name":  "auto-vanguard",
+                          "author":  "seraphinush . baldera-mods",
+                          "version":  "3.00.1a.v110.02",
+                          "settings":  true
+                      },
+    "auto-wine":  {
+                      "name":  "Auto Wine",
+                      "author":  "Rust Toolbox contributor",
+                      "version":  "1.2.0",
+                      "settings":  true
+                  },
+    "backstabs-manager":  {
+                              "name":  "Backstabs Manager",
+                              "author":  "SaltyMonkey",
+                              "version":  "",
+                              "settings":  false
+                          },
+    "barsetrum.js":  {
+                         "name":  "barsetrum.js",
+                         "author":  "",
+                         "version":  "",
+                         "settings":  false
+                     },
+    "battle-notify":  {
+                          "name":  "BattleNotify",
+                          "author":  "Caali / wuaw",
+                          "version":  "1.0",
+                          "settings":  false
+                      },
+    "broker-watcher":  {
+                           "name":  "Broker Watcher",
+                           "author":  "eemj / CEM (native Rust port)",
+                           "version":  "1.0.0",
+                           "settings":  true
+                       },
+    "bugfix":  {
+                   "name":  "Bugfix",
+                   "author":  "Caali / Pinkie Pie",
+                   "version":  "1.0",
+                   "settings":  false
+               },
+    "camera-control":  {
+                           "name":  "Camera Control",
+                           "author":  "Caali",
+                           "version":  "1.0",
+                           "settings":  true
+                       },
+    "card-fusion":  {
+                        "name":  "Card Fusion",
+                        "author":  "",
+                        "version":  "1.4.4",
+                        "settings":  false
+                    },
+    "command":  {
+                    "name":  "Command",
+                    "author":  "Caali",
+                    "version":  "1.1",
+                    "settings":  true
+                },
+    "dynamic-day":  {
+                        "name":  "Dynamic Day",
+                        "author":  "SaltyMonkey",
+                        "version":  "",
+                        "settings":  true
+                    },
+    "external-interface":  {
+                               "name":  "External interface",
+                               "author":  "Foglio",
+                               "version":  "",
+                               "settings":  false
+                           },
+    "fps-utils":  {
+                      "name":  "Fps Utils",
+                      "author":  "Risenio",
+                      "version":  "19",
+                      "settings":  true
+                  },
+    "friendlist-fix":  {
+                           "name":  "friendlist-fix",
+                           "author":  "Regini",
+                           "version":  "1.0",
+                           "settings":  false
+                       },
+    "generic-box-opener-item-user":  {
+                                         "name":  "Generic Box Opener \u0026 Item user",
+                                         "author":  "Owyn",
+                                         "version":  "",
+                                         "settings":  false
+                                     },
+    "instant-everything":  {
+                               "name":  "InstantEverything",
+                               "author":  "Caali / Pinkie Pie / m0py / Snug / beng",
+                               "version":  "1.0",
+                               "settings":  true
+                           },
+    "itemcachelight":  {
+                           "name":  "ItemCacheLight",
+                           "author":  "",
+                           "version":  "",
+                           "settings":  false
+                       },
+    "justspamf":  {
+                      "name":  "JustSpamF",
+                      "author":  "Snug",
+                      "version":  "1.4",
+                      "settings":  true
+                  },
+    "library":  {
+                    "name":  "library",
+                    "author":  "",
+                    "version":  "",
+                    "settings":  false
+                },
+    "lotus-cycle":  {
+                        "name":  "Lotus Cycle",
+                        "author":  "CEM",
+                        "version":  "1.0.8",
+                        "settings":  false
+                    },
+    "macro-maker":  {
+                        "name":  "Macro-Maker",
+                        "author":  "Matt",
+                        "version":  "1.0",
+                        "settings":  true
+                    },
+    "ngsp_100":  {
+                     "name":  "NGSP (patch 100)",
+                     "author":  "",
+                     "version":  "12.0.0",
+                     "settings":  true
+                 },
+    "ninja-skill-effects":  {
+                                "name":  "Ninja Skill Effects",
+                                "author":  "Local",
+                                "version":  "17.0.0",
+                                "settings":  true
+                            },
+    "no-more-delayed-buffs":  {
+                                  "name":  "NoMoreDelayedBuffs",
+                                  "author":  "SaltyMonkey",
+                                  "version":  "",
+                                  "settings":  false
+                              },
+    "no-more-motes":  {
+                          "name":  "No-More-Motes",
+                          "author":  "Snug",
+                          "version":  "1.0",
+                          "settings":  true
+                      },
+    "nomoreinventorylag-master":  {
+                                      "name":  "NoMoreInventoryLag",
+                                      "author":  "",
+                                      "version":  "",
+                                      "settings":  false
+                                  },
+    "packet-logger":  {
+                          "name":  "Packet Logger",
+                          "author":  "Kloct",
+                          "version":  "",
+                          "settings":  false
+                      },
+    "ping":  {
+                 "name":  "ping",
+                 "author":  "",
+                 "version":  "",
+                 "settings":  true
+             },
+    "ping-remover-legacy":  {
+                                "name":  "Ping-Remover (patch 100)",
+                                "author":  "",
+                                "version":  "",
+                                "settings":  true
+                            },
+    "pinger.js":  {
+                      "name":  "pinger.js",
+                      "author":  "",
+                      "version":  "",
+                      "settings":  false
+                  },
+    "resistance-tracker":  {
+                               "name":  "Boss True Resistance",
+                               "author":  "pyu",
+                               "version":  "1.0.0",
+                               "settings":  true
+                           },
+    "salt-remover":  {
+                         "name":  "Salt Remover",
+                         "author":  "SaltyMonkey",
+                         "version":  "",
+                         "settings":  true
+                     },
+    "shinra-meter-asura":  {
+                               "name":  "Shinra Meter Native Preview",
+                               "author":  "Shinra contributors; native port",
+                               "version":  "0.1 preview",
+                               "settings":  true
+                           },
+    "tera-game-state":  {
+                            "name":  "tera-game-state",
+                            "author":  "Caali",
+                            "version":  "1.0",
+                            "settings":  false
+                        },
+    "tera-guide":  {
+                       "name":  "TERA-Guide",
+                       "author":  "HSDN",
+                       "version":  "8/12/2026",
+                       "settings":  true
+                   },
+    "tera-guide-core":  {
+                            "name":  "tera-guide-core",
+                            "author":  "HSDN",
+                            "version":  "",
+                            "settings":  false
+                        },
+    "tera-swear-words":  {
+                             "name":  "Tera Swear/Curse Words",
+                             "author":  "",
+                             "version":  "",
+                             "settings":  false
+                         },
+    "translate-chat":  {
+                           "name":  "translate-chat",
+                           "author":  "Prav",
+                           "version":  "5/1/2022",
+                           "settings":  true
+                       },
+    "yarm":  {
+                 "name":  "Yet Another Relog Mod",
+                 "author":  "Hail",
+                 "version":  "1.0.0",
+                 "settings":  false
+             }
+}

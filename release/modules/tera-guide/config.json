@@ -1,0 +1,575 @@
+{
+    "version":  1.19,
+    "data":  {
+                 "enabled":  false,
+                 "stream":  false,
+                 "lNotice":  false,
+                 "gNotice":  false,
+                 "spawnObject":  true,
+                 "speech":  {
+                                "enabled":  false,
+                                "rate":  2.0,
+                                "volume":  100.0,
+                                "gender":  "female"
+                            },
+                 "cc":  [
+                            "\u003c/font\u003e\u003cfont color=\"#ffff00\"\u003e"
+                        ],
+                 "language":  "auto",
+                 "dungeons":  {
+                                  "2105":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "2800":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "2802":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "2803":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "2804":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "2809":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "2811":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "2813":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "2814":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "2816":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3018":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3020":  {
+                                               "name":  "Sea of Honor",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3023":  {
+                                               "name":  "Akalath Quarantine",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3026":  {
+                                               "name":  "Corrupted Skynest",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3027":  {
+                                               "name":  "Forbidden Arena [Hagufna]",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3030":  {
+                                               "name":  "Commander\u0027s Residence",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3032":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3034":  {
+                                               "name":  "Rampaging RK-9 Kennel",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3036":  {
+                                               "name":  "Sky Cruiser Endeavor (Extreme)",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3037":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3040":  {
+                                               "name":  "Lumikan\u0027s Trial",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3041":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true,
+                                               "name":  "Damned Citadel"
+                                           },
+                                  "3042":  {
+                                               "name":  "Gardan\u0027s Trial",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3043":  {
+                                               "name":  "Harnovog\u0027s Trial",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3044":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3046":  {
+                                               "name":  "Rogash\u0027s Trial",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3047":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true,
+                                               "name":  "Hall of the Argon Queen"
+                                           },
+                                  "3055":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3056":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3101":  {
+                                               "name":  "Gossamer Vault",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3102":  {
+                                               "name":  "Draakon Arena",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3103":  {
+                                               "name":  "Forbidden Arena [Undying Warlord]",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3104":  {
+                                               "name":  "Catalepticon",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3105":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true,
+                                               "name":  "Fusion Laboratory"
+                                           },
+                                  "3106":  {
+                                               "name":  "Killing Grounds",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3107":  {
+                                               "name":  "Corrupted RK-9 Kennel",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3108":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3109":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true,
+                                               "name":  "Ice Throne"
+                                           },
+                                  "3111":  {
+                                               "name":  "The Veil (Darkan)",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3123":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3126":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true,
+                                               "name":  "Corrupted Skynest (Hard)"
+                                           },
+                                  "3147":  {
+                                               "name":  "Hall of the Argon Queen (Hard)",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3201":  {
+                                               "name":  "Gossamer Vault (Hard)",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3202":  {
+                                               "name":  "Draakon Arena (Hard)",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3203":  {
+                                               "name":  "Forbidden Arena [Nightmare Undying Warlord]",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3204":  {
+                                               "name":  "Catalepticon (Hard)",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3205":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true,
+                                               "name":  "Cursed Fusion Laboratory"
+                                           },
+                                  "3206":  {
+                                               "name":  "Crimson Killing Grounds",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3209":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true,
+                                               "name":  "Chaos Ice Throne"
+                                           },
+                                  "3920":  {
+                                               "name":  "Twisted Abyss",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "7011":  {
+                                               "name":  "Shadow of the Gutrends (Guardian)",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "7015":  {
+                                               "name":  "Escape from Balder\u0027s Refuge (Guardian)",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9027":  {
+                                               "name":  "Manaya\u0027s Core (Hard)",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9029":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9034":  {
+                                               "name":  "Exalted Dreadspire",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9044":  {
+                                               "name":  "Bahaar\u0027s Sanctum",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9048":  {
+                                               "name":  "Sanctum of the Fire God",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9050":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true,
+                                               "name":  "Rift\u0027s Edge (Hard)"
+                                           },
+                                  "9053":  {
+                                               "name":  "Kezzel\u0027s Gorge (5-Person)",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9054":  {
+                                               "name":  "Bathysmal Rise (Hard)",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9056":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true,
+                                               "name":  "Timescape (Hard)"
+                                           },
+                                  "9057":  {
+                                               "name":  "Akeron\u0027s Inferno (Hard)",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9059":  {
+                                               "name":  "Forsaken Island",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9066":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true,
+                                               "name":  "Demon\u0027s Wheel"
+                                           },
+                                  "9067":  {
+                                               "name":  "Demokron Factory (Hard)",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9068":  {
+                                               "name":  "Shadow Sanguinary (Hard)",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9070":  {
+                                               "name":  "Manglemire",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9710":  {
+                                               "name":  "Broken Prison",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9716":  {
+                                               "name":  "Sky Cruiser Endeavor",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9720":  {
+                                               "name":  "Antaroth\u0027s Abyss",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9727":  {
+                                               "name":  "Manaya\u0027s Core",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9735":  {
+                                               "name":  "RK-9 Kennel",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9739":  {
+                                               "name":  "Red Refuge",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9750":  {
+                                               "name":  "Rift\u0027s Edge",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9754":  {
+                                               "name":  "Bathysmal Rise",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9756":  {
+                                               "name":  "Timescape",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9757":  {
+                                               "name":  "Akeron\u0027s Inferno",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9759":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true,
+                                               "name":  "Forsaken Island (Hard)"
+                                           },
+                                  "9767":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true,
+                                               "name":  "Demokron Factory"
+                                           },
+                                  "9768":  {
+                                               "name":  "Shadow Sanguinary",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9769":  {
+                                               "name":  "Lilith\u0027s Keep",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9770":  {
+                                               "name":  "Ruinous Manor",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9780":  {
+                                               "name":  "Velik\u0027s Hold (5-Person)",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9781":  {
+                                               "name":  "Velik\u0027s Sanctuary",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9782":  {
+                                               "name":  "Grotto of Lost Souls",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9783":  {
+                                               "name":  "Dark Reach Citadel",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9794":  {
+                                               "name":  "Thaumetal Refinery",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9850":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true,
+                                               "name":  "Withering Dreadspire"
+                                           },
+                                  "9916":  {
+                                               "name":  "Sky Cruiser Endeavor (Hard)",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9920":  {
+                                               "name":  "Antaroth\u0027s Abyss (Hard)",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9935":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true,
+                                               "name":  "RK-9 Kennel (Hard)"
+                                           },
+                                  "9939":  {
+                                               "name":  "Red Refuge (Hard)",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9969":  {
+                                               "verbose":  true,
+                                               "spawnObject":  true,
+                                               "name":  "Lilith\u0027s Keep (Hard)"
+                                           },
+                                  "9970":  {
+                                               "name":  "Ruinous Manor (Hard)",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9980":  {
+                                               "name":  "Velik\u0027s Hold (Hard)",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9981":  {
+                                               "name":  "Velik\u0027s Sanctuary (Hard)",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9982":  {
+                                               "name":  "Grotto of Lost Souls (Hard)",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9983":  {
+                                               "name":  "Dark Reach Citadel (Hard)",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9985":  {
+                                               "name":  "Sanctuary\u0027s Ruins (Hard)",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9994":  {
+                                               "name":  "Thaumetal Refinery (Hard)",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9981_asura":  {
+                                                     "verbose":  true,
+                                                     "spawnObject":  true
+                                                 },
+                                  "9981_vanilla":  {
+                                                       "verbose":  true,
+                                                       "spawnObject":  true
+                                                   },
+                                  "9034_asura":  {
+                                                     "verbose":  true,
+                                                     "spawnObject":  true
+                                                 },
+                                  "9034_vanilla":  {
+                                                       "verbose":  true,
+                                                       "spawnObject":  true
+                                                   },
+                                  "3400":  {
+                                               "name":  "Catalepticon (Easy)",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "3401":  {
+                                               "name":  "Imperator\u0027s Sanctum",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9043":  {
+                                               "name":  "Wonderholme / Ð—Ð°Ð¼Ð¾Ðº Ð§ÑƒÐ´ÐµÑ (Phoenix)",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9156":  {
+                                               "name":  "Timescape (Hard) (Classic+)",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9168":  {
+                                               "name":  "Shadow Sanguinary (Hard) (Classic+)",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9856":  {
+                                               "name":  "Timescape (Classic+)",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           },
+                                  "9868":  {
+                                               "name":  "Shadow Sanguinary (Classic+)",
+                                               "verbose":  true,
+                                               "spawnObject":  true
+                                           }
+                              },
+                 "debug":  {
+                               "chat":  false,
+                               "all":  false,
+                               "s":  false,
+                               "e":  false,
+                               "am":  false,
+                               "ae":  false,
+                               "ab":  false,
+                               "ar":  false,
+                               "ad":  false,
+                               "h":  false,
+                               "ns":  false,
+                               "nd":  false,
+                               "rb":  false,
+                               "re":  false,
+                               "dm":  false,
+                               "qb":  false,
+                               "ap":  false,
+                               "af":  false,
+                               "at":  false
+                           }
+             }
+}

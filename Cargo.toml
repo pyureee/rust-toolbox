@@ -1,0 +1,25 @@
+[workspace]
+resolver = "2"
+exclude = ["native", "meter"]
+members = [
+    "crates/toolbox-core",
+    "crates/toolbox-native-gui",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = "symbols"
+
+# Opt-in meter development builds omit large debug symbols. Shipping builds
+# and the already-installed release are unaffected by this profile.
+[profile.native-preview]
+inherits = "dev"
+opt-level = 1
+debug = 0
+incremental = false

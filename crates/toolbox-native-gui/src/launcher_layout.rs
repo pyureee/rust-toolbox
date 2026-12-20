@@ -1,0 +1,2486 @@
+// Native launcher shell (Direction B "launch deck", 2026-12-19): a thin title
+// bar, a header with the large gear (it spins while running and holds its
+// frame when stopped), status, ping, RAM, Shinra Meter and Start/Stop, then one
+// row with the page tabs and that page's actions, and a flat glass body. The
+// theme tint, transparency and gear logo are unchanged; rust orange is the
+// single control accent.
+use gpui::{
+    AnyElement, FontWeight, MouseButton, Pixels, Point, canvas, img, linear_color_stop, linear_gradient,
+    relative, svg,
+};
+
+#[derive(Clone, Copy)]
+struct Palette {
+    tint: u32,
+    transparency: u8,
+    bright: bool,
+}
+impl Palette {
+    fn new(color: &str, transparency: u8) -> Self {
+        let tint = u32::from_str_radix(color.trim_start_matches('#'), 16).unwrap_or(0);
+        let brightness = (tint >> 16 & 255) as f32 * 0.2126
+            + (tint >> 8 & 255) as f32 * 0.7152
+            + (tint & 255) as f32 * 0.0722;
+        Self {
+            tint,
+            transparency,
+            bright: brightness > 155.,
+        }
+    }
+    fn ink(self) -> u32 {
+        if self.bright { 0x233243 } else { 0xf4f6f9 }
+    }
+    fn muted(self) -> u32 {
+        if self.bright { 0x405369 } else { 0xced5df }
+    }
+    /// Secondary text such as versions, authors and hints.
+    fn faint(self) -> u32 {
+        if self.bright { 0x55667a } else { 0x9aa4b1 }
+    }
+    /// The one accent for controls: the launcher's rust orange.
+    fn accent(self) -> u32 {
+        if self.bright { 0xb34f21 } else { 0xf4a479 }
+    }
+    fn accent_hover(self) -> u32 {
+        if self.bright { 0x9d411b } else { 0xffb78e }
+    }
+    fn accent_active(self) -> u32 {
+        if self.bright { 0x853614 } else { 0xdf8858 }
+    }
+    fn on_accent(self) -> u32 {
+        if self.bright { 0xffffff } else { 0x2b180d }
+    }
+    fn good(self) -> u32 {
+        if self.bright { 0x127549 } else { 0x6cdda6 }
+    }
+    fn warn(self) -> u32 {
+        if self.bright { 0x745903 } else { 0xefcb91 }
+    }
+    fn bad(self) -> u32 {
+        if self.bright { 0xa93646 } else { 0xff9eaa }
+    }
+    fn edge(self) -> gpui::Hsla {
+        tint_alpha(0xffffff, if self.bright { 0.50 } else { 0.24 })
+    }
+    fn soft_edge(self) -> gpui::Hsla {
+        tint_alpha(
+            if self.bright { 0x233243 } else { 0xeef5ff },
+            if self.bright { 0.16 } else { 0.14 },
+        )
+    }
+    fn alpha(self) -> f32 {
+        1. - f32::from(self.transparency) / 100.
+    }
+    fn scale(self) -> f32 {
+        self.alpha() / 0.64
+    }
+    // A paint highlight should not turn a selected black tint into gray.
+    // Fade it back in across near-black colors rather than switching at #000000.
+    fn sheen(self, alpha: f32) -> gpui::Hsla {
+        let peak = ((self.tint >> 16) & 255)
+            .max((self.tint >> 8) & 255)
+            .max(self.tint & 255);
+        tint_alpha(0xffffff, alpha * (peak as f32 / 48.).min(1.))
+    }
+    fn well(self) -> gpui::Background {
+        let dark = ((self.tint >> 16 & 255).saturating_sub(14) << 16)
+            | ((self.tint >> 8 & 255).saturating_sub(14) << 8)
+            | (self.tint & 255).saturating_sub(14);
+        linear_gradient(
+            135.,
+            linear_color_stop(tint_alpha(self.tint, 0.24 * self.scale()), 0.),
+            linear_color_stop(tint_alpha(dark, 0.38 * self.scale()), 1.),
+        )
+        .into()
+    }
+}
+fn tint_alpha(color: u32, alpha: f32) -> gpui::Hsla {
+    rgba(color << 8 | (alpha.clamp(0., 1.) * 255.).round() as u32).into()
+}
+fn icon(name: &'static str, color: u32, size: f32) -> gpui::Svg {
+    svg()
+        .path(format!("launcher/{name}.svg"))
+        .size(px(size))
+        .text_color(rgb(color))
+        .flex_shrink_0()
+}
+#[cfg(feature = "memory-profile")]
+fn quiet_button(
+    id: impl Into<gpui::ElementId>,
+    text: impl Into<SharedString>,
+    p: Palette,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .cursor_pointer()
+        .px(px(10.))
+        .py(px(6.))
+        .rounded(px(10.))
+        .border_1()
+        .border_color(p.soft_edge())
+        .text_size(px(12.))
+        .text_color(rgb(p.muted()))
+        .hover(move |s| s.bg(tint_alpha(p.accent(), 0.13)).text_color(rgb(p.ink())))
+        .child(text.into())
+}
+fn settings_rust(p: Palette) -> u32 {
+    p.accent()
+}
+
+fn settings_action_frame(id: impl Into<gpui::ElementId>, p: Palette) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .focusable()
+        .cursor_pointer()
+        .flex_shrink_0()
+        .h(px(36.))
+        .px(px(12.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(7.))
+        .rounded(px(8.))
+        .border_1()
+        .text_size(px(13.))
+        .line_height(px(18.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .focus_visible(move |s| s.border_color(rgb(p.ink())))
+}
+
+fn settings_action(id: impl Into<gpui::ElementId>, p: Palette) -> gpui::Stateful<gpui::Div> {
+    let rust = settings_rust(p);
+    settings_action_frame(id, p)
+        .border_color(p.soft_edge())
+        .bg(tint_alpha(p.ink(), 0.075))
+        .text_color(rgb(p.ink()))
+        .hover(move |s| s.bg(tint_alpha(rust, 0.17)).border_color(tint_alpha(rust, 0.65)))
+        .active(move |s| s.bg(tint_alpha(rust, 0.26)))
+}
+
+/// A filled accent button for the one main action of a card.
+fn primary_action(id: impl Into<gpui::ElementId>, p: Palette) -> gpui::Stateful<gpui::Div> {
+    settings_action_frame(id, p)
+        .px(px(16.))
+        .bg(rgb(p.accent()))
+        .border_color(tint_alpha(p.on_accent(), 0.10))
+        .text_color(rgb(p.on_accent()))
+        .hover(move |s| s.bg(rgb(p.accent_hover())))
+        .active(move |s| s.bg(rgb(p.accent_active())))
+}
+
+fn icon_button(id: impl Into<gpui::ElementId>, name: &'static str, p: Palette) -> gpui::Stateful<gpui::Div> {
+    icon_button_with_hover(id, name, p, tint_alpha(p.ink(), 0.08))
+}
+
+// GPUI allows one hover style per element, so a different hover is a parameter.
+fn icon_button_with_hover(
+    id: impl Into<gpui::ElementId>,
+    name: &'static str,
+    p: Palette,
+    hover: gpui::Hsla,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .size(px(32.))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .child(icon(name, p.muted(), 16.))
+}
+
+/// The visual part of an on/off switch. Callers always pair it with On/Off text.
+fn switch_track(p: Palette, on: bool, large: bool) -> gpui::Div {
+    let (width, height, knob) = if large { (44., 24., 18.) } else { (36., 20., 14.) };
+    div()
+        .w(px(width))
+        .h(px(height))
+        .flex_shrink_0()
+        .px(px((height - knob) / 2.))
+        .flex()
+        .items_center()
+        .rounded_full()
+        .when(on, |track| track.justify_end())
+        .bg(if on { tint_alpha(p.accent(), 1.) } else { tint_alpha(p.muted(), 0.35) })
+        .child(
+            div()
+                .size(px(knob))
+                .rounded_full()
+                .bg(rgb(if on { p.on_accent() } else { p.ink() })),
+        )
+}
+
+fn segments(p: Palette) -> gpui::Div {
+    div()
+        .flex()
+        .flex_shrink_0()
+        .p(px(3.))
+        .gap(px(2.))
+        .rounded(px(10.))
+        .border_1()
+        .border_color(p.soft_edge())
+        .bg(p.well())
+}
+
+fn segment(id: impl Into<gpui::ElementId>, selected: bool, ink: u32, p: Palette) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .h(px(30.))
+        .px(px(12.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(6.))
+        .rounded(px(7.))
+        .cursor_pointer()
+        .text_size(px(12.5))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(if selected { p.ink() } else { ink }))
+        .when(selected, |d| d.bg(tint_alpha(p.accent(), 0.2)))
+        .when(!selected, |d| d.hover(move |s| s.bg(tint_alpha(p.ink(), 0.06))))
+}
+
+fn field_label(label: &'static str, p: Palette) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .text_size(px(12.))
+        .text_color(rgb(p.muted()))
+        .child(label)
+}
+
+fn input_box(p: Palette) -> gpui::Div {
+    div()
+        .h(px(36.))
+        .px(px(10.))
+        .flex()
+        .items_center()
+        .rounded(px(8.))
+        .border_1()
+        .border_color(p.edge())
+        .bg(p.well())
+        .text_size(px(13.5))
+        .text_color(rgb(p.ink()))
+}
+
+fn search_box(p: Palette) -> gpui::Div {
+    div()
+        .flex_1()
+        .min_w(px(220.))
+        .h(px(38.))
+        .px(px(12.))
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .rounded(px(10.))
+        .border_1()
+        .border_color(p.soft_edge())
+        .bg(p.well())
+        .text_size(px(13.5))
+        .child(icon("search", p.faint(), 17.))
+}
+
+fn status_pill(label: &'static str, fill: u32, ink: u32, dot: u32) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id("toolbox-status")
+        .h(px(32.))
+        .px(px(12.))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .rounded_full()
+        .bg(rgb(fill))
+        .text_color(rgb(ink))
+        .text_size(px(12.5))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(div().size(px(8.)).rounded_full().bg(rgb(dot)))
+        .child(label)
+}
+
+fn ping_ink(p: Palette, sample: Option<u64>) -> u32 {
+    match (sample, p.bright) {
+        (None, _) => p.muted(),
+        (Some(0..=99), false) => 0x6cdda6,
+        (Some(100..=199), false) => 0xf6cf67,
+        (Some(_), false) => 0xff8289,
+        (Some(0..=99), true) => 0x127549,
+        (Some(100..=199), true) => 0x745903,
+        (Some(_), true) => 0xa93646,
+    }
+}
+fn ping_badge(p: Palette, sample: Option<u64>) -> gpui::Stateful<gpui::Div> {
+    let ink = ping_ink(p, sample);
+    let mut bars = div().flex().items_end().gap(px(2.)).h(px(12.));
+    for (index, height) in [4., 7., 10., 12.].into_iter().enumerate() {
+        let alpha = if sample.is_none() && index == 3 { 0.35 } else { 1. };
+        bars = bars.child(div().w(px(2.)).h(px(height)).rounded(px(1.)).bg(tint_alpha(ink, alpha)));
+    }
+    div()
+        .id("live-ping")
+        .h(px(32.))
+        .px(px(11.))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap(px(7.))
+        .rounded_full()
+        .border_1()
+        .border_color(p.soft_edge())
+        .text_color(rgb(ink))
+        .text_size(px(12.5))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(bars)
+        .child(sample.map_or_else(|| "No ping".to_owned(), |v| format!("{v} ms")))
+        .tooltip(crate::meter_tooltip::text("Ping to the game server while TERA is connected."))
+}
+/// A labeled figure in the header: a small caption above its pill.
+fn hero_stat(label: &'static str, value: impl IntoElement, p: Palette) -> gpui::Div {
+    div()
+        .flex_shrink_0()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(px(8.))
+        .child(
+            div()
+                .text_size(px(10.5))
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(p.faint()))
+                .child(label),
+        )
+        .child(value)
+}
+fn tag_chip(tag: &'static str, p: Palette) -> gpui::Div {
+    let (fill, ink) = match tag {
+        "Preview" => (tint_alpha(p.accent(), 0.16), p.accent()),
+        "Port pending" => (tint_alpha(p.warn(), 0.14), p.warn()),
+        _ => (tint_alpha(p.muted(), 0.13), p.muted()),
+    };
+    div()
+        .flex_shrink_0()
+        .h(px(19.))
+        .px(px(7.))
+        .flex()
+        .items_center()
+        .rounded_full()
+        .bg(fill)
+        .text_size(px(10.5))
+        .font_weight(FontWeight::BOLD)
+        .text_color(rgb(ink))
+        .child(tag)
+}
+const MOD_VERSION_WIDTH: f32 = 170.;
+const MOD_ACTIONS_WIDTH: f32 = 176.;
+/// The name and author columns share the leftover width 1.25 : 1.
+fn grow(d: gpui::Div, share: f32) -> gpui::Div {
+    let mut d = d.flex_basis(px(0.)).min_w_0();
+    d.style().flex_grow = Some(share);
+    d
+}
+/// The My Mods table columns; rows use the same widths and gaps.
+fn mod_columns(
+    name: impl IntoElement,
+    version: impl IntoElement,
+    author: impl IntoElement,
+    actions: impl IntoElement,
+) -> gpui::Div {
+    div()
+        .w_full()
+        .pl(px(18.))
+        .pr(px(12.))
+        .flex()
+        .items_center()
+        .gap(px(16.))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(16.))
+                .child(grow(div(), 1.25).child(name))
+                .child(div().w(px(MOD_VERSION_WIDTH)).flex_shrink_0().child(version))
+                .child(grow(div(), 1.).child(author)),
+        )
+        .child(div().w(px(MOD_ACTIONS_WIDTH)).flex_shrink_0().child(actions))
+}
+/// One full-width section of Settings: name and description on the left,
+/// its controls on the right.
+fn settings_band(
+    title: &'static str,
+    detail: Option<SharedString>,
+    extra: Option<AnyElement>,
+    controls: gpui::Div,
+    last: bool,
+    p: Palette,
+) -> gpui::Div {
+    div()
+        .w_full()
+        .flex()
+        .items_start()
+        .gap(px(40.))
+        .px(px(24.))
+        .py(px(14.))
+        .when(!last, |d| d.border_b_1().border_color(tint_alpha(p.ink(), 0.07)))
+        .child(
+            div()
+                .w(px(300.))
+                .flex_shrink_0()
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .child(div().text_size(px(15.5)).font_weight(FontWeight::SEMIBOLD).child(title))
+                .when_some(detail, |d, detail| {
+                    d.child(div().text_size(px(12.5)).text_color(rgb(p.faint())).child(detail))
+                })
+                .when_some(extra, |d, extra| d.child(div().pt(px(11.)).flex().child(extra))),
+        )
+        .child(controls.flex_1().min_w_0().flex().flex_col().gap(px(10.)))
+}
+fn log_row_text(entry: &toolbox_native::frontend::UiLog) -> String {
+    let mut text = String::with_capacity(entry.level.len() + entry.message.len() + 3);
+    text.push('[');
+    text.push_str(&entry.level);
+    text.push_str("] ");
+    if entry.message.contains(['\r', '\n']) {
+        text.extend(entry.message.chars().map(|ch| if matches!(ch, '\r' | '\n') { ' ' } else { ch }));
+    } else {
+        text.push_str(&entry.message);
+    }
+    text
+}
+fn log_prefixes(text: &str) -> impl Iterator<Item = (std::ops::Range<usize>, bool)> + '_ {
+    let mut start = 0;
+    std::iter::from_fn(move || {
+        let rest = text.get(start..)?;
+        let inside = rest.strip_prefix('[')?;
+        let close = inside.find(']')?;
+        let bracket = &inside[..close];
+        // Treat only consecutive leading labels as prefixes, not brackets in prose.
+        let end = start + close + 2;
+        let range = start..end;
+        start = end + text[end..].len() - text[end..].trim_start().len();
+        let bytes = bracket.as_bytes();
+        let timestamp = bytes.windows(5).any(|w| {
+            w[0].is_ascii_digit() && w[1].is_ascii_digit() && w[2] == b':'
+                && w[3].is_ascii_digit() && w[4].is_ascii_digit()
+        });
+        Some((range, timestamp))
+    })
+}
+fn styled_log_ranges(
+    text: &str,
+    selected: Option<std::ops::Range<usize>>,
+    muted: u32,
+) -> Vec<(std::ops::Range<usize>, gpui::HighlightStyle)> {
+    let prefixes: Vec<_> = log_prefixes(text).collect();
+    let mut boundaries = vec![0, text.len()];
+    boundaries.extend(prefixes.iter().flat_map(|(r, _)| [r.start, r.end]));
+    if let Some(r) = &selected {
+        boundaries.extend([r.start, r.end]);
+    }
+    boundaries.sort_unstable();
+    boundaries.dedup();
+    boundaries.windows(2).filter_map(|pair| {
+        let range = pair[0]..pair[1];
+        let prefix = prefixes.iter().find(|(r, _)| r.contains(&range.start));
+        let highlighted = selected.as_ref().is_some_and(|r| r.contains(&range.start));
+        (prefix.is_some() || highlighted).then(|| {
+            let style = gpui::HighlightStyle {
+                font_weight: prefix.map(|_| FontWeight::BOLD),
+                color: if highlighted { Some(rgb(0x122338).into()) } else if prefix.is_some_and(|(_, timestamp)| *timestamp) { Some(rgb(muted).into()) } else { None },
+                background_color: highlighted.then(|| rgb(0x9ecbff).into()),
+                ..Default::default()
+            };
+            (range, style)
+        })
+    }).collect()
+}
+fn log_pointer(layout: &gpui::TextLayout, mut position: Point<Pixels>) -> Point<Pixels> {
+    if let Some(origin) = layout.position_for_index(0) {
+        position.y = origin.y + px(1.);
+    }
+    position
+}
+fn log_boundary(text: &str, index: usize) -> usize {
+    let mut index = index.min(text.len());
+    while !text.is_char_boundary(index) {
+        index -= 1;
+    }
+    index
+}
+impl Launcher {
+    fn search_logs(&mut self, reset: bool) {
+        self.log_matches.clear();
+        if !self.log_query.is_empty() {
+            let needle = self.log_query.to_lowercase();
+            let level = self.log_level;
+            let mut scratch = crate::log_search::SearchScratch::default();
+            for (row, entry) in self.state.logs.iter().enumerate() {
+                if !level.shows(&entry.level) {
+                    continue;
+                }
+                let message = log_row_text(entry);
+                scratch.matches(&message, &needle, |range| self.log_matches.push((row, range)));
+            }
+        }
+        if self.log_matches.capacity() > self.log_matches.len().saturating_mul(4).max(4096) {
+            self.log_matches.shrink_to(1024);
+        }
+        if self.log_matches.is_empty() {
+            self.current_match = None;
+        } else {
+            self.current_match = Some(if reset {
+                0
+            } else {
+                self.current_match
+                    .unwrap_or(0)
+                    .min(self.log_matches.len() - 1)
+            });
+            if reset {
+                self.follow_logs = false;
+                let position = self.log_position(self.log_matches[0].0);
+                self.log_scroll
+                    .scroll_to_item(position, gpui::ScrollStrategy::Center);
+            }
+        }
+    }
+    fn next_log_match(&mut self, direction: isize) {
+        if self.log_matches.is_empty() {
+            return;
+        }
+        let count = self.log_matches.len();
+        let next = (self.current_match.unwrap_or(0) as isize + direction).rem_euclid(count as isize)
+            as usize;
+        self.current_match = Some(next);
+        self.follow_logs = false;
+        let position = self.log_position(self.log_matches[next].0);
+        self.log_scroll
+            .scroll_to_item(position, gpui::ScrollStrategy::Center);
+    }
+    fn hide_log_search(&mut self) {
+        self.search_visible = false;
+        // A broad search can accumulate millions of ranges. Do not retain that
+        // high-water allocation after the search is cleared.
+        self.log_matches = Vec::new();
+        self.current_match = None;
+        self.follow_logs = true;
+        let shown = self.visible_log_len(&self.state.logs);
+        if shown > 0 {
+            self.log_scroll
+                .scroll_to_item(shown - 1, gpui::ScrollStrategy::Bottom);
+        }
+    }
+    /// Ends a search and empties the always-visible search field.
+    fn clear_log_search(&mut self, cx: &mut Context<Self>) {
+        self.hide_log_search();
+        if !self.log_query.is_empty() || !self.log_search.read(cx).text.is_empty() {
+            self.log_query.clear();
+            self.log_search
+                .update(cx, |field, cx| field.set_text(String::new(), cx));
+        }
+    }
+    /// Rows shown for the current level filter.
+    fn visible_log_len(&self, logs: &[Arc<toolbox_native::frontend::UiLog>]) -> usize {
+        if self.log_level == LogLevel::All {
+            logs.len()
+        } else {
+            logs.iter().filter(|entry| self.log_level.shows(&entry.level)).count()
+        }
+    }
+    /// Position in the filtered list of the log row `row`.
+    fn log_position(&self, row: usize) -> usize {
+        if self.log_level == LogLevel::All {
+            row
+        } else {
+            self.state.logs[..row.min(self.state.logs.len())]
+                .iter()
+                .filter(|entry| self.log_level.shows(&entry.level))
+                .count()
+        }
+    }
+    fn toggle_mod(&mut self, id: &str) {
+        self.expanded_mod = if self.expanded_mod.as_deref() == Some(id) {
+            None
+        } else {
+            Some(id.to_owned())
+        };
+    }
+    fn palette(&self) -> Palette {
+        Palette::new(
+            &self.state.theme_color,
+            self.preview_transparency.unwrap_or(self.state.transparency),
+        )
+    }
+    fn sync_colors(&mut self, cx: &mut Context<Self>) {
+        let tint = self.palette().tint;
+        for (input, value) in self.colors.iter().zip([
+            format!("#{tint:06X}"),
+            (tint >> 16 & 255).to_string(),
+            (tint >> 8 & 255).to_string(),
+            (tint & 255).to_string(),
+        ]) {
+            if input.read(cx).text != value {
+                input.update(cx, |input, cx| input.set_text(value, cx));
+            }
+        }
+        cx.notify();
+    }
+    fn appearance(&mut self, color: String, transparency: u8, cx: &mut Context<Self>) {
+        let result = self
+            .controller
+            .lock()
+            .unwrap()
+            .set_appearance(&color, transparency);
+        match result {
+            Ok(()) => {
+                let state = self.controller.lock().unwrap().snapshot();
+                self.adopt_state(state);
+                self.appearance_error = None;
+                self.sync_colors(cx);
+            }
+            Err(error) => self.appearance_error = Some(format!("{error:#}")),
+        }
+        cx.notify();
+    }
+    fn apply_color_input(&mut self, index: usize, cx: &mut Context<Self>) {
+        let value = self.colors[index].read(cx).text.trim().to_owned();
+        let result = if index == 0 {
+            let hex = value.trim_start_matches('#');
+            if hex.len() == 6 && hex.bytes().all(|c| c.is_ascii_hexdigit()) {
+                Ok(format!("#{}", hex.to_uppercase()))
+            } else {
+                Err("Enter a six-digit HEX color.")
+            }
+        } else if let Ok(channel) = value.parse::<u8>() {
+            let shift = (3 - index) * 8;
+            let tint = (self.palette().tint & !(255 << shift)) | (u32::from(channel) << shift);
+            Ok(format!("#{tint:06X}"))
+        } else {
+            Err("RGB values must be 0 to 255.")
+        };
+        match result {
+            Ok(color) if color != self.state.theme_color => {
+                self.appearance(color, self.state.transparency, cx)
+            }
+            Ok(_) => {
+                self.appearance_error = None;
+                cx.notify();
+            }
+            Err(error) => {
+                self.appearance_error = Some(error.into());
+                self.sync_colors(cx);
+            }
+        }
+    }
+    fn pick_color(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.color_picker_open {
+            return;
+        }
+        let owner = match crate::launcher_window::handle(window) {
+            Ok(owner) => owner,
+            Err(error) => {
+                self.appearance_error = Some(format!("{error:#}"));
+                cx.notify();
+                return;
+            }
+        };
+        self.color_picker_open = true;
+        let tint = self.palette().tint;
+        cx.spawn(async move |view, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { crate::launcher_window::choose_color(owner, tint) })
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                view.color_picker_open = false;
+                match result {
+                    Ok(Some(color)) => {
+                        view.appearance(format!("#{color:06X}"), view.state.transparency, cx)
+                    }
+                    Ok(None) => {}
+                    Err(error) => view.appearance_error = Some(format!("{error:#}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    fn move_slider(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if let Some(bounds) = self.slider_bounds {
+            let value = (f32::from(position.x - bounds.left()) / f32::from(bounds.size.width)
+                * 100.)
+                .round()
+                .clamp(0., 100.) as u8;
+            self.preview_transparency = Some(value);
+            cx.notify();
+        }
+    }
+    fn finish_slider(&mut self, cx: &mut Context<Self>) {
+        self.slider_dragging = false;
+        if let Some(value) = self.preview_transparency.take() {
+            self.appearance(self.state.theme_color.clone(), value, cx);
+        }
+    }
+    fn titlebar(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let controls = div()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .child(
+                icon_button("open-discord", "discord", p)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(|_, _, cx| cx.open_url("https://discord.gg/CZMYNhXwwS"))
+                    .tooltip(crate::meter_tooltip::text("Open the Discord server")),
+            )
+            .child(
+                icon_button("minimize-launcher", "minimize", p)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(|_, window, _| window.minimize_window()),
+            )
+            .child(
+                icon_button_with_hover("close-launcher", "close", p, tint_alpha(0xe45560, 0.22))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(|view, _, _, cx| view.close(cx))),
+            );
+        div()
+            .id("launcher-titlebar")
+            .h(px(36.))
+            .flex_shrink_0()
+            .w_full()
+            .pl(px(14.))
+            .pr(px(6.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .text_size(px(11.))
+            .text_color(rgb(p.faint()))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(9.))
+                    // The animated gear lives in the header; the title keeps the plain logo.
+                    .child(img("launcher/toolbox.png").size(px(18.)).flex_shrink_0())
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(p.ink()))
+                            .child("Rust Toolbox"),
+                    )
+                    .child(format!("v{}", env!("CARGO_PKG_VERSION")))
+                    .when(crate::elevation::is_admin(), |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .child(icon("shield", p.faint(), 12.))
+                                .child("Administrator"),
+                        )
+                    }),
+            )
+            .child(controls)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|view, event: &gpui::MouseDownEvent, window, cx| {
+                    if event.click_count == 2 {
+                        window.zoom_window();
+                    } else if let Err(error) = crate::launcher_window::start_drag(window) {
+                        view.controller
+                            .lock()
+                            .unwrap()
+                            .note("ERR", format!("[launcher] {error:#}"));
+                    }
+                    cx.stop_propagation();
+                }),
+            )
+            .into_any_element()
+    }
+    /// The launch deck: the large gear, status, ping and RAM, then Shinra
+    /// Meter and Start/Stop.
+    fn hero(&self, p: Palette, compact: bool, cx: &mut Context<Self>) -> AnyElement {
+        let active = self.gear_running();
+        let connected = self.tera_connected();
+        let status = match (active, connected) {
+            (false, _) => status_pill("Stopped", 0x30353e, 0xe3e8ee, 0x9aa4b1),
+            (true, true) => status_pill(
+                if compact { "Connected" } else { "Connected to TERA" },
+                0x263831,
+                0xc6f4d9,
+                0x6cdda6,
+            ),
+            (true, false) => status_pill(
+                if compact { "Waiting" } else { "Waiting for TERA" },
+                0x393127,
+                0xffe0aa,
+                0xf6cf67,
+            ),
+        }
+        .h(px(34.))
+        .px(px(13.))
+        .text_size(px(13.));
+        #[cfg(feature = "memory-profile")]
+        let memory_label = crate::memory_profile::label(self.memory_mib);
+        #[cfg(not(feature = "memory-profile"))]
+        let memory_label = format!("{:.1} MiB", self.memory_mib);
+        let memory = div()
+            .id("launcher-memory")
+            .h(px(34.))
+            .px(px(13.))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .rounded_full()
+            .border_1()
+            .border_color(p.edge())
+            .bg(tint_alpha(p.ink(), 0.06))
+            .text_size(px(13.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(rgb(p.ink()))
+            .child(memory_label)
+            .tooltip(crate::meter_tooltip::text("Memory used by Rust Toolbox"));
+        let gap = if compact { 20. } else { 28. };
+        let hero = div()
+            .relative()
+            .h(px(132.))
+            .flex_shrink_0()
+            .w_full()
+            .pl(px(22.))
+            .pr(px(26.))
+            .flex()
+            .items_center()
+            .gap(px(gap))
+            .overflow_hidden()
+            .border_t_1()
+            .border_b_1()
+            .border_color(tint_alpha(0xffffff, 0.09))
+            .bg(if p.bright { tint_alpha(0x233243, 0.05) } else { tint_alpha(0x000000, 0.2) })
+            // A warm wash from the left and a glow behind the gear.
+            .child(
+                div().absolute().inset_0().bg(linear_gradient(
+                    90.,
+                    linear_color_stop(tint_alpha(p.accent(), 0.05), 0.),
+                    linear_color_stop(tint_alpha(p.accent(), 0.), 0.6),
+                )),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(14.))
+                    .top(px(36.))
+                    .w(px(130.))
+                    .h(px(58.))
+                    .rounded_full()
+                    .shadow(vec![gpui::BoxShadow {
+                        color: tint_alpha(p.accent(), if p.bright { 0.14 } else { 0.3 }),
+                        offset: gpui::point(px(0.), px(0.)),
+                        blur_radius: px(70.),
+                        spread_radius: px(18.),
+                        inset: false,
+                    }]),
+            )
+            .child(div().size(px(104.)).flex_shrink_0().child(self.gear.clone()))
+            .child(hero_stat("STATUS", status, p).min_w(px(if compact { 112. } else { 160. })))
+            .child(hero_stat("PING", ping_badge(p, self.badge_ping_ms()).h(px(34.)), p).min_w(px(104.)))
+            .child(hero_stat("RAM", memory, p))
+            .child(div().flex_1());
+        #[cfg(feature = "shinra-preview")]
+        let hero = hero.when(self.shinra_enabled(), |hero| {
+            let open = cx
+                .try_global::<crate::meter_presence::MeterRunning>()
+                .is_some_and(|meter| meter.0);
+            hero.child(
+                settings_action("btn-start-shinra", p)
+                    .h(px(44.))
+                    .px(px(16.))
+                    .rounded(px(10.))
+                    .text_size(px(13.5))
+                    .child(icon(if open { "meter" } else { "play" }, p.accent(), 16.))
+                    .child(match (compact, open) {
+                        (true, _) => "Shinra",
+                        (false, true) => "Show Shinra Meter",
+                        (false, false) => "Start Shinra Meter",
+                    })
+                    .when(self.busy, |button| button.opacity(0.55).cursor_default())
+                    .on_click(cx.listener(|view, _, _, cx| view.show_shinra(cx))),
+            )
+        });
+        // "Ignite": Start is filled with the deck's orange and glows like the
+        // gear; Stop gets the same fill, glow and top highlight in red.
+        let (fill, hover, pressed, ink) = if active {
+            (0xec747d, 0xf3878f, 0xd85f6a, 0x331018)
+        } else {
+            (p.accent(), p.accent_hover(), p.accent_active(), p.on_accent())
+        };
+        let glow = move |alpha: f32| {
+            vec![
+                gpui::BoxShadow {
+                    color: tint_alpha(fill, alpha),
+                    offset: gpui::point(px(0.), px(8.)),
+                    blur_radius: px(24.),
+                    spread_radius: px(2.),
+                    inset: false,
+                },
+                gpui::BoxShadow {
+                    color: tint_alpha(0xffffff, 0.38),
+                    offset: gpui::point(px(0.), px(1.)),
+                    blur_radius: px(0.),
+                    spread_radius: px(0.),
+                    inset: true,
+                },
+            ]
+        };
+        hero.child(
+            div()
+                .id("btn-start-stop")
+                .w(px(if compact { 128. } else { 150. }))
+                .h(px(48.))
+                .flex_shrink_0()
+                .rounded(px(12.))
+                .bg(rgb(fill))
+                .shadow(glow(0.5))
+                .text_color(rgb(ink))
+                .text_size(px(16.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(9.))
+                .when(self.busy, |d| d.opacity(0.55).cursor_default())
+                .when(!self.busy, |d| {
+                    d.cursor_pointer()
+                        .hover(move |s| s.bg(rgb(hover)).shadow(glow(0.7)))
+                        .active(move |s| s.bg(rgb(pressed)).shadow(glow(0.3)))
+                })
+                .child(icon(if active { "stop" } else { "play" }, ink, 17.))
+                .child(if self.busy {
+                    "Working…"
+                } else if active {
+                    "Stop"
+                } else {
+                    "Start"
+                })
+                .on_click(cx.listener(|view, _, _, cx| view.toggle_engine(cx))),
+        )
+        .into_any_element()
+    }
+    /// Pages on the left; the open page's own actions on the right.
+    fn tab_row(&self, p: Palette, compact: bool, cx: &mut Context<Self>) -> AnyElement {
+        let nav = |label: &'static str, icon_name: &'static str, tab: Tab, cx: &mut Context<Self>| {
+            let selected = self.tab == tab && !self.show_logger;
+            div()
+                .id(label)
+                .relative()
+                .h_full()
+                .px(px(12.))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .cursor_pointer()
+                .text_size(px(14.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(if selected { p.ink() } else { p.muted() }))
+                .hover(move |s| s.text_color(rgb(p.ink())))
+                .when(!compact, |d| {
+                    d.child(icon(icon_name, if selected { p.accent() } else { p.muted() }, 17.))
+                })
+                .child(label)
+                .when(selected, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .left(px(10.))
+                            .right(px(10.))
+                            .bottom_0()
+                            .h(px(2.))
+                            .rounded_full()
+                            .bg(rgb(p.accent())),
+                    )
+                })
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    if view.tab == Tab::ModSettings && !view.finish_mod_settings_edit(cx) {
+                        return;
+                    }
+                    view.tab = tab;
+                    view.show_logger = false;
+                    cx.notify();
+                }))
+        };
+        let actions: Option<AnyElement> = match (self.show_logger, self.tab) {
+            (false, Tab::Logs) => Some(self.log_actions(p, cx)),
+            (false, Tab::Mods) => Some(self.mods_actions(p, cx)),
+            _ => None,
+        };
+        div()
+            .h(px(52.))
+            .flex_shrink_0()
+            .w_full()
+            .px(px(26.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .border_b_1()
+            .border_color(tint_alpha(0xffffff, 0.09))
+            .child(nav("Log", "log", Tab::Logs, cx))
+            .child(nav("My Mods", "mods", Tab::Mods, cx))
+            .child(nav("Settings", "settings", Tab::Settings, cx))
+            .when_some(self.mod_settings_tab.as_ref(), |d, page| {
+                let selected = self.tab == Tab::ModSettings && !self.show_logger;
+                let saving = page.id == "dynamic-day" && self.day_busy;
+                d.child(
+                    div()
+                        .ml(px(6.))
+                        .h(px(34.))
+                        .min_w_0()
+                        .max_w(px(if compact { 180. } else { 260. }))
+                        .pr(px(4.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(9.))
+                        .border_1()
+                        .border_color(if selected { tint_alpha(p.accent(), 0.65) } else { p.soft_edge() })
+                        .bg(tint_alpha(p.accent(), if selected { 0.13 } else { 0.035 }))
+                        .child(
+                            div().id("active-mod-settings").min_w_0().h_full()
+                                .flex().items_center().gap(px(8.)).pl(px(10.)).pr(px(9.)).cursor_pointer()
+                                .text_size(px(13.)).font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(if selected { p.ink() } else { p.muted() }))
+                                .child(icon("tune", if selected { p.accent() } else { p.muted() }, 14.))
+                                .child(div().truncate().child(page.title.clone()))
+                                .on_click(cx.listener(|view, _, _, cx| {
+                                    view.tab = Tab::ModSettings;
+                                    view.show_logger = false;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            div()
+                                .id("close-mod-settings")
+                                .ml_auto()
+                                .size(px(26.))
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(6.))
+                                .bg(tint_alpha(0xe45560, 0.095))
+                                .child(icon("close", if p.bright { 0xa52235 } else { 0xff646e }, 15.))
+                                .when(saving, |button| button.opacity(0.45).cursor_default())
+                                .when(!saving, |button| button.cursor_pointer().hover(|s| s.bg(tint_alpha(0xe45560, 0.26))))
+                                .when(!saving, |button| button.on_click(cx.listener(|view, _, window, cx| {
+                                    view.close_mod_settings(cx);
+                                    if view.mod_settings_tab.is_none() {
+                                        view.focus.focus(window, cx);
+                                    }
+                                }))),
+                        ),
+                )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(8.))
+                    .children(actions),
+            )
+            .into_any_element()
+    }
+    fn log_actions(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let actions = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                settings_action("copy-log", p)
+                    .child(icon("copy", p.muted(), 15.))
+                    .child("Copy")
+                    .tooltip(crate::meter_tooltip::text("Copy the lines shown (Ctrl+C copies a selection)"))
+                    .on_click(cx.listener(|view, _, _, cx| view.copy_logs(false, cx))),
+            )
+            .child(
+                settings_action("clear-logs", p)
+                    .child(icon("trash", p.muted(), 15.))
+                    .child("Clear")
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.controller.lock().unwrap().clear_logs();
+                        let state = view.controller.lock().unwrap().snapshot();
+                        view.adopt_state(state);
+                        view.clear_log_selection();
+                        view.clear_log_search(cx);
+                        cx.notify();
+                    })),
+            );
+        #[cfg(feature = "memory-profile")]
+        let actions = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                quiet_button("capture-memory-profile", "Capture memory", p).on_click(
+                    cx.listener(|view, _, _, _| {
+                        let result = crate::memory_profile::capture(&view.controller);
+                        match result {
+                            Ok(path) => view.controller.lock().unwrap().note(
+                                "INFO",
+                                format!("[memory profile] Saved {}", path.display()),
+                            ),
+                            Err(error) => view
+                                .controller
+                                .lock()
+                                .unwrap()
+                                .note("ERR", format!("[memory profile] {error:#}")),
+                        }
+                    }),
+                ),
+            )
+            .child(
+                quiet_button("sample-idle-allocations", "Sample allocations (60s)", p)
+                    .on_click(cx.listener(|view, _, _, _| {
+                        let controller = std::sync::Arc::downgrade(&view.controller);
+                        std::thread::spawn(move || {
+                            let result = crate::memory_profile::sample_idle();
+                            if let Some(controller) = controller.upgrade() {
+                                match result {
+                                    Ok(path) => controller.lock().unwrap().note(
+                                        "INFO",
+                                        format!(
+                                            "[memory profile] Idle sample saved {}",
+                                            path.display()
+                                        ),
+                                    ),
+                                    Err(error) => controller.lock().unwrap().note(
+                                        "ERR",
+                                        format!("[memory profile] {error:#}"),
+                                    ),
+                                }
+                            }
+                        });
+                    })),
+            )
+            .child(actions);
+        actions.into_any_element()
+    }
+    fn mods_actions(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let total = self.state.modules.len();
+        let shown = self
+            .mod_filter_cache
+            .as_ref()
+            .map_or_else(|| self.filtered().len(), |(_, rows)| rows.len());
+        let root = self.state.profile.join("modules");
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(px(8.))
+            .child(
+                search_box(p)
+                    .h(px(36.))
+                    .min_w(px(150.))
+                    .max_w(px(300.))
+                    .child(div().flex_1().min_w_0().child(self.filter.clone()))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(12.))
+                            .text_color(rgb(p.faint()))
+                            .child(format!("{shown} of {total}")),
+                    ),
+            )
+            .child(
+                settings_action("open-mods-folder", p)
+                    .child(icon("folder", p.muted(), 15.))
+                    .child("Open folder")
+                    .on_click(move |_, _, cx| {
+                        cx.reveal_path(&root);
+                    }),
+            )
+            .when(self.state.last_change.is_some(), |d| {
+                d.child(settings_action("undo-mod", p).child("Undo removal").on_click(
+                    cx.listener(|view, _, _, cx| view.perform(Controller::undo_remove, cx)),
+                ))
+            })
+            .into_any_element()
+    }
+    fn selected_log_range(&self) -> Option<((usize, usize), (usize, usize))> {
+        let a = self.log_anchor?;
+        let b = self.log_cursor?;
+        (a != b).then_some((a.min(b), a.max(b)))
+    }
+    fn clear_log_selection(&mut self) {
+        self.log_anchor = None;
+        self.log_cursor = None;
+        self.log_dragging = false;
+    }
+    fn reconcile_log_selection(&mut self, next: &Arc<[Arc<toolbox_native::frontend::UiLog>]>) {
+        if Arc::ptr_eq(&self.state.logs, next) {
+            return;
+        }
+        if let Some((row, _)) = self.log_anchor {
+            let end = row.max(self.log_cursor.map_or(row, |point| point.0)) + 1;
+            // If the bounded buffer rolls over or is cleared, never copy unrelated lines.
+            if self.state.logs.get(..end) != next.get(..end) {
+                self.clear_log_selection();
+            }
+        }
+    }
+    fn log_copy_text(&self, selection_only: bool) -> String {
+        let selection = if selection_only {
+            self.selected_log_range()
+        } else {
+            None
+        };
+        self.state
+            .logs
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| self.log_level.shows(&entry.level))
+            .filter_map(|(ix, entry)| {
+                if selection.is_some_and(|((first, _), (last, _))| ix < first || ix > last) {
+                    return None;
+                }
+                let text = log_row_text(entry);
+                Some(match selection {
+                    Some(((first, start), (last, end))) => {
+                        let a = if ix == first {
+                            log_boundary(&text, start)
+                        } else {
+                            0
+                        };
+                        let b = if ix == last {
+                            log_boundary(&text, end)
+                        } else {
+                            text.len()
+                        };
+                        text[a..b].to_owned()
+                    }
+                    None => format!("[{}] {}", entry.level, entry.message),
+                })
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+    fn copy_logs(&self, selection_only: bool, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+            self.log_copy_text(selection_only),
+        ));
+    }
+    fn log_page(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let logs = self.state.logs.clone();
+        let total = logs.len();
+        let rows: Option<Arc<[usize]>> = self
+            .log_rows_cache
+            .as_ref()
+            .filter(|(cached, level, _)| Arc::ptr_eq(cached, &logs) && *level == self.log_level)
+            .map(|(_, _, rows)| rows.clone())
+            .unwrap_or_else(|| {
+                (self.log_level != LogLevel::All).then(|| {
+                    logs.iter()
+                        .enumerate()
+                        .filter(|(_, entry)| self.log_level.shows(&entry.level))
+                        .map(|(row, _)| row)
+                        .collect()
+                })
+            });
+        let count = rows.as_ref().map_or(total, |rows| rows.len());
+        let mouse_selection = self.selected_log_range();
+        let selected = self
+            .current_match
+            .and_then(|ix| self.log_matches.get(ix))
+            .cloned();
+        let list: AnyElement = if count == 0 {
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(rgb(p.muted()))
+                .child(match self.log_level {
+                    LogLevel::All => "No log lines yet. Press Start to begin.",
+                    LogLevel::Info => "No info lines.",
+                    LogLevel::Warn => "No warnings.",
+                    LogLevel::Error => "No errors.",
+                })
+                .into_any_element()
+        } else {
+            uniform_list(
+                "engine-log-list",
+                count,
+                cx.processor(move |_, range: std::ops::Range<usize>, _, cx| {
+                    range
+                        .filter_map(|ix| {
+                            let row = rows.as_ref().map_or(ix, |rows| rows[ix]);
+                            logs.get(row).map(|entry| {
+                                let color = match entry.level.as_str() {
+                                    "ERR" | "ERROR" => p.bad(),
+                                    "WARN" => p.warn(),
+                                    _ => p.ink(),
+                                };
+                                let text = log_row_text(entry);
+                                let drag_range = mouse_selection
+                                    .filter(|((first, _), (last, _))| *first <= row && row <= *last)
+                                    .map(|((first, start), (last, end))| {
+                                        let start = if row == first {
+                                            log_boundary(&text, start)
+                                        } else {
+                                            0
+                                        };
+                                        let end = if row == last {
+                                            log_boundary(&text, end)
+                                        } else {
+                                            text.len()
+                                        };
+                                        start..end
+                                    });
+                                let highlight = drag_range
+                                    .or_else(|| {
+                                        selected
+                                            .as_ref()
+                                            .filter(|(match_row, _)| *match_row == row)
+                                            .map(|(_, range)| range.clone())
+                                    })
+                                    .map(|range| log_boundary(&text, range.start)..log_boundary(&text, range.end))
+                                    .filter(|range| !range.is_empty());
+                                let styles = styled_log_ranges(&text, highlight, p.muted());
+                                let text = gpui::SharedString::from(text);
+                                let pointer_text = text.clone();
+                                let label = gpui::StyledText::new(text).with_highlights(styles);
+                                let hit = label.layout().clone();
+                                let drag_hit = hit.clone();
+                                let drag_text = pointer_text.clone();
+                                div()
+                                    .id(("log-row", row))
+                                    .h(px(21.))
+                                    .w_full()
+                                    .px(px(8.))
+                                    .text_size(px(12.5))
+                                    .font_family("Monaspace Neon")
+                                    .whitespace_nowrap()
+                                    .text_color(rgb(color))
+                                    .cursor_text()
+                                    .when(ix % 2 == 1, |d| d.bg(tint_alpha(p.ink(), 0.035)))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(
+                                            move |view,
+                                                  event: &gpui::MouseDownEvent,
+                                                  window,
+                                                  cx| {
+                                                view.focus.focus(window, cx);
+                                                let index = log_boundary(
+                                                    &pointer_text,
+                                                    hit.index_for_position(log_pointer(
+                                                        &hit,
+                                                        event.position,
+                                                    ))
+                                                    .unwrap_or_else(|edge| edge),
+                                                );
+                                                view.log_anchor = Some((row, index));
+                                                view.log_cursor = Some((row, index));
+                                                view.log_dragging = true;
+                                                view.follow_logs = false;
+                                                cx.notify();
+                                            },
+                                        ),
+                                    )
+                                    .on_mouse_move(cx.listener(
+                                        move |view, event: &gpui::MouseMoveEvent, _, cx| {
+                                            if view.log_dragging && event.dragging() {
+                                                let index = log_boundary(
+                                                    &drag_text,
+                                                    drag_hit
+                                                        .index_for_position(log_pointer(
+                                                            &drag_hit,
+                                                            event.position,
+                                                        ))
+                                                        .unwrap_or_else(|edge| edge),
+                                                );
+                                                if view.log_cursor != Some((row, index)) {
+                                                    view.log_cursor = Some((row, index));
+                                                    cx.notify();
+                                                }
+                                            }
+                                        },
+                                    ))
+                                    .child(label)
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                }),
+            )
+            .track_scroll(&self.log_scroll)
+            .with_horizontal_sizing_behavior(gpui::ListHorizontalSizingBehavior::Unconstrained)
+            .size_full()
+            .on_scroll(cx.listener(|view, event: &gpui::ScrollEvent, _, cx| {
+                let following = {
+                    let scroll = view.log_scroll.0.borrow();
+                    let handle = &scroll.base_handle;
+                    let delta = event.delta.pixel_delta(px(21.)).y;
+                    delta < px(0.) && (handle.offset().y.abs() + px(42.) >= handle.max_offset().y.abs())
+                };
+                if view.follow_logs != following {
+                    view.follow_logs = following;
+                    cx.notify();
+                }
+            }))
+            .into_any_element()
+        };
+        // Copy and Clear sit in the tab row and the RAM figure in the header,
+        // so the log gets the whole page.
+        div()
+            .relative()
+            .size_full()
+            .min_h_0()
+            .py(px(10.))
+            .px(px(6.))
+            .rounded(px(12.))
+            .border_1()
+            .border_color(p.soft_edge())
+            .bg(p.well())
+            .overflow_hidden()
+            .child(list)
+            .into_any_element()
+    }
+    fn mods_page(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let modules: Vec<&Module> = self
+            .mod_filter_cache
+            .as_ref()
+            .map_or_else(
+                || self.filtered(),
+                |(_, rows)| rows.iter().map(|&ix| &self.state.modules[ix]).collect(),
+            );
+        let running = self.state.engine.is_some();
+        let disabled = self.busy || running;
+        let settings_open = self.mod_settings_tab.is_some();
+        let body: AnyElement = if modules.is_empty() {
+            div()
+                .p(px(32.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(12.))
+                .text_color(rgb(p.muted()))
+                .child("No mods match.")
+                .child(
+                    settings_action("clear-mod-search", p)
+                        .child("Show all mods")
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.filter_text.clear();
+                            view.filter
+                                .update(cx, |input, cx| input.set_text(String::new(), cx));
+                            cx.notify();
+                        })),
+                )
+                .into_any_element()
+        } else {
+            let mut rows = div().w_full().flex().flex_col();
+            for module in &modules {
+                rows = rows.child(self.mod_row(module, p, disabled, settings_open, cx));
+            }
+            rows.into_any_element()
+        };
+        let head = |label: &'static str| {
+            div()
+                .text_size(px(11.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(p.faint()))
+                .child(label)
+        };
+        let header = mod_columns(
+            head("MOD"),
+            head("VERSION"),
+            head("AUTHOR"),
+            div().w_full().flex().justify_end().pr(px(6.)).child(head("ON / OFF")),
+        )
+        .h(px(38.))
+        .flex_shrink_0()
+        .border_b_1()
+        .border_color(p.soft_edge())
+        .bg(tint_alpha(0x000000, if p.bright { 0.04 } else { 0.16 }));
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .when_some(self.mod_settings_error.clone(), |d, message| {
+                d.child(div().text_size(px(12.)).text_color(rgb(p.bad())).child(message))
+            })
+            .when(running, |d| {
+                d.child(
+                    div()
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .px(px(12.))
+                        .py(px(9.))
+                        .rounded(px(10.))
+                        .border_1()
+                        .border_color(tint_alpha(p.accent(), 0.4))
+                        .bg(tint_alpha(p.accent(), 0.1))
+                        .text_size(px(12.5))
+                        .child(icon("lock", p.accent(), 15.))
+                        .child("Stop Toolbox to turn mods on/off or remove them. Settings edit and apply live; use Reload for disk edits."),
+                )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(p.soft_edge())
+                    .bg(tint_alpha(p.ink(), 0.022))
+                    .overflow_hidden()
+                    .child(header)
+                    .child(
+                        div()
+                            .id("installed-mods-scroll")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(body),
+                    ),
+            )
+            .into_any_element()
+    }
+    /// One row of the My Mods table; "more" opens its actions below it.
+    fn mod_row(
+        &self,
+        module: &Module,
+        p: Palette,
+        disabled: bool,
+        settings_open: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let detail = self.state.details.get(&module.id);
+        let id = module.id.clone();
+        let name = detail
+            .map(|d| d.name.clone())
+            .unwrap_or_else(|| id.clone());
+        let expanded = self.expanded_mod.as_ref() == Some(&id);
+        let core = matches!(id.as_str(), "command" | "tera-game-state");
+        let supported = module.implementation == "native-fixture"
+            || (cfg!(feature = "shinra-preview") && id == "shinra-meter-asura");
+        let day = id == "dynamic-day";
+        let has_settings =
+            Self::mod_settings_enabled(&id) && detail.is_some_and(|d| d.settings);
+        let locked = disabled || core || !supported;
+        let tag = if core {
+            Some("Core")
+        } else if !supported {
+            Some("Port pending")
+        } else if id == "shinra-meter-asura" {
+            Some("Preview")
+        } else {
+            None
+        };
+        let version = detail
+            .map(|d| d.version.clone())
+            .filter(|version| !version.is_empty())
+            .map_or_else(|| "—".to_owned(), |version| format!("v{version}"));
+        let author = detail
+            .map(|d| d.author.clone())
+            .filter(|author| !author.is_empty())
+            .unwrap_or_else(|| "—".to_owned());
+        let dim = |d: gpui::Div| d.when(!module.enabled, |d| d.opacity(0.62));
+        let info = div()
+            .id(SharedString::from(format!("expand-{id}")))
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .items_center()
+            .gap(px(16.))
+            .cursor_pointer()
+            .child(
+                dim(grow(div(), 1.25))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(name),
+                    )
+                    .when_some(tag, |d, tag| d.child(tag_chip(tag, p))),
+            )
+            .child(
+                dim(div().w(px(MOD_VERSION_WIDTH)).flex_shrink_0())
+                    .truncate()
+                    .font_family("Monaspace Neon")
+                    .text_size(px(11.5))
+                    .text_color(rgb(p.faint()))
+                    .child(version),
+            )
+            .child(
+                dim(grow(div(), 1.))
+                    .truncate()
+                    .text_size(px(12.5))
+                    .text_color(rgb(p.muted()))
+                    .child(author),
+            )
+            .on_click(cx.listener({
+                let id = id.clone();
+                move |view, _, _, cx| {
+                    view.toggle_mod(&id);
+                    cx.notify();
+                }
+            }));
+        let state: AnyElement = if day {
+            let effect = self.day_data.as_ref().is_some_and(|data| data["enabled"] == true);
+            div()
+                .h(px(32.))
+                .px(px(6.))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .text_size(px(11.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(if effect { p.accent() } else { p.faint() }))
+                .child(if effect { "Effect on" } else { "Effect off" })
+                .into_any_element()
+        } else {
+            let toggle_id = id.clone();
+            div()
+                .id(SharedString::from(format!("toggle-{id}")))
+                .h(px(32.))
+                .px(px(6.))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .rounded(px(8.))
+                .child(
+                    div()
+                        .w(px(24.))
+                        .flex()
+                        .justify_end()
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(if module.enabled { p.accent() } else { p.faint() }))
+                        .child(if module.enabled { "On" } else { "Off" }),
+                )
+                .child(switch_track(p, module.enabled, false))
+                .when(locked, |d| d.opacity(0.45).cursor_default())
+                .when(!locked, |d| d.cursor_pointer().hover(move |s| s.bg(tint_alpha(p.ink(), 0.06))))
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    if locked {
+                        // Show why the switch is locked instead of doing nothing.
+                        view.expanded_mod = Some(toggle_id.clone());
+                        cx.notify();
+                        return;
+                    }
+                    let id = toggle_id.clone();
+                    view.perform(move |controller| controller.toggle_module(&id), cx);
+                }))
+                .into_any_element()
+        };
+        let actions = div()
+            .w(px(MOD_ACTIONS_WIDTH))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(px(4.))
+            .when(has_settings, |d| {
+                let settings_id = id.clone();
+                d.child(
+                    icon_button(SharedString::from(format!("settings-{id}")), "tune", p)
+                        .tooltip(crate::meter_tooltip::text("Settings"))
+                        .when(settings_open, |b| b.opacity(0.4).cursor_default())
+                        .when(!settings_open, |b| {
+                            b.on_click(cx.listener(move |view, _, _, cx| {
+                                view.mod_settings(&settings_id, cx)
+                            }))
+                        }),
+                )
+            })
+            .child(state)
+            .child(
+                icon_button(SharedString::from(format!("more-{id}")), "more", p)
+                    .tooltip(crate::meter_tooltip::text("More actions"))
+                    .when(expanded, |b| b.bg(tint_alpha(p.accent(), 0.13)))
+                    .on_click(cx.listener({
+                        let id = id.clone();
+                        move |view, _, _, cx| {
+                            view.toggle_mod(&id);
+                            cx.notify();
+                        }
+                    })),
+            );
+        let mut row = div()
+            .id(SharedString::from(format!("mod-{id}")))
+            .w_full()
+            .flex_shrink_0()
+            .border_b_1()
+            .border_color(tint_alpha(p.ink(), 0.07))
+            .when(expanded, |d| d.bg(tint_alpha(p.ink(), 0.035)))
+            .child(
+                div()
+                    .h(px(44.))
+                    .pl(px(18.))
+                    .pr(px(12.))
+                    .flex()
+                    .items_center()
+                    .gap(px(16.))
+                    .child(info)
+                    .child(actions),
+            );
+        if expanded {
+            let this_settings_open = self
+                .mod_settings_tab
+                .as_ref()
+                .is_some_and(|tab| tab.id == id);
+            let reason = if core {
+                Some("Core module: always on.")
+            } else if !supported {
+                Some("Native port pending: this mod can't run yet.")
+            } else if day {
+                Some("Turn the effect on or off in its settings.")
+            } else {
+                None
+            };
+            let remove_id = id.clone();
+            let mut buttons = div().flex().items_center().flex_wrap().gap(px(8.)).child(
+                settings_action_frame(SharedString::from(format!("remove-{id}")), p)
+                    .border_color(tint_alpha(p.bad(), 0.28))
+                    .text_color(rgb(p.bad()))
+                    .bg(tint_alpha(p.bad(), 0.08))
+                    .hover(move |button| button.bg(tint_alpha(p.bad(), 0.16)))
+                    .active(move |button| button.bg(tint_alpha(p.bad(), 0.24)))
+                    .child(icon("trash", p.bad(), 15.))
+                    .child("Remove")
+                    .when(disabled || core || this_settings_open, |d| d.opacity(0.4).cursor_default())
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        if disabled || core || this_settings_open {
+                            return;
+                        }
+                        let id = remove_id.clone();
+                        view.perform(move |controller| controller.remove_module(&id), cx);
+                    })),
+            );
+            let can_reload = disabled
+                && self
+                    .controller
+                    .lock()
+                    .is_ok_and(|c| c.can_reload_module(&id));
+            if can_reload {
+                let reload_id = id.clone();
+                buttons = buttons.child(
+                    settings_action(SharedString::from(format!("reload-{id}")), p)
+                        .child("Reload")
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            let id = reload_id.clone();
+                            view.perform(move |controller| controller.reload_module(&id), cx);
+                        })),
+                );
+            }
+            if id == "packet-logger" || id == "packet-logger-legacy" {
+                buttons = buttons.child(
+                    settings_action("open-packet-logger", p).child("Open Packet Logger").on_click(
+                        cx.listener(|view, _, _, cx| {
+                            view.show_logger = true;
+                            cx.notify();
+                        }),
+                    ),
+                );
+            }
+            #[cfg(feature = "shinra-preview")]
+            if id == "shinra-meter-asura" {
+                buttons = buttons.child(
+                    settings_action("open-native-shinra", p).child("Open Shinra Meter").on_click(
+                        cx.listener(|view, _, _, cx| view.show_shinra(cx)),
+                    ),
+                );
+            }
+            row = row.child(
+                div()
+                    .px(px(18.))
+                    .pb(px(12.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(9.))
+                    .text_size(px(12.))
+                    .text_color(rgb(p.muted()))
+                    .child(div().h(px(1.)).bg(tint_alpha(p.ink(), 0.07)))
+                    .when_some(reason, |d, reason| d.child(reason))
+                    .when(disabled, |d| d.child("Stop Toolbox to turn this mod on/off or remove it. Settings edit live."))
+                    .child(buttons),
+            );
+        }
+        row.into_any_element()
+    }
+    fn fast_connect_band(&self, p: Palette, cx: &mut Context<Self>) -> gpui::Div {
+        let enabled = self.fast_connect.enabled;
+        let automatic = self.fast_connect.target_rtt_ms == 0;
+        let toggle = div()
+            .id("fast-connect-toggle")
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .cursor_pointer()
+            .text_size(px(12.5))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(rgb(if enabled { p.accent() } else { p.faint() }))
+            .child(div().w(px(24.)).flex().justify_end().child(if enabled { "On" } else { "Off" }))
+            .child(switch_track(p, enabled, true))
+            .on_click(cx.listener(move |view, _, _, cx| view.save_fast_connect(Some(!enabled), None, cx)));
+        let mode = segments(p)
+            .flex_1()
+            .min_w_0()
+            .child(
+                segment("fast-connect-auto", automatic, p.muted(), p)
+                    .flex_1()
+                    .child("Lowest ping (auto)")
+                    .on_click(cx.listener(|view, _, _, cx| view.save_fast_connect(None, Some(0), cx))),
+            )
+            .child(
+                segment("fast-connect-target", !automatic, p.muted(), p)
+                    .flex_1()
+                    .child("Target ping")
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        if view.fast_connect_text.read(cx).text.trim().is_empty() {
+                            // A target needs a number first: put the cursor there.
+                            view.fast_connect_text.read(cx).focus.clone().focus(window, cx);
+                            cx.notify();
+                        } else {
+                            view.save_fast_connect_target(cx);
+                        }
+                    })),
+            );
+        let target = div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .child(
+                div()
+                    .w(px(86.))
+                    .flex_shrink_0()
+                    .text_size(px(13.))
+                    .text_color(rgb(p.muted()))
+                    .child("Target ping"),
+            )
+            .child(
+                input_box(p)
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(6.))
+                    .when(!automatic, |d| d.border_color(tint_alpha(p.accent(), 0.5)))
+                    .child(div().flex_1().min_w_0().child(self.fast_connect_text.clone()))
+                    .child(div().text_color(rgb(p.faint())).child("ms")),
+            )
+            .child(
+                primary_action("fast-connect-save", p)
+                    .child(icon("save", p.on_accent(), 16.))
+                    .child("Save")
+                    .on_click(cx.listener(|view, _, _, cx| view.save_fast_connect_target(cx))),
+            );
+        let current = match self.fast_connect.target_rtt_ms {
+            0 => "lowest ping (auto)".to_owned(),
+            ms => format!("target {ms} ms"),
+        };
+        let controls = div()
+            .child(div().flex().items_center().gap(px(14.)).child(toggle).child(mode))
+            .child(target)
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(rgb(p.faint()))
+                    .child(format!(
+                        "Current mode: {current}{}",
+                        if enabled { "" } else { " · Fast Connect is off" }
+                    )),
+            )
+            .when_some(self.fast_connect_message.as_ref(), |d, (error, message)| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_size(px(12.))
+                        .text_color(rgb(if *error { p.bad() } else { p.good() }))
+                        .when(!*error, |d| d.child(icon("check", p.good(), 14.)))
+                        .child(message.clone()),
+                )
+            });
+        settings_band(
+            "Fast Connect",
+            Some("Tries several connections when you log in and keeps a fast one. If none meets the target, it keeps the best it found.".into()),
+            None,
+            controls,
+            false,
+            p,
+        )
+    }
+
+    fn settings_page(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let swatch = div()
+            .id("theme-color-picker")
+            .w(px(64.))
+            .h(px(36.))
+            .p(px(4.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(p.edge())
+            .bg(p.well())
+            .cursor_pointer()
+            .child(
+                div()
+                    .size_full()
+                    .rounded(px(5.))
+                    .border_1()
+                    .border_color(tint_alpha(0xffffff, 0.18))
+                    .bg(rgb(p.tint)),
+            )
+            .on_click(cx.listener(|view, _, window, cx| view.pick_color(window, cx)));
+        let mut fields = div()
+            .flex()
+            .items_end()
+            .gap(px(10.))
+            .child(field_label("Color", p).flex_shrink_0().child(swatch));
+        for (index, label) in ["HEX", "R", "G", "B"].into_iter().enumerate() {
+            fields = fields.child(
+                field_label(label, p)
+                    .when(index == 0, |d| d.flex_1().min_w(px(90.)))
+                    .when(index > 0, |d| d.w(px(58.)).flex_shrink_0())
+                    .child(input_box(p).child(self.colors[index].clone())),
+            );
+        }
+        let entity = cx.entity();
+        let value = self.preview_transparency.unwrap_or(self.state.transparency);
+        let slider = div()
+            .id("transparency-slider")
+            .w_full()
+            .h(px(24.))
+            .flex()
+            .items_center()
+            .relative()
+            .cursor_pointer()
+            .track_focus(&self.slider_focus)
+            .child(
+                canvas(
+                    move |bounds, _, cx| {
+                        entity.update(cx, |view, _| view.slider_bounds = Some(bounds));
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .h(px(6.))
+                    .rounded_full()
+                    .bg(p.soft_edge())
+                    .child(
+                        div()
+                            .h_full()
+                            .w(relative(f32::from(value) / 100.))
+                            .rounded_full()
+                            .bg(rgb(p.accent())),
+                    ),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(relative(f32::from(value) / 100.))
+                    .ml(px(-8.))
+                    .size(px(16.))
+                    .rounded_full()
+                    .border_2()
+                    .border_color(rgb(p.ink()))
+                    .bg(rgb(p.accent())),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|view, event: &gpui::MouseDownEvent, window, cx| {
+                    view.slider_focus.focus(window, cx);
+                    view.slider_dragging = true;
+                    view.move_slider(event.position, cx);
+                    cx.stop_propagation();
+                }),
+            )
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
+                let delta = match event.keystroke.key.as_str() {
+                    "left" | "down" => -1,
+                    "right" | "up" => 1,
+                    _ => return,
+                };
+                let value = (i16::from(view.state.transparency) + delta).clamp(0, 100) as u8;
+                view.appearance(view.state.theme_color.clone(), value, cx);
+                cx.stop_propagation();
+            }));
+        let appearance = settings_band(
+            "Appearance",
+            Some("Window tint and glass. Changes show at once.".into()),
+            Some(
+                settings_action("reset-appearance", p)
+                    .child("Reset to default")
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.appearance("#2C3037".into(), 36, cx);
+                    }))
+                    .into_any_element(),
+            ),
+            div()
+                .child(fields)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .text_size(px(13.))
+                                .text_color(rgb(p.muted()))
+                                .child("Transparency")
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(p.accent()))
+                                        .child(format!("{value}%")),
+                                ),
+                        )
+                        .child(slider)
+                        .child(
+                            div()
+                                .flex()
+                                .justify_between()
+                                .text_size(px(11.5))
+                                .text_color(rgb(p.faint()))
+                                .child("Solid")
+                                .child("Transparent"),
+                        ),
+                )
+                .when_some(self.appearance_error.clone(), |d, error| {
+                    d.child(div().text_size(px(12.)).text_color(rgb(p.bad())).child(error))
+                }),
+            false,
+            p,
+        );
+        let clean = self.state.clean_start;
+        let log = settings_band(
+            "Log",
+            None,
+            None,
+            div().child(
+                div()
+                    .id("clean-start")
+                    .flex()
+                    .items_center()
+                    .gap(px(16.))
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(div().text_size(px(13.5)).child("Clear the log every time you press Start"))
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .text_color(rgb(p.faint()))
+                                    .child("Each session starts with an empty log."),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(if clean { p.accent() } else { p.faint() }))
+                            .child(div().w(px(24.)).flex().justify_end().child(if clean { "On" } else { "Off" }))
+                            .child(switch_track(p, clean, true)),
+                    )
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        let enabled = !view.state.clean_start;
+                        let result = view.controller.lock().unwrap().set_clean_start(enabled);
+                        match result {
+                            Ok(()) => view.state.clean_start = enabled,
+                            Err(error) => view.appearance_error = Some(format!("{error:#}")),
+                        }
+                        cx.notify();
+                    })),
+            ),
+            false,
+            p,
+        );
+        let profile = self.state.profile.clone();
+        let busy = self.update_status.busy();
+        let status = |color: u32, glyph: Option<&'static str>, text: String| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_size(px(12.5))
+                .text_color(rgb(color))
+                .when_some(glyph, |d, glyph| d.child(icon(glyph, color, 14.)))
+                .child(div().min_w_0().child(text))
+        };
+        let running = self.state.engine.is_some();
+        let update_status = match &self.update_status {
+            UpdateStatus::Idle => None,
+            UpdateStatus::Checking => {
+                Some(status(p.faint(), None, "Checking GitHub for a newer version…".into()))
+            }
+            UpdateStatus::NotConfigured => Some(status(
+                p.faint(),
+                None,
+                "Update checks aren't set up in this build yet.".into(),
+            )),
+            UpdateStatus::UpToDate => {
+                Some(status(p.good(), Some("check"), "You have the latest version.".into()))
+            }
+            UpdateStatus::Available { latest, page } => {
+                let page = page.clone();
+                Some(
+                    status(p.accent(), None, format!("Version {latest} is available."))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .gap(px(12.))
+                        .child(
+                            primary_action("open-update-page", p)
+                                .child(icon("download", p.on_accent(), 15.))
+                                .child("Open download page")
+                                .on_click(move |_, _, cx| cx.open_url(&page)),
+                        ),
+                )
+            }
+            UpdateStatus::Downloading { latest, percent } => Some(status(
+                p.faint(),
+                Some("download"),
+                format!("Downloading version {latest} ({percent}%)"),
+            )),
+            // While Toolbox runs, restarting would cut off the game: it waits.
+            UpdateStatus::Ready { version } => Some(
+                status(
+                    p.good(),
+                    Some("check"),
+                    if running || self.update_install.is_none() {
+                        format!("Version {version} installs the next time you open Rust Toolbox.")
+                    } else {
+                        format!("Version {version} is ready to install.")
+                    },
+                )
+                .gap(px(12.))
+                .when(!running && self.update_install.is_some(), |d| {
+                    d.child(
+                        primary_action("restart-to-update", p)
+                            .child(icon("refresh", p.on_accent(), 15.))
+                            .child("Restart now")
+                            .on_click(cx.listener(|view, _, _, cx| view.restart_to_update(cx))),
+                    )
+                }),
+            ),
+            UpdateStatus::Failed(error) => Some(status(
+                p.bad(),
+                Some("alert"),
+                format!("{}.", error.trim_end_matches('.')),
+            )),
+        };
+        let updates = div()
+            .flex()
+            .items_center()
+            .gap(px(14.))
+            .child(
+                settings_action("check-for-updates", p)
+                    .child(icon("refresh", p.muted(), 15.))
+                    .child(if self.update_status == UpdateStatus::Checking {
+                        "Checking…"
+                    } else {
+                        "Check for updates"
+                    })
+                    .when(busy, |d| d.opacity(0.6).cursor_default())
+                    .on_click(cx.listener(|view, _, _, cx| view.check_for_updates(true, cx))),
+            )
+            .children(update_status);
+        let about = settings_band(
+            "About",
+            None,
+            None,
+            div().child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .text_size(px(12.5))
+                            .text_color(rgb(p.faint()))
+                            .child(format!(
+                                "Rust Toolbox v{}{}",
+                                env!("CARGO_PKG_VERSION"),
+                                if crate::elevation::is_admin() { " · running as administrator" } else { "" },
+                            ))
+                            .child(div().truncate().child(profile.display().to_string())),
+                    )
+                    .child(
+                        settings_action("show-toolbox-folder", p)
+                            .child(icon("folder", p.muted(), 15.))
+                            .child("Show Toolbox folder")
+                            .on_click(move |_, _, cx| cx.reveal_path(&profile)),
+                    )
+                    .child(
+                        settings_action("about-discord", p)
+                            .child(icon("discord", p.muted(), 15.))
+                            .child("Discord")
+                            .on_click(|_, _, cx| cx.open_url("https://discord.gg/CZMYNhXwwS")),
+                    ),
+            )
+            .child(updates),
+            true,
+            p,
+        );
+        div()
+            .id("settings-scroll")
+            .size_full()
+            .overflow_y_scroll()
+            // One panel of full-width bands: each setting's name on the left, its controls on the right.
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(p.soft_edge())
+                    .bg(tint_alpha(p.ink(), 0.022))
+                    .child(appearance)
+                    .child(self.fast_connect_band(p, cx))
+                    .child(log)
+                    .child(about),
+            )
+            .into_any_element()
+    }
+}
+include!("launcher_dynamic_day.rs");
+impl Render for Launcher {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(feature = "memory-profile")]
+        crate::memory_profile::observe_gpu(window);
+        if !self.color_blur_registered {
+            self.color_blur_registered = true;
+            for (index, field) in self.colors.iter().enumerate() {
+                cx.on_blur(&field.read(cx).focus.clone(), window, move |view, _, cx| {
+                    view.apply_color_input(index, cx)
+                })
+                .detach();
+            }
+        }
+        if !self.first_frame {
+            self.first_frame = true;
+            self.controller.lock().unwrap().note(
+                "INFO",
+                format!(
+                    "[launcher] First GPUI window frame rendered in {:.2} ms",
+                    self.started.elapsed().as_secs_f64() * 1000.
+                ),
+            );
+            let state = self.controller.lock().unwrap().snapshot();
+            self.adopt_state(state);
+        }
+        self.refresh_view_caches();
+        let p = self.palette();
+        // Shorter labels keep the header and the tab row on one line in narrow windows.
+        let compact = window.viewport_size().width < px(1180.);
+        self.gear.update(cx, |gear, cx| {
+            gear.set_running(self.gear_running() && !self.hidden, cx)
+        });
+        let well = |inner: AnyElement| {
+            div()
+                .size_full()
+                .min_h_0()
+                .rounded(px(12.))
+                .border_1()
+                .border_color(p.soft_edge())
+                .bg(p.well())
+                .overflow_hidden()
+                .child(inner)
+                .into_any_element()
+        };
+        let content = if self.show_logger {
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(15.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Packet Logger"),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(well(div().size_full().p_3().child(self.logger.clone()).into_any_element())),
+                )
+                .into_any_element()
+        } else {
+            match self.tab {
+                Tab::Logs => self.log_page(p, cx),
+                Tab::Mods => self.mods_page(p, cx),
+                Tab::Settings => self.settings_page(p, cx),
+                Tab::ModSettings => match self.mod_settings_tab.as_ref() {
+                    Some(page) if page.id == "dynamic-day" => well(self.dynamic_day_page(p, cx)),
+                    Some(page) => {
+                        if let Some(editor) = &page.editor {
+                            editor.update(cx, |editor, cx| {
+                                editor.set_appearance(p.ink(), p.muted(), p.accent(), cx);
+                            });
+                        }
+                        well(
+                            div()
+                                .size_full()
+                                .min_h_0()
+                                .children(page.editor.clone())
+                                .into_any_element(),
+                        )
+                    }
+                    None => self.mods_page(p, cx),
+                },
+            }
+        };
+        let sheen = p.sheen(((if p.bright { 0.36 } else { 0.14 }) * p.scale()).min(0.36));
+        let body = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .flex_col()
+            .rounded_b(px(17.))
+            .bg(tint_alpha(p.tint, 0.22 * p.scale()))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded_b(px(17.))
+                    .bg(linear_gradient(
+                        135.,
+                        linear_color_stop(sheen, 0.),
+                        linear_color_stop(tint_alpha(0xffffff, 0.), 1.),
+                    )),
+            )
+            .child(self.hero(p, compact, cx))
+            .child(self.tab_row(p, compact, cx))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .pt(px(16.))
+                    .px(px(26.))
+                    .pb(px(20.))
+                    .flex()
+                    .flex_col()
+                    .child(content),
+            );
+        div()
+            .id("toolbox-root")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key))
+            .capture_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+                if view.search_visible
+                    && event.keystroke.key == "enter"
+                    && event.keystroke.modifiers.shift
+                    && view.log_search.read(cx).focus.is_focused(window)
+                {
+                    view.next_log_match(-1);
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+            .size_full()
+            .rounded(px(18.))
+            .overflow_hidden()
+            .border_1()
+            .border_color(tint_alpha(0xffffff, 0.20))
+            .bg(tint_alpha(p.tint, p.alpha()))
+            .font_family("Segoe UI")
+            .text_size(px(13.))
+            .text_color(rgb(p.ink()))
+            .flex()
+            .flex_col()
+            .child(self.titlebar(p, cx))
+            .child(body)
+            .on_mouse_move(cx.listener(|view, event: &gpui::MouseMoveEvent, _, cx| {
+                if view.slider_dragging && event.dragging() {
+                    view.move_slider(event.position, cx);
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|view, _, _, cx| {
+                    view.log_dragging = false;
+                    view.finish_slider(cx);
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|view, _, _, cx| {
+                    view.log_dragging = false;
+                    view.finish_slider(cx);
+                }),
+            )
+    }
+}
+
+#[cfg(test)]
+mod ping_and_log_tests {
+    use super::*;
+
+    #[test]
+    fn log_style_keeps_brackets_and_ignores_brackets_in_prose() {
+        let text = "[INFO] [06:00:02] [pinger] 測定 [not a prefix]";
+        let labels: Vec<_> = log_prefixes(text)
+            .map(|(range, time)| (&text[range], time))
+            .collect();
+        assert_eq!(labels, [("[INFO]", false), ("[06:00:02]", true), ("[pinger]", false)]);
+    }
+
+    #[test]
+    fn log_highlight_can_split_a_bold_prefix_without_overlapping_runs() {
+        let text = "[INFO] [pinger] 測定";
+        let styles = styled_log_ranges(text, Some(2..5), 0x999999);
+        assert!(styles.windows(2).all(|runs| runs[0].0.end <= runs[1].0.start));
+        assert_eq!(styles[1].0, 2..5);
+        assert_eq!(styles[1].1.font_weight, Some(FontWeight::BOLD));
+        assert!(styles[1].1.background_color.is_some());
+    }
+}

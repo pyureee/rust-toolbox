@@ -1,0 +1,8 @@
+{
+  "enabled": true,
+  "advancedCooldowns": true,
+  "advancedProjectiles": true,
+  "advancedNpcsAttacks": true,
+  "notifications": false,
+  "serverTimeout": 150
+}

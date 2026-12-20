@@ -1,0 +1,11 @@
+{
+  "version": 3.0,
+  "data": {
+    "timeType": "static",
+    "staticTime": "morning-weather",
+    "updateTryDelay": 1800000,
+    "delayAtSpawn": 3000,
+    "transitionTime": 5,
+    "enabled": false
+  }
+}

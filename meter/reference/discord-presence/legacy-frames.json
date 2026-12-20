@@ -1,0 +1,476 @@
+{
+  "disconnected": {
+    "args": {
+      "pid": 4242,
+      "activity": null
+    },
+    "cmd": "SET_ACTIVITY",
+    "nonce": "1"
+  },
+  "chat_off": null,
+  "rich_presence_off": null,
+  "lobby": {
+    "args": {
+      "pid": 4242,
+      "activity": {
+        "state": "Test Gateway",
+        "details": "Character selection",
+        "assets": {
+          "large_image": "tera_default"
+        },
+        "instance": false
+      }
+    },
+    "cmd": "SET_ACTIVITY",
+    "nonce": "1"
+  },
+  "lobby_private": {
+    "args": {
+      "pid": 4242,
+      "activity": {
+        "details": "Playing",
+        "assets": {
+          "large_image": "tera_default"
+        },
+        "instance": false
+      }
+    },
+    "cmd": "SET_ACTIVITY",
+    "nonce": "1"
+  },
+  "idle": {
+    "args": {
+      "pid": 4242,
+      "activity": {
+        "state": "Solo",
+        "details": "Idle",
+        "assets": {
+          "large_image": "tera_default",
+          "small_image": "class_lancer",
+          "small_text": "Lvl 65 Fixture Hero (Test Home)"
+        },
+        "instance": false
+      }
+    },
+    "cmd": "SET_ACTIVITY",
+    "nonce": "1"
+  },
+  "party": {
+    "args": {
+      "pid": 4242,
+      "activity": {
+        "state": "In party",
+        "details": "Idle",
+        "assets": {
+          "large_image": "tera_default",
+          "small_image": "class_lancer",
+          "small_text": "Lvl 65 Fixture Hero (Test Home)"
+        },
+        "party": {
+          "id": "none",
+          "privacy": 0,
+          "size": [
+            2,
+            5
+          ]
+        },
+        "instance": false
+      }
+    },
+    "cmd": "SET_ACTIVITY",
+    "nonce": "1"
+  },
+  "raid": {
+    "args": {
+      "pid": 4242,
+      "activity": {
+        "state": "In raid",
+        "details": "Idle",
+        "assets": {
+          "large_image": "tera_default",
+          "small_image": "class_lancer",
+          "small_text": "Lvl 65 Fixture Hero (Test Home)"
+        },
+        "party": {
+          "id": "none",
+          "privacy": 0,
+          "size": [
+            2,
+            30
+          ]
+        },
+        "instance": false
+      }
+    },
+    "cmd": "SET_ACTIVITY",
+    "nonce": "1"
+  },
+  "dungeon_queue": {
+    "args": {
+      "pid": 4242,
+      "activity": {
+        "state": "In party | IMS",
+        "details": "In dungeon matching",
+        "timestamps": {
+          "start": 1700000000123
+        },
+        "assets": {
+          "large_image": "tera_default",
+          "small_image": "class_lancer",
+          "small_text": "Lvl 65 Fixture Hero (Test Home)"
+        },
+        "party": {
+          "id": "none",
+          "privacy": 0,
+          "size": [
+            2,
+            5
+          ]
+        },
+        "instance": false
+      }
+    },
+    "cmd": "SET_ACTIVITY",
+    "nonce": "1"
+  },
+  "battleground_queue": {
+    "args": {
+      "pid": 4242,
+      "activity": {
+        "state": "In party | BG Queue",
+        "details": "In battleground matching",
+        "timestamps": {
+          "start": 1700000000123
+        },
+        "assets": {
+          "large_image": "tera_default",
+          "small_image": "class_lancer",
+          "small_text": "Lvl 65 Fixture Hero (Test Home)"
+        },
+        "party": {
+          "id": "none",
+          "privacy": 0,
+          "size": [
+            2,
+            5
+          ]
+        },
+        "instance": false
+      }
+    },
+    "cmd": "SET_ACTIVITY",
+    "nonce": "1"
+  },
+  "lfg_with_queue": {
+    "args": {
+      "pid": 4242,
+      "activity": {
+        "state": "In party | BG Queue",
+        "details": "LFG | Synthetic LFG",
+        "timestamps": {
+          "start": 1700000005123
+        },
+        "assets": {
+          "large_image": "tera_default",
+          "small_image": "class_lancer",
+          "small_text": "Lvl 65 Fixture Hero (Test Home)"
+        },
+        "party": {
+          "id": "none",
+          "privacy": 0,
+          "size": [
+            2,
+            5
+          ]
+        },
+        "instance": false
+      }
+    },
+    "cmd": "SET_ACTIVITY",
+    "nonce": "1"
+  },
+  "lfg_queue_party_hidden": {
+    "args": {
+      "pid": 4242,
+      "activity": {
+        "state": "| BG Queue",
+        "details": "LFG | Synthetic LFG",
+        "timestamps": {
+          "start": 1700000005123
+        },
+        "assets": {
+          "large_image": "tera_default",
+          "small_image": "class_lancer",
+          "small_text": "Lvl 65 Fixture Hero (Test Home)"
+        },
+        "instance": false
+      }
+    },
+    "cmd": "SET_ACTIVITY",
+    "nonce": "1"
+  },
+  "status_and_party_hidden": {
+    "args": {
+      "pid": 4242,
+      "activity": {
+        "details": "Playing",
+        "assets": {
+          "large_image": "tera_default",
+          "small_image": "class_lancer",
+          "small_text": "Lvl 65 Fixture Hero (Test Home)"
+        },
+        "instance": false
+      }
+    },
+    "cmd": "SET_ACTIVITY",
+    "nonce": "1"
+  },
+  "lfg_truncated": {
+    "args": {
+      "pid": 4242,
+      "activity": {
+        "state": "In party | BG Queue",
+        "details": "LFG | 界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界",
+        "timestamps": {
+          "start": 1700000005123
+        },
+        "assets": {
+          "large_image": "tera_default",
+          "small_image": "class_lancer",
+          "small_text": "Lvl 65 Fixture Hero (Test Home)"
+        },
+        "party": {
+          "id": "none",
+          "privacy": 0,
+          "size": [
+            2,
+            5
+          ]
+        },
+        "instance": false
+      }
+    },
+    "cmd": "SET_ACTIVITY",
+    "nonce": "1"
+  },
+  "fight_full_hp": {
+    "args": {
+      "pid": 4242,
+      "activity": {
+        "state": "In party | BG Queue",
+        "details": "Fight | 0% | Fixture Boss",
+        "timestamps": {
+          "start": 1700000010123
+        },
+        "assets": {
+          "large_image": "tera_default",
+          "small_image": "class_lancer",
+          "small_text": "Lvl 65 Fixture Hero (Test Home)"
+        },
+        "party": {
+          "id": "none",
+          "privacy": 0,
+          "size": [
+            2,
+            5
+          ]
+        },
+        "instance": false
+      }
+    },
+    "cmd": "SET_ACTIVITY",
+    "nonce": "1"
+  },
+  "fight_partial": {
+    "args": {
+      "pid": 4242,
+      "activity": {
+        "state": "In party | BG Queue",
+        "details": "Fight | 75% | Fixture Boss",
+        "timestamps": {
+          "start": 1700000010123
+        },
+        "assets": {
+          "large_image": "tera_default",
+          "small_image": "class_lancer",
+          "small_text": "Lvl 65 Fixture Hero (Test Home)"
+        },
+        "party": {
+          "id": "none",
+          "privacy": 0,
+          "size": [
+            2,
+            5
+          ]
+        },
+        "instance": false
+      }
+    },
+    "cmd": "SET_ACTIVITY",
+    "nonce": "1"
+  },
+  "fight_same_name": {
+    "args": {
+      "pid": 4242,
+      "activity": {
+        "state": "In party | BG Queue",
+        "details": "Fight | 58% | Fixture Boss",
+        "timestamps": {
+          "start": 1700000010123
+        },
+        "assets": {
+          "large_image": "tera_default",
+          "small_image": "class_lancer",
+          "small_text": "Lvl 65 Fixture Hero (Test Home)"
+        },
+        "party": {
+          "id": "none",
+          "privacy": 0,
+          "size": [
+            2,
+            5
+          ]
+        },
+        "instance": false
+      }
+    },
+    "cmd": "SET_ACTIVITY",
+    "nonce": "1"
+  },
+  "fight_multiple": {
+    "args": {
+      "pid": 4242,
+      "activity": {
+        "state": "In party | BG Queue",
+        "details": "Fight | 50% | Various",
+        "timestamps": {
+          "start": 1700000010123
+        },
+        "assets": {
+          "large_image": "tera_default",
+          "small_image": "class_lancer",
+          "small_text": "Lvl 65 Fixture Hero (Test Home)"
+        },
+        "party": {
+          "id": "none",
+          "privacy": 0,
+          "size": [
+            2,
+            5
+          ]
+        },
+        "instance": false
+      }
+    },
+    "cmd": "SET_ACTIVITY",
+    "nonce": "1"
+  },
+  "fight_zero_hp": {
+    "args": {
+      "pid": 4242,
+      "activity": {
+        "state": "In party | BG Queue",
+        "details": "Fight | 58% | Various",
+        "timestamps": {
+          "start": 1700000010123
+        },
+        "assets": {
+          "large_image": "tera_default",
+          "small_image": "class_lancer",
+          "small_text": "Lvl 65 Fixture Hero (Test Home)"
+        },
+        "party": {
+          "id": "none",
+          "privacy": 0,
+          "size": [
+            2,
+            5
+          ]
+        },
+        "instance": false
+      }
+    },
+    "cmd": "SET_ACTIVITY",
+    "nonce": "1"
+  },
+  "visited_section": {
+    "args": {
+      "pid": 4242,
+      "activity": {
+        "state": "In party | BG Queue",
+        "details": "Fight | 58% | Various",
+        "timestamps": {
+          "start": 1700000010123
+        },
+        "assets": {
+          "large_image": "velika",
+          "large_text": "Velika (EU)",
+          "small_image": "class_lancer",
+          "small_text": "Lvl 65 Fixture Hero (Test Home)"
+        },
+        "party": {
+          "id": "none",
+          "privacy": 0,
+          "size": [
+            2,
+            5
+          ]
+        },
+        "instance": false
+      }
+    },
+    "cmd": "SET_ACTIVITY",
+    "nonce": "1"
+  },
+  "visited_section_hidden": {
+    "args": {
+      "pid": 4242,
+      "activity": {
+        "state": "In party | BG Queue",
+        "details": "Fight | 58% | Various",
+        "timestamps": {
+          "start": 1700000010123
+        },
+        "assets": {
+          "large_image": "tera_default",
+          "small_image": "class_lancer",
+          "small_text": "Lvl 65 Fixture Hero (Test Home)"
+        },
+        "party": {
+          "id": "none",
+          "privacy": 0,
+          "size": [
+            2,
+            5
+          ]
+        },
+        "instance": false
+      }
+    },
+    "cmd": "SET_ACTIVITY",
+    "nonce": "1"
+  },
+  "visited_coordinates": {
+    "section": 1,
+    "world": 1,
+    "guard": 1
+  },
+  "explicit_clear": {
+    "args": {
+      "pid": 4242,
+      "activity": null
+    },
+    "cmd": "SET_ACTIVITY",
+    "nonce": "1"
+  },
+  "legacy_empty_presence": {
+    "args": {
+      "pid": 4242,
+      "activity": {
+        "instance": false
+      }
+    },
+    "cmd": "SET_ACTIVITY",
+    "nonce": "1"
+  }
+}

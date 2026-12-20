@@ -1,0 +1,12 @@
+[
+  {
+    "type": "Reset",
+    "skills": 130100,
+    "message": "{icon} Reset"
+  },
+  {
+    "type": "Reset",
+    "skills": 140100,
+    "message": "{icon} Reset"
+  }
+]

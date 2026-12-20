@@ -1,0 +1,429 @@
+use super::*;
+use std::{
+    collections::HashMap,
+    fs,
+    io::{Read, Write},
+    net::TcpListener,
+    path::Path,
+    sync::{Arc, Mutex},
+};
+
+#[test]
+fn compares_versions() {
+    assert_eq!(is_newer("v0.2.0", "0.1.0"), Some(true));
+    assert_eq!(is_newer("0.1.0", "0.1.0"), Some(false));
+    assert_eq!(is_newer("v0.1", "0.1.0"), Some(false));
+    assert_eq!(is_newer("0.1.0", "0.2.0"), Some(false));
+    assert_eq!(is_newer("1.10.0", "1.9.9"), Some(true));
+    assert_eq!(is_newer("0.2.0", "0.2.0-beta.1"), Some(true));
+    assert_eq!(is_newer("0.2.0-beta.1", "0.2.0"), Some(false));
+    assert_eq!(is_newer("0.2.0+build.7", "0.2.0"), Some(false));
+    assert_eq!(is_newer("nightly", "0.1.0"), None);
+    assert_eq!(is_newer("", "0.1.0"), None);
+}
+
+#[test]
+fn reads_repository_links() {
+    let expected = Ok(("owner".to_owned(), "rust-toolbox".to_owned()));
+    for link in [
+        "https://github.com/owner/rust-toolbox",
+        "https://github.com/owner/rust-toolbox/",
+        "https://github.com/owner/rust-toolbox.git",
+        "https://github.com/owner/rust-toolbox/releases",
+        "https://github.com/owner/rust-toolbox/releases/latest",
+        "github.com/owner/rust-toolbox",
+        " owner/rust-toolbox ",
+    ] {
+        assert_eq!(repository_path(link).map_err(|e| e.to_string()), expected, "{link}");
+    }
+    for link in [
+        "https://github.com/owner",
+        "https://github.com/owner/repo/tree/main",
+        "https://github.com/../repo",
+        "owner/re po",
+    ] {
+        assert!(repository_path(link).is_err(), "{link}");
+    }
+}
+
+fn release_json(tag: &str, base: &str) -> String {
+    let asset = |name: &str| format!(r#"{{"name":"{name}","browser_download_url":"{base}/download/{name}"}}"#);
+    format!(
+        r#"{{"tag_name":"{tag}","html_url":"https://github.com/o/r/releases/tag/{tag}","assets":[{},{},{}]}}"#,
+        asset(PACKAGE_MANIFEST),
+        asset(PACKAGE_SIGNATURE),
+        asset(PACKAGE_ARCHIVE)
+    )
+}
+
+#[test]
+fn interprets_releases() {
+    let page = "https://github.com/o/r/releases/latest";
+    let trusted = ["https://github.com/"];
+    let newer = release_json("v0.2.0", "https://github.com/o/r/releases");
+    let UpdateCheck::Available(release) = interpret("0.1.0", &newer, page, &trusted).unwrap() else {
+        panic!("expected a newer release");
+    };
+    assert_eq!(release.latest, "0.2.0");
+    assert_eq!(release.page, "https://github.com/o/r/releases/tag/v0.2.0");
+    assert!(release.has_package());
+    assert_eq!(
+        interpret("0.2.0", &newer, page, &trusted).unwrap(),
+        UpdateCheck::UpToDate { latest: "0.2.0".into() }
+    );
+    // Links elsewhere are ignored, and so is a foreign release page.
+    let elsewhere = release_json("v0.3.0", "https://example.com").replace("https://github.com/o/r/releases/tag", "https://example.com/x");
+    let UpdateCheck::Available(release) = interpret("0.1.0", &elsewhere, page, &trusted).unwrap() else {
+        panic!("expected a newer release");
+    };
+    assert_eq!(release.page, page);
+    assert!(!release.has_package());
+    let bare = r#"{"tag_name":"v0.3.0"}"#;
+    let UpdateCheck::Available(release) = interpret("0.1.0", bare, page, &trusted).unwrap() else {
+        panic!("expected a newer release");
+    };
+    assert!(!release.has_package());
+    assert!(interpret("0.1.0", r#"{"tag_name":"latest"}"#, page, &trusted).is_err());
+    assert!(interpret("0.1.0", "not json", page, &trusted).is_err());
+}
+
+#[test]
+fn unset_repository_contacts_nothing() {
+    assert_eq!(
+        check_repository("0.1.0", "", "http://127.0.0.1:9").unwrap(),
+        UpdateCheck::NotConfigured
+    );
+}
+
+/// A loopback stand-in for GitHub: serves `files` by path (404 otherwise)
+/// and records each request line.
+struct FakeGitHub {
+    base: String,
+    files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    requests: Arc<Mutex<Vec<String>>>,
+}
+
+impl FakeGitHub {
+    fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let files: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::default();
+        let requests: Arc<Mutex<Vec<String>>> = Arc::default();
+        let (served, seen) = (files.clone(), requests.clone());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let mut head = Vec::new();
+                let mut buffer = [0; 1024];
+                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buffer) {
+                        Ok(0) | Err(_) => break,
+                        Ok(read) => head.extend_from_slice(&buffer[..read]),
+                    }
+                }
+                let head = String::from_utf8_lossy(&head).to_lowercase();
+                let path = head.split_whitespace().nth(1).unwrap_or_default().to_owned();
+                seen.lock().unwrap().push(head);
+                let body = served.lock().unwrap().get(&path).cloned();
+                let (status, body) = match body {
+                    Some(body) => ("200 OK", body),
+                    None => ("404 Not Found", br#"{"message":"Not Found"}"#.to_vec()),
+                };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(&body);
+            }
+        });
+        Self { base, files, requests }
+    }
+
+    fn serve(&self, path: &str, body: impl Into<Vec<u8>>) {
+        self.files.lock().unwrap().insert(path.into(), body.into());
+    }
+
+    /// Publishes `package` (a folder from `make_package`) as release `tag`.
+    fn publish(&self, tag: &str, package: &Path) {
+        self.serve("/repos/o/r/releases/latest", release_json(tag, &self.base));
+        for name in [PACKAGE_MANIFEST, PACKAGE_SIGNATURE, PACKAGE_ARCHIVE] {
+            self.serve(&format!("/download/{name}"), fs::read(package.join(name)).unwrap());
+        }
+    }
+}
+
+#[test]
+fn asks_github_for_the_latest_release() {
+    let github = FakeGitHub::start();
+    github.serve("/repos/o/r/releases/latest", release_json("v9.0.0", &github.base));
+    let UpdateCheck::Available(release) = check_repository("0.1.0", "https://github.com/o/r", &github.base).unwrap() else {
+        panic!("expected a newer release");
+    };
+    assert_eq!(release.latest, "9.0.0");
+    assert!(release.has_package());
+    let request = github.requests.lock().unwrap()[0].clone();
+    assert!(request.starts_with("get /repos/o/r/releases/latest "), "{request}");
+    assert!(request.contains("user-agent: rust-toolbox/0.1.0"), "{request}");
+    assert!(request.contains("accept: application/vnd.github+json"), "{request}");
+}
+
+#[test]
+fn explains_missing_releases() {
+    let github = FakeGitHub::start();
+    let error = check_repository("0.1.0", "o/r", &github.base).unwrap_err();
+    assert_eq!(error.to_string(), "No published release was found at github.com/o/r");
+}
+
+/// An installed copy: the launcher, the app, data, and the user's settings.
+fn installed_copy() -> tempfile::TempDir {
+    let install = tempfile::tempdir().unwrap();
+    let root = install.path();
+    for (path, body) in [
+        (LAUNCHER_FILE, "launcher 0.1.0"),
+        (APP_FILE, "app 0.1.0"),
+        ("bin/tera-client-interface-64.dll", "dll"),
+        ("data/data.json", "data 0.1.0"),
+        ("profile.json", "my profile"),
+        ("modules/afker/config.json", "my afker settings"),
+        ("logs/session.log", "my log"),
+    ] {
+        let path = manifest::under(root, path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, body).unwrap();
+    }
+    install
+}
+
+fn read(root: &Path, path: &str) -> String {
+    fs::read_to_string(manifest::under(root, path)).unwrap()
+}
+
+/// A release folder with the given files, packaged as `version`.
+fn package(version: &str, files: &[(&str, &str)], private_key: &str) -> tempfile::TempDir {
+    let from = tempfile::tempdir().unwrap();
+    for (path, body) in files {
+        let path = manifest::under(from.path(), path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, body).unwrap();
+    }
+    let out = tempfile::tempdir().unwrap();
+    make_package(from.path(), version, private_key, out.path()).unwrap();
+    out
+}
+
+fn found(github: &FakeGitHub, current: &str) -> Release {
+    match check_repository(current, "o/r", &github.base).unwrap() {
+        UpdateCheck::Available(release) => release,
+        other => panic!("expected a newer release, got {other:?}"),
+    }
+}
+
+#[test]
+fn downloads_installs_and_confirms_an_update() {
+    let (private, public) = generate_key().unwrap();
+    let github = FakeGitHub::start();
+    let package = package(
+        "0.2.0",
+        &[
+            (LAUNCHER_FILE, "launcher 0.2.0"),
+            (APP_FILE, "app 0.2.0"),
+            ("data/data.json", "data 0.2.0"),
+            ("bin/new-helper.dll", "new in 0.2.0"),
+        ],
+        &private,
+    );
+    github.publish("v0.2.0", package.path());
+    let install = installed_copy();
+    let root = install.path();
+
+    let release = found(&github, "0.1.0");
+    let mut seen = Vec::new();
+    let version = stage::stage_with(root, "0.1.0", &release, &public, &mut |done, total| seen.push((done, total))).unwrap();
+    assert_eq!(version, "0.2.0");
+    assert_eq!(staged_version(root).as_deref(), Some("0.2.0"));
+    let total = seen.last().unwrap().1;
+    assert_eq!(seen.first(), Some(&(0, total)));
+    assert_eq!(seen.last(), Some(&(total, total)));
+    // Staging alone changes nothing that is installed.
+    assert_eq!(read(root, APP_FILE), "app 0.1.0");
+
+    let result = install::apply_with(root, "0.1.0", &public).unwrap();
+    assert!(result.installed, "{result:?}");
+    assert_eq!(read(root, LAUNCHER_FILE), "launcher 0.2.0");
+    assert_eq!(read(root, APP_FILE), "app 0.2.0");
+    assert_eq!(read(root, "data/data.json"), "data 0.2.0");
+    assert_eq!(read(root, "bin/new-helper.dll"), "new in 0.2.0");
+    // Settings, mod configs, logs and unlisted files stay as they were.
+    assert_eq!(read(root, "profile.json"), "my profile");
+    assert_eq!(read(root, "modules/afker/config.json"), "my afker settings");
+    assert_eq!(read(root, "logs/session.log"), "my log");
+    assert_eq!(read(root, "bin/tera-client-interface-64.dll"), "dll");
+    assert_eq!(staged_version(root), None);
+    assert!(has_pending_install(root));
+    assert_eq!(take_result(root), Some(result));
+    assert_eq!(take_result(root), None);
+
+    confirm_started(root);
+    assert!(!has_pending_install(root));
+    assert_eq!(rollback(root).unwrap(), None);
+    assert!(!root.join("update/backup").exists());
+    // The next start finds nothing to do.
+    assert_eq!(install::apply_with(root, "0.2.0", &public), None);
+}
+
+#[test]
+fn rolls_back_an_update_that_never_started() {
+    let (private, public) = generate_key().unwrap();
+    let github = FakeGitHub::start();
+    let package = package(
+        "0.2.0",
+        &[(APP_FILE, "app 0.2.0"), ("bin/new-helper.dll", "new in 0.2.0")],
+        &private,
+    );
+    github.publish("v0.2.0", package.path());
+    let install = installed_copy();
+    let root = install.path();
+    stage::stage_with(root, "0.1.0", &found(&github, "0.1.0"), &public, &mut |_, _| {}).unwrap();
+    assert!(install::apply_with(root, "0.1.0", &public).unwrap().installed);
+
+    let result = rollback(root).unwrap().unwrap();
+    assert!(!result.installed);
+    assert_eq!(result.message, "Version 0.2.0 didn't start, so Rust Toolbox went back to 0.1.0");
+    assert_eq!(read(root, APP_FILE), "app 0.1.0");
+    assert!(!root.join("bin/new-helper.dll").exists());
+    assert_eq!(read(root, "profile.json"), "my profile");
+    assert!(!has_pending_install(root));
+    assert_eq!(take_result(root), Some(result));
+    // Automatic checks won't fetch 0.2.0 again; staging it by hand clears that.
+    assert_eq!(skipped_version(root).as_deref(), Some("0.2.0"));
+    stage::stage_with(root, "0.1.0", &found(&github, "0.1.0"), &public, &mut |_, _| {}).unwrap();
+    assert_eq!(skipped_version(root), None);
+}
+
+/// Runs a copy of a Windows program as `path`, the way the app runs while
+/// someone opens Rust Toolbox.exe again.
+#[cfg(windows)]
+fn run_as(path: &Path) -> std::process::Child {
+    let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    fs::copy(Path::new(&system).join(r"System32\PING.EXE"), path).unwrap();
+    std::process::Command::new(path)
+        .args(["-n", "30", "127.0.0.1"])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
+#[cfg(windows)]
+#[test]
+fn waits_while_files_are_in_use() {
+    let (private, public) = generate_key().unwrap();
+    let github = FakeGitHub::start();
+    let package = package("0.2.0", &[(APP_FILE, "app 0.2.0")], &private);
+    github.publish("v0.2.0", package.path());
+    let install = installed_copy();
+    let root = install.path();
+    stage::stage_with(root, "0.1.0", &found(&github, "0.1.0"), &public, &mut |_, _| {}).unwrap();
+
+    // The app is running: the update stays staged for a later start.
+    let mut running = run_as(&root.join(APP_FILE));
+    assert!(install::in_use(&root.join(APP_FILE)));
+    assert_eq!(install::apply_with(root, "0.1.0", &public), None);
+    assert_eq!(staged_version(root).as_deref(), Some("0.2.0"));
+    assert!(!has_pending_install(root));
+    running.kill().unwrap();
+    running.wait().unwrap();
+    assert!(!install::in_use(&root.join(APP_FILE)));
+    fs::write(root.join(APP_FILE), "app 0.1.0").unwrap();
+    assert!(install::apply_with(root, "0.1.0", &public).unwrap().installed);
+
+    // The new version opened late and is running: no rollback under it.
+    let mut running = run_as(&root.join(APP_FILE));
+    assert_eq!(rollback(root).unwrap(), None);
+    assert!(has_pending_install(root));
+    running.kill().unwrap();
+    running.wait().unwrap();
+    assert!(rollback(root).unwrap().is_some());
+    assert_eq!(read(root, APP_FILE), "app 0.1.0");
+}
+
+#[test]
+fn refuses_packages_that_fail_their_checks() {
+    let (private, public) = generate_key().unwrap();
+    let (_, other_public) = generate_key().unwrap();
+    let github = FakeGitHub::start();
+    let package = package("0.2.0", &[(APP_FILE, "app 0.2.0")], &private);
+    github.publish("v0.2.0", package.path());
+    let install = installed_copy();
+    let root = install.path();
+    let release = found(&github, "0.1.0");
+    let attempt = |key: &str| stage::stage_with(root, "0.1.0", &release, key, &mut |_, _| {});
+
+    // Signed by a different key.
+    let error = attempt(&other_public).unwrap_err();
+    assert!(error.to_string().contains("signature doesn't match"), "{error:#}");
+    // No key built in.
+    assert!(attempt("").is_err());
+    // Not newer than what is installed, even though GitHub's tag says so.
+    let error = stage::stage_with(root, "0.2.0", &release, &public, &mut |_, _| {}).unwrap_err();
+    assert!(error.to_string().contains("isn't newer"), "{error:#}");
+    // The archive changed after signing.
+    let mut archive = fs::read(package.path().join(PACKAGE_ARCHIVE)).unwrap();
+    let last = archive.len() - 30;
+    archive[last] ^= 0xff;
+    github.serve(&format!("/download/{PACKAGE_ARCHIVE}"), archive);
+    let error = attempt(&public).unwrap_err();
+    assert!(error.to_string().contains("damaged"), "{error:#}");
+    assert_eq!(staged_version(root), None);
+    // A release without the package can't be installed by itself.
+    let mut bare = release.clone();
+    bare.package = None;
+    assert!(stage::stage_with(root, "0.1.0", &bare, &public, &mut |_, _| {}).is_err());
+    // Nothing installed changed, and failed downloads leave nothing behind.
+    assert_eq!(read(root, APP_FILE), "app 0.1.0");
+    tidy(root);
+    assert_eq!(fs::read_dir(root.join("update")).unwrap().count(), 0);
+}
+
+#[test]
+fn refuses_staged_files_changed_before_install() {
+    let (private, public) = generate_key().unwrap();
+    let github = FakeGitHub::start();
+    let package = package("0.2.0", &[(LAUNCHER_FILE, "launcher 0.2.0"), (APP_FILE, "app 0.2.0")], &private);
+    github.publish("v0.2.0", package.path());
+    let install = installed_copy();
+    let root = install.path();
+    stage::stage_with(root, "0.1.0", &found(&github, "0.1.0"), &public, &mut |_, _| {}).unwrap();
+    fs::write(root.join("update/staged/files/bin/electron.exe"), "planted").unwrap();
+
+    let result = install::apply_with(root, "0.1.0", &public).unwrap();
+    assert!(!result.installed);
+    assert!(result.message.contains("damaged"), "{}", result.message);
+    assert_eq!(read(root, LAUNCHER_FILE), "launcher 0.1.0");
+    assert_eq!(read(root, APP_FILE), "app 0.1.0");
+    assert!(!has_pending_install(root));
+    assert_eq!(staged_version(root), None);
+}
+
+#[test]
+fn finds_the_install_folder_of_an_installed_app() {
+    let install = installed_copy();
+    let root = install.path();
+    assert_eq!(install_dir_of(&root.join("bin/electron.exe")).as_deref(), Some(root));
+    // A development build isn't in an install folder.
+    assert_eq!(install_dir_of(&root.join("target/release/toolbox-native-gui.exe")), None);
+    fs::remove_file(root.join(LAUNCHER_FILE)).unwrap();
+    assert_eq!(install_dir_of(&root.join("bin/electron.exe")), None);
+}
+
+#[test]
+fn launcher_lock_is_exclusive() {
+    let install = installed_copy();
+    let root = install.path();
+    assert!(lock_launcher(root).is_none(), "no update folder yet");
+    fs::create_dir_all(root.join("update")).unwrap();
+    let first = lock_launcher(root).unwrap();
+    assert!(lock_launcher(root).is_none());
+    drop(first);
+    assert!(lock_launcher(root).is_some());
+}

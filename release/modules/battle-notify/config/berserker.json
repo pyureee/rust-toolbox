@@ -1,0 +1,49 @@
+[
+  {
+    "type": "expiring",
+    "target": "Self",
+    "abnormalities": 400501,
+    "message": "{icon} {duration}",
+    "time_remaining": [
+      3
+    ]
+  },
+  {
+    "type": "Expiring",
+    "target": "Self",
+    "abnormalities": 401705,
+    "message": "{icon} {duration} ",
+    "time_remaining": [
+      5,
+      3,
+      1
+    ]
+  },
+  {
+    "type": "Reset",
+    "skills": 180600,
+    "message": "{icon} Lethal Strike Reset"
+  },
+  {
+    "type": "Reset",
+    "skills": 101110,
+    "message": "Cyclone Reset"
+  },
+  {
+    "type": "Expiring",
+    "skills": 50100,
+    "message": "{icon} CD {duration}",
+    "time_remaining": [
+      2
+    ]
+  },
+  null,
+  {
+    "type": "Expiring",
+    "skills": 80100,
+    "message": "{icon} CD {duration}",
+    "time_remaining": [
+      3
+    ]
+  }
+]

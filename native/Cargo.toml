@@ -1,0 +1,42 @@
+[package]
+name = "toolbox-native"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+# Keep candidate builds and their lockfile separate from the working preview.
+[workspace]
+
+[features]
+default = ["compact-pr-records"]
+shinra-preview = ["dep:toolbox-meter"]
+memory-profile = ["toolbox-core/memory-profile"]
+compact-pr-records = []
+
+[dependencies]
+anyhow = "1.0"
+aes = "0.8"
+base64 = "0.22"
+crossbeam-channel = "0.5"
+chrono = "0.4.45"
+chrono-tz = "0.10.4"
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+indexmap = { version = "2", features = ["serde"] }
+icu_collator = "2"
+icu_locale_core = "2"
+reqwest = { version = "0.12", default-features = false, features = ["native-tls", "hickory-dns"] }
+# Update packages: Ed25519 signatures and the release zip (both already in Cargo.lock).
+ring = "0.17"
+zip = { version = "=9.5.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+tokio = { version = "1", features = ["rt", "time", "net", "sync", "macros"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["float_roundtrip", "raw_value"] }
+sha2 = "0.10"
+tempfile = "3"
+toolbox-core = { path = "../crates/toolbox-core" }
+toolbox-meter = { path = "../meter", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "=0.62.2", features = ["Win32_Media_Speech", "Win32_System_Com", "Win32_Globalization"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Media", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_Globalization", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Diagnostics_Debug", "Win32_System_Memory", "Win32_Security"] }

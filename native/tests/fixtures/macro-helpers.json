@@ -1,0 +1,4 @@
+{
+  "input": "#NoTrayIcon\nstdin  := FileOpen(\"*\", \"r `n\")\nSetKeyDelay, -1\nSetMouseDelay, -1\nLoop {\n    query := RTrim(stdin.ReadLine(), \"`n\")\n    If (query == \"{f23}\" || query == \"{f24}\") {\n        SendLevel, 1\n        Send, %query%\n        SendLevel, 0\n    } Else If WinActive(\"ahk_pid 1234\") {\n        Send, %query%\n    }\n}\n",
+  "output": "#ErrorStdOut\n#NoTrayIcon\n#MaxHotkeysPerInterval 99999999999999999999\n#HotkeyInterval 0\n\nstdout := FileOpen(\"*\", \"w\")\n\n$~a::\r\n$~^q::\n    If WinActive(\"ahk_pid 1234\") {\n        StringReplace, Hotkey, A_ThisHotkey, $\n        StringReplace, Hotkey, Hotkey, ~\n        stdout.Write(Hotkey)\n        stdout.Read(0)\n    }\n    Return\n"
+}

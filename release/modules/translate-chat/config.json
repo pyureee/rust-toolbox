@@ -1,0 +1,10 @@
+{
+    "version":  2,
+    "data":  {
+                 "enabled":  false,
+                 "sourceLang":  "auto",
+                 "targetLang":  "en",
+                 "sendMode":  false,
+                 "sendLang":  "en"
+             }
+}

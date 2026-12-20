@@ -1,0 +1,11 @@
+{
+  "version": 3.0,
+  "data": {
+    "enabled": true,
+    "mode": "accurate",
+    "minThrottle": 20000,
+    "debug": false,
+    "customOpcodes": {},
+    "overrides": {}
+  }
+}

@@ -1,0 +1,399 @@
+//! Native network-module composition and owned teardown.
+use crate::{
+    camera::{CameraBridge, CameraSession, CameraStore},
+    chat::Chat,
+    ports::{Manager, Millis},
+    profile::Profile,
+    transport::ConnectionHandler,
+};
+use anyhow::Result;
+use std::{
+    path::Path,
+    sync::Arc,
+    time::{Instant, SystemTime, UNIX_EPOCH},
+};
+use toolbox_core::ProxyConnection;
+#[derive(Clone)]
+pub struct ClientServices {
+    pub logger: Option<Arc<crate::logger::registry::Registry>>,
+    pub game_pid: u32,
+    pub input: Option<Arc<dyn crate::input::Factory>>,
+    pub translation: Option<Arc<dyn crate::translate::backend::BackendFactory>>,
+    pub external: Option<crate::external::Connection>,
+    pub client_id: u64,
+    pub server_id: serde_json::Value,
+    pub server_name: String,
+    pub language: String,
+    pub queries: Arc<crate::query::Broker>,
+    pub data: Option<Arc<crate::client_data::ClientData>>,
+    pub settings: Arc<crate::settings::Bank>,
+    pub random: crate::random::Random,
+}
+pub struct ModSession {
+    pub logger: Arc<crate::logger::registry::Registry>,
+    wake: crate::transport::WakeSlot,
+    bank: Arc<crate::settings::Bank>,
+    pub ping: Arc<std::sync::Mutex<Option<Arc<crate::ping::Ping>>>>,
+    tcp_stats: Arc<std::sync::Mutex<crate::tcp_stats::Sampler>>,
+    pub library: Arc<std::sync::Mutex<Option<Arc<crate::library_state::Library>>>>,
+    base: CameraSession,
+    chat: Arc<Chat>,
+    manager: Arc<Manager>,
+    clock: Millis,
+    pub model: Option<Arc<crate::game_model::Model>>,
+}
+impl ModSession {
+    pub fn new(
+        root: &Path,
+        profile: &Profile,
+        connection: ProxyConnection,
+        camera: Arc<CameraStore>,
+        bridge: CameraBridge,
+        publisher: &str,
+        environment: &str,
+    ) -> Result<Self> {
+        let start = Instant::now();
+        let clock: Millis = Arc::new(move || start.elapsed().as_millis() as u64);
+        let wall: Millis = Arc::new(|| {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64
+        });
+        Self::construct(
+            root,
+            profile,
+            connection,
+            camera,
+            bridge,
+            publisher,
+            environment,
+            clock,
+            wall,
+            None,
+        )
+    }
+    pub fn new_with_services(
+        root: &Path,
+        profile: &Profile,
+        connection: ProxyConnection,
+        camera: Arc<CameraStore>,
+        bridge: CameraBridge,
+        publisher: &str,
+        environment: &str,
+        services: ClientServices,
+    ) -> Result<Self> {
+        let start = Instant::now();
+        let clock: Millis = Arc::new(move || start.elapsed().as_millis() as u64);
+        let wall: Millis = Arc::new(|| {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64
+        });
+        Self::construct(
+            root,
+            profile,
+            connection,
+            camera,
+            bridge,
+            publisher,
+            environment,
+            clock,
+            wall,
+            Some(services),
+        )
+    }
+    pub fn with_clock(
+        root: &Path,
+        profile: &Profile,
+        connection: ProxyConnection,
+        camera: Arc<CameraStore>,
+        bridge: CameraBridge,
+        publisher: &str,
+        environment: &str,
+        clock: Millis,
+        wall: Millis,
+    ) -> Result<Self> {
+        Self::construct(
+            root,
+            profile,
+            connection,
+            camera,
+            bridge,
+            publisher,
+            environment,
+            clock,
+            wall,
+            None,
+        )
+    }
+    pub fn with_clock_services(
+        root: &Path,
+        profile: &Profile,
+        connection: ProxyConnection,
+        camera: Arc<CameraStore>,
+        bridge: CameraBridge,
+        publisher: &str,
+        environment: &str,
+        clock: Millis,
+        wall: Millis,
+        services: ClientServices,
+    ) -> Result<Self> {
+        Self::construct(
+            root,
+            profile,
+            connection,
+            camera,
+            bridge,
+            publisher,
+            environment,
+            clock,
+            wall,
+            Some(services),
+        )
+    }
+    fn construct(
+        root: &Path,
+        profile: &Profile,
+        connection: ProxyConnection,
+        camera: Arc<CameraStore>,
+        bridge: CameraBridge,
+        publisher: &str,
+        environment: &str,
+        clock: Millis,
+        wall: Millis,
+        services: Option<ClientServices>,
+    ) -> Result<Self> {
+        let mut base = CameraSession::new_selected_with_clock(
+            connection,
+            camera,
+            bridge,
+            Arc::new(Instant::now),
+            profile.camera_enabled,
+        )?;
+        let mut runtime = base.runtime.clone();
+        runtime.set_clock(clock.clone());
+        let model = if profile
+            .modules
+            .iter()
+            .any(|module| module.enabled && module.id == "tera-game-state")
+        {
+            let data = services
+                .as_ref()
+                .and_then(|services| services.data.clone())
+                .ok_or_else(|| anyhow::anyhow!("Native client data provider is unavailable"))?;
+            let owner = runtime
+                .owner("tera-game-state", &crate::runtime::Scope::Network(1))
+                .ok_or_else(|| anyhow::anyhow!("Root game-state owner is missing"))?;
+            let model = crate::game_model::Model::install(
+                data,
+                &mut runtime,
+                &owner,
+                base.dispatch_mut(),
+                wall.clone(),
+            )?;
+            *model.me.server_id.lock().unwrap() = services
+                .as_ref()
+                .map(|services| services.server_id.clone())
+                .unwrap_or(serde_json::Value::Null);
+            Some(model)
+        } else {
+            None
+        };
+        let bank = services
+            .as_ref()
+            .map(|services| services.settings.clone())
+            .unwrap_or_else(|| crate::settings::Bank::new(root));
+        let settings = bank.get("command")?;
+        let chat = Chat::install(
+            &mut runtime,
+            base.dispatch_mut(),
+            settings,
+            publisher,
+            environment,
+        )?;
+        let library = Arc::new(std::sync::Mutex::new(None));
+        let wake = Arc::new(std::sync::Mutex::new(None));
+        let ping = Arc::new(std::sync::Mutex::new(None));
+        let tcp_stats = Arc::new(std::sync::Mutex::new(crate::tcp_stats::Sampler::default()));
+        let logger = services
+            .as_ref()
+            .and_then(|client| client.logger.clone())
+            .unwrap_or_else(|| Arc::new(crate::logger::registry::Registry::default()));
+        let available = profile
+            .modules
+            .iter()
+            .map(|module| module.id.clone())
+            .collect();
+        let manager = Manager::new(
+            root,
+            available,
+            profile
+                .modules
+                .iter()
+                .map(|module| (module.id.clone(), module.dependencies.clone()))
+                .collect(),
+            runtime.clone(),
+            chat.clone(),
+            wall,
+            crate::ports::Services {
+                logger: logger.clone(),
+                wake: wake.clone(),
+                ping: ping.clone(),
+                tcp_stats: tcp_stats.clone(),
+                library: library.clone(),
+                publisher: publisher.into(),
+                game: base.game.clone(),
+                model: model.clone(),
+                client: services.clone(),
+                settings: bank.clone(),
+                random: services
+                    .as_ref()
+                    .map(|services| services.random.clone())
+                    .unwrap_or_else(crate::random::system),
+                labels: profile
+                    .modules
+                    .iter()
+                    .map(|module| (module.id.clone(), module.command_prefix.clone()))
+                    .collect(),
+                reloadable: profile
+                    .modules
+                    .iter()
+                    .filter(|module| module.reloadable)
+                    .map(|module| module.id.clone())
+                    .collect(),
+                pr_cache: Default::default(),
+            },
+        );
+        let weak = Arc::downgrade(&manager);
+        chat.set_control(Arc::new(move |action, name, mode, dispatch| {
+            weak.upgrade()
+                .map(|manager| manager.control(action, name, mode, dispatch))
+                .unwrap_or(Ok(false))
+        }));
+        if profile
+            .modules
+            .iter()
+            .any(|module| module.enabled && module.id == "library")
+        {
+            manager.load("library", base.dispatch_mut())?;
+        }
+        for module in profile.modules.iter().filter(|module| {
+            module.enabled
+                && !matches!(
+                    module.id.as_str(),
+                    "camera-control" | "command" | "tera-game-state" | "library"
+                )
+        }) {
+            manager.load(&module.id, base.dispatch_mut())?;
+        }
+        // Dynamic Day is available as a live cosmetic setting. A legacy
+        // profile's disabled flag must not require restarting the launcher.
+        if profile.modules.iter().any(|module| module.id == "dynamic-day" && !module.enabled) {
+            if let Err(error) = manager.load("dynamic-day", base.dispatch_mut()) {
+                runtime.record_error(format!("[Dynamic Day] {error:#}"));
+            }
+        }
+        Ok(Self {
+            logger,
+            wake,
+            bank,
+            ping,
+            tcp_stats,
+            library,
+            base,
+            chat,
+            manager,
+            clock,
+            model,
+        })
+    }
+    pub fn execute(&mut self, line: &str) -> Result<bool> {
+        let args = crate::commands::parse_args(line)?;
+        Ok(self
+            .base
+            .runtime
+            .clone()
+            .execute(self.base.dispatch_mut(), &args)?
+            .is_some())
+    }
+    pub fn active_modules(&self) -> Vec<String> {
+        self.manager.active()
+    }
+    pub fn logs(&self) -> Vec<String> {
+        self.chat.logs()
+    }
+    pub fn runtime_errors(&self) -> Vec<String> {
+        self.base.runtime.errors()
+    }
+    pub fn module_settings(&self, id: &str) -> Result<serde_json::Value> {
+        self.manager.settings(id)
+    }
+}
+impl ConnectionHandler for ModSession {
+    fn running(&mut self) -> Result<Vec<String>> {
+        Ok(self
+            .active_modules()
+            .into_iter()
+            .map(|id| format!("[modules] Applied {id} to server connection"))
+            .collect())
+    }
+    fn has_console_logs(&self) -> bool {
+        self.chat.has_console_logs()
+    }
+    fn diagnostics_generation(&mut self) -> Option<u64> {
+        Some(
+            self.base
+                .runtime
+                .error_generation()
+                .wrapping_add(self.base.dispatch_mut().hook_error_seq),
+        )
+    }
+    fn diagnostics(&mut self) -> Vec<String> {
+        let mut errors = self.runtime_errors();
+        errors.extend(self.base.dispatch_mut().hook_errors.clone());
+        errors
+    }
+    fn take_console_logs(&mut self) -> Vec<crate::console::Line> {
+        self.chat.take_console_logs()
+    }
+    fn set_waker(&mut self, wake: crate::transport::Wake) {
+        *self.wake.lock().unwrap() = Some(wake.clone());
+        self.bank.register_waker(&self.wake);
+        wake();
+    }
+    fn connected(&mut self, server: &std::net::TcpStream) -> Result<()> {
+        self.tcp_stats.lock().unwrap().attach(server)?;
+        #[cfg(feature = "shinra-preview")]
+        self.base.runtime.clone().emit(self.base.dispatch_mut(), "toolbox.connection.connected", &serde_json::Value::Null);
+        Ok(())
+    }
+    fn connection(&mut self) -> &mut ProxyConnection {
+        self.base.connection()
+    }
+    fn tick(&mut self) -> Result<()> {
+        self.base.tick()?;
+        self.manager.tick(self.base.dispatch_mut());
+        self.base
+            .runtime
+            .clone()
+            .advance(self.base.dispatch_mut(), (self.clock)())?;
+        Ok(())
+    }
+    fn before_packet(&mut self) -> Result<()> {
+        self.manager.tick(self.base.dispatch_mut());
+        Ok(())
+    }
+    fn wait_duration(&self) -> std::time::Duration {
+        self.base
+            .runtime
+            .wait_duration(std::time::Duration::from_millis(100))
+    }
+}
+impl Drop for ModSession {
+    fn drop(&mut self) {
+        let _ = self.manager.shutdown(self.base.dispatch_mut());
+        let _ = self.chat.shutdown();
+    }
+}

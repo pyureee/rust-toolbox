@@ -1,0 +1,22 @@
+[package]
+name = "toolbox-meter"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT"
+
+[workspace]
+
+[dependencies]
+anyhow = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+roxmltree = "0.21"
+rust_xlsxwriter = "=0.102.0"
+sevenz-rust = { version = "=0.6.1", default-features = false, features = ["compress"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+toolbox-core = { path = "../crates/toolbox-core" }
+
+[dev-dependencies]
+tempfile = "3"
+zip = { version = "=9.5.1", default-features = false, features = ["deflate"] }

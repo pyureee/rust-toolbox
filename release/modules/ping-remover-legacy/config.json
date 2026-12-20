@@ -1,0 +1,76 @@
+{
+    "enabled":  true,
+    "block":  true,
+    "jaunt":  true,
+    "debug":  false,
+    "dash":  25,
+    "delay":  0,
+    "printPing":  true,
+    "printJitter":  false,
+    "pingRenewTimer":  100,
+    "maxPingCacheSize":  10,
+    "maxAcceptedJitter":  350,
+    "usingVPN":  false,
+    "fakePing":  false,
+    "bpr":  false,
+    "predictAttack":  false,
+    "easy_ohs":  false,
+    "lancer_auto_block":  {
+                              "enabled":  false,
+                              "skills":  {
+                                             "1":  false,
+                                             "3":  false,
+                                             "4":  false,
+                                             "7":  false,
+                                             "8":  false,
+                                             "9":  false,
+                                             "10":  false,
+                                             "12":  false,
+                                             "13":  false,
+                                             "17":  false,
+                                             "18-1":  false,
+                                             "21":  false,
+                                             "23":  false,
+                                             "24":  false,
+                                             "25":  false,
+                                             "27":  false,
+                                             "28":  false,
+                                             "30":  false
+                                         }
+                          },
+    "zerk_auto_block":  {
+                            "enabled":  false,
+                            "skills":  {
+                                           "1-0":  false,
+                                           "4":  false,
+                                           "6":  false,
+                                           "11":  false,
+                                           "15-10":  false,
+                                           "15-11":  false,
+                                           "15-12":  false,
+                                           "15-13":  false,
+                                           "15-14":  false,
+                                           "18":  false,
+                                           "24-0":  false,
+                                           "24-10":  false,
+                                           "24-11":  false,
+                                           "24-12":  false,
+                                           "24-13":  false,
+                                           "26":  false,
+                                           "31-1":  false,
+                                           "37":  false
+                                       }
+                        },
+    "lancer_entry_precast":  {
+                                 "enabled":  false,
+                                 "keyboard":  {
+                                                  "enabled":  false,
+                                                  "spring":  "",
+                                                  "wallop":  "",
+                                                  "onslaught":  "",
+                                                  "backstep":  "",
+                                                  "block":  "",
+                                                  "divine":  ""
+                                              }
+                             }
+}

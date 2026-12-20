@@ -1,0 +1,266 @@
+{
+    "combat":  {
+                   "party_only":  false,
+                   "bosses_only":  true,
+                   "boss_must_be_hit_by_me":  false,
+                   "idle_reset_seconds":  0
+               },
+    "scale":  1.3,
+    "updates_per_second":  1,
+    "topmost":  true,
+    "click_through":  false,
+    "shown_players":  5,
+    "language":  "Auto",
+    "show_crit_damage":  false,
+    "show_heal_crit":  true,
+    "detect_bosses_by_gauge":  false,
+    "appearance":  {
+                       "x":  100,
+                       "y":  100,
+                       "width":  350.0,
+                       "remember_position":  true,
+                       "main_opacity":  0.85,
+                       "detail_opacity":  0.85,
+                       "background":  4278190080,
+                       "border":  4278190080,
+                       "dps_color":  4294919270,
+                       "tank_color":  4282692348,
+                       "healer_color":  4282114635,
+                       "self_color":  4294222914,
+                       "hide_names":  false,
+                       "hide_general":  false,
+                       "show_graph":  false,
+                       "show_adds":  true,
+                       "dps_metrics":  [
+                                           "Dps",
+                                           "DamagePerc",
+                                           "CritRate",
+                                           "Damage",
+                                           "Deaths"
+                                       ],
+                       "tank_metrics":  [
+                                            "Dps",
+                                            "DamagePerc",
+                                            "CritRate",
+                                            "Damage",
+                                            "Deaths"
+                                        ],
+                       "healer_metrics":  [
+                                              "Dps",
+                                              "DamagePerc",
+                                              "HealCritRate",
+                                              "Damage",
+                                              "Deaths"
+                                          ]
+                   },
+    "hotkeys":  {
+                    "topmost":  {
+                                    "key":  "None",
+                                    "modifiers":  0
+                                },
+                    "paste":  {
+                                  "key":  "Home",
+                                  "modifiers":  0
+                              },
+                    "reset":  {
+                                  "key":  "Delete",
+                                  "modifiers":  0
+                              },
+                    "reset_current":  {
+                                          "key":  "Delete",
+                                          "modifiers":  2
+                                      },
+                    "excel_save":  {
+                                       "key":  "Next",
+                                       "modifiers":  2
+                                   },
+                    "click_through":  {
+                                          "key":  "PageUp",
+                                          "modifiers":  2
+                                      },
+                    "copies":  [
+                                   {
+                                       "hotkey":  {
+                                                      "key":  "End",
+                                                      "modifiers":  2
+                                                  },
+                                       "header":  "Damage Taken @ {encounter} {timer}:\\",
+                                       "content":  "[{class}] {name}: Hits: {hits_received} = {damage_received}; Death {deaths} = {death_duration} Aggro {aggro} = {aggro_duration}\\",
+                                       "low_dps_content":  "[{class}] {name}: Hits: {hits_received} = {damage_received}; Death {deaths} = {death_duration} Aggro {aggro} = {aggro_duration}\\",
+                                       "low_dps_threshold":  4.0,
+                                       "limit_name_length":  15,
+                                       "footer":  "",
+                                       "order_by":  "hits_received",
+                                       "descending":  true
+                                   },
+                                   {
+                                       "hotkey":  {
+                                                      "key":  "End",
+                                                      "modifiers":  4
+                                                  },
+                                       "header":  "{encounter} {timer} ({enrage}) {partyDps}:\\",
+                                       "content":  "{class}: {name}: {global_dps} | {death_duration} - {deaths}\\",
+                                       "low_dps_content":  "",
+                                       "low_dps_threshold":  0.0,
+                                       "limit_name_length":  10,
+                                       "footer":  "{debuff_list}\\",
+                                       "order_by":  "damage_percentage",
+                                       "descending":  true
+                                   }
+                               ],
+                    "remove_alt_enter":  true
+                },
+    "advanced":  {
+                     "servers":  [
+                                     {
+                                         "upload_url":  "https://api.teralogs.com/v2/asura/upload",
+                                         "allowed_area_url":  "https://api.teralogs.com/v2/asura/whitelist",
+                                         "glyph_url":  "https://api.teralogs.com/v2/asura/glyphs",
+                                         "username":  "",
+                                         "token":  "",
+                                         "enabled":  false
+                                     }
+                                 ],
+                     "chat_colors":  {
+                                         "alliance":  4278222848,
+                                         "area":  4286578816,
+                                         "emotes":  4294967295,
+                                         "general":  4294967040,
+                                         "group":  4278255615,
+                                         "guild":  4287688336,
+                                         "private_channel":  4294901760,
+                                         "raid":  4294944000,
+                                         "say":  4294967295,
+                                         "trading":  4288696877,
+                                         "whisper":  4294951115
+                                     },
+                     "allow_transparency":  true,
+                     "invisible_when_no_stats":  false,
+                     "always_visible":  true,
+                     "snap_to_borders":  true,
+                     "self_on_top":  false,
+                     "low_priority":  true,
+                     "aggro_timer":  true,
+                     "show_time_left":  false,
+                     "ignore_packets_threshold":  false,
+                     "boss_gauge":  {
+                                        "x":  0,
+                                        "y":  0,
+                                        "visible":  false,
+                                        "scale":  1.0
+                                    },
+                     "debuffs":  {
+                                     "x":  100,
+                                     "y":  400,
+                                     "visible":  true,
+                                     "scale":  1.0
+                                 },
+                     "history":  {
+                                     "x":  0,
+                                     "y":  0,
+                                     "visible":  false,
+                                     "scale":  1.0
+                                 },
+                     "popup_notification":  {
+                                                "x":  100,
+                                                "y":  100,
+                                                "visible":  true,
+                                                "scale":  1.0
+                                            },
+                     "no_abnormals_in_hud":  false,
+                     "graph":  {
+                                   "enabled":  false,
+                                   "animated":  false,
+                                   "displayed_interval":  120,
+                                   "cma_seconds":  10,
+                                   "mode":  "DPS"
+                               },
+                     "ui_language":  "Auto",
+                     "tts_max_size":  40,
+                     "tts_truncate":  false,
+                     "notifications":  true,
+                     "auto_disable_chat_when_overloaded":  false,
+                     "mute_sound":  false,
+                     "copy_inspect":  true,
+                     "disable_party_event":  false,
+                     "show_afk_events_ingame":  false,
+                     "export_excel":  false,
+                     "export_json":  false,
+                     "export_packet_logs":  false,
+                     "export_directory":  "",
+                     "export_path_template":  "{Area}/{Boss} {Date} {Time} {User}",
+                     "excel_cma_seconds":  1,
+                     "no_paste":  false,
+                     "format_paste":  true,
+                     "paste_delay_ms":  150,
+                     "rich_presence":  true,
+                     "rich_location":  true,
+                     "rich_character":  true,
+                     "rich_status":  true,
+                     "rich_party":  true
+                 },
+    "legacy":  {
+                   "alliance_color":  "#FF008000",
+                   "allow_transparency":  "true",
+                   "always_visible":  "false",
+                   "area_color":  "#FF800080",
+                   "autoDisableChatWhenOverloaded":  "false",
+                   "background_color":  "#FF000000",
+                   "border_color":  "#FF000000",
+                   "capture_mode":  "Toolbox",
+                   "click_throu":  "false",
+                   "copy_inspect":  "true",
+                   "debug":  "false",
+                   "detect_bosses_only_by_hp_bar":  "false",
+                   "disable_party_event":  "false",
+                   "display_only_boss_hit_by_meter_user":  "false",
+                   "display_timer_based_on_aggro":  "true",
+                   "emotes_color":  "#FFFFFFFF",
+                   "enable_chat_and_notifications":  "true",
+                   "enable_overlay":  "false",
+                   "excel":  "false",
+                   "excel_cma_dps_seconds":  "1",
+                   "excel_path_template":  "{Area}/{Boss} {Date} {Time} {User}",
+                   "excel_save_directory":  "",
+                   "format_paste_string":  "true",
+                   "general_color":  "#FFFFFF00",
+                   "group_color":  "#FF00FFFF",
+                   "guild_color":  "#FF90EE90",
+                   "idle_reset_timeout":  "0",
+                   "ignore_packets_threshold":  "false",
+                   "invisible_ui_when_no_stats":  "false",
+                   "json":  "false",
+                   "language":  "Auto",
+                   "lf_delay":  "150",
+                   "low_priority":  "true",
+                   "max_tts_size":  "40",
+                   "meter_user_on_top":  "false",
+                   "mute_sound":  "false",
+                   "no_abnormals_in_hud":  "false",
+                   "no_paste":  "false",
+                   "number_of_players_displayed":  "5",
+                   "only_bosses":  "true",
+                   "packets_collect":  "false",
+                   "partyonly":  "false",
+                   "private_channel_color":  "#FFFF0000",
+                   "remember_position":  "true",
+                   "remove_tera_alt_enter_hotkey":  "true",
+                   "say_color":  "#FFFFFFFF",
+                   "scale":  "1.3",
+                   "show_afk_events_ingame":  "false",
+                   "show_crit_damage_rate":  "false",
+                   "showhealcrit":  "true",
+                   "showtimeleft":  "false",
+                   "snapToBorders":  "true",
+                   "stat_dps_color":  "#FFFF4466",
+                   "stat_healer_color":  "#FF3BE24B",
+                   "stat_player_color":  "#FFFF0000",
+                   "stat_tank_color":  "#FF44B2FC",
+                   "topmost":  "true",
+                   "trading_color":  "#FFA0522D",
+                   "tts_size_exceeded_truncate":  "false",
+                   "ui_language":  "Auto",
+                   "updates_per_second":  "1",
+                   "whisper_color":  "#FFFFC0CB"
+               }
+}

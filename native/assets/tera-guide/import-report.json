@@ -1,0 +1,6734 @@
+{
+  "hashes": {
+    "tera-guide/guides/2105.js": "18fef19ef2f6243285603bbeccbcd1f35e2ce61136be6b87e957e278036bbd86",
+    "tera-guide/guides/2800.js": "69985782d759b407f53cf6d5c92e9d9b89aab9118be48ee49a6762debea861a8",
+    "tera-guide/guides/2802.js": "31ac8a2a0c87dde7b3c8202d0a60b471f694410585ed743622c9c60b5eb276c5",
+    "tera-guide/guides/2803.js": "f1f69bf2a1cd847315a65345001637eed87115e8800a5ecb876e9f5d031d65cb",
+    "tera-guide/guides/2804.js": "c7fff391d9fc98d16313395574c972edb94a59cf6f3e2393eb1c5d88ca8605d6",
+    "tera-guide/guides/2809.js": "03943a37dfa9dac1e7713c510ae4cae9c7140fa3370e67b74544da9211417715",
+    "tera-guide/guides/2811.js": "2709526c4a77e2e0b755c77228a72ac71de49c67e581a204bfa33e3d2de7d207",
+    "tera-guide/guides/2813.js": "52f6a5b62b32bde2eeb0e216f5364d1f7b6dc311e003a5243bb31bfffc493654",
+    "tera-guide/guides/2814.js": "38a30ab19e1496ce20da880949e0e3e59600f5656f7bc9e46160981954697f1a",
+    "tera-guide/guides/2816.js": "518f3ed9ca0e52ab6414a8f1d874fd6173b555191f7d83db1f7cd5178c1ab368",
+    "tera-guide/guides/3018.js": "f206ae2d3eb635a1ef5529135fe9acaeb9f294c4f9b37053550347be2c8be991",
+    "tera-guide/guides/3020.js": "70961939d1a115de4d4930fe8d7c57beeab5bae1e9f85ffe12761c7d61aacb33",
+    "tera-guide/guides/3023.js": "1959f9a885606ea64f207184bd38e860196a6eff8b10ba332644416b4ceea7ad",
+    "tera-guide/guides/3026.js": "ff23485206605241aa049b2080b7fbc67ad756be9ad3101f1615b131ec96e9e5",
+    "tera-guide/guides/3027.js": "83dc96046c91eaa5dc9d18d9f649642e9c0e7f7154ecbcb373c9269faf16af63",
+    "tera-guide/guides/3030.js": "e3180ff65a1ed4bf269b1164719d86cc44c3151e24b4e59b948abcbdd8384a84",
+    "tera-guide/guides/3032.js": "336996a4a3fabeef4b6d90c77fb0b84a5f696fb9b019716bf1b37b04e37003ab",
+    "tera-guide/guides/3034.js": "eff4e8f10579c0ff255ebbe327d6bbe2c565ddad7905d262e8e7c67cda76853d",
+    "tera-guide/guides/3036.js": "12b79307a92b0b7f1bd3a97c68a5d91da5f0b1e2393d0f4e3a7fcb41d0daccfb",
+    "tera-guide/guides/3037.js": "3f1d726379080a7a014eeec14e0c757d22ff8e4923fa6d395d6a8f2e52d23afa",
+    "tera-guide/guides/3040.js": "9c803f862e4f4cd31250c7a46b87fe7ec6b57a266fff315e489ff578912eff51",
+    "tera-guide/guides/3041.js": "7e0af6c217d8051cf135977f30c2465490baf2f3ec6b473be64c99b8b55e4fcb",
+    "tera-guide/guides/3042.js": "b23be2c503d321ded3366d2f7cc5cc1bf56cefccfb4cee7f7f71d6a7d3c40f94",
+    "tera-guide/guides/3043.js": "52c83fa8b31462b2dd12d10483c3a1143a30fa44c5ef1c529e7015bc42a9376e",
+    "tera-guide/guides/3044.js": "c4be7f3a6042d8f4407939ee201189c74b126713704272192e21379aa00acb81",
+    "tera-guide/guides/3046.js": "72641c80eb0b416d06d4270e572ca6a3e9ea7c889d0cb2f4a7daf9dd81f21356",
+    "tera-guide/guides/3047.js": "59a10455fff80cc76c77be285f4e7785042cce192f95cf319a7d05626996de8a",
+    "tera-guide/guides/3055.js": "cba470f04e782a27c4c4d666598c5d2d699135aeb368a7d81a88bb19c32b6b22",
+    "tera-guide/guides/3056.js": "b0d3c06e49af3dbd3a12c1222fbcf643f678c409d72e476344f69363ae3e093d",
+    "tera-guide/guides/3101.js": "dd7442d3d9840448dc4d56a19b9bcf07a2ca8e15592b409dbdef241d3591580d",
+    "tera-guide/guides/3102.js": "5725a922a78cae3f5215f9f44e1fec9319160e3f65e225c45568b86c1a9f600e",
+    "tera-guide/guides/3103.js": "9a42e4b66954b95d99469001e1857f818fb9443cafe0dc2ed4dea34047c377cc",
+    "tera-guide/guides/3104.js": "47aeff6d9ae5f7bbc2e1d0fc7e29fdbc58d7b5f51240843600d9900cb3b6b3e2",
+    "tera-guide/guides/3105.js": "8b1e954b76f2869c4bdbbf9287ea4d135d1846ad85bb9f0a785faede946b27aa",
+    "tera-guide/guides/3106.js": "8c09b192b590dc2153c6c2f3a97b96c26978500cd662d00f0f8d59a5ae128c87",
+    "tera-guide/guides/3107.js": "dae1d54d414143a6d98d3a0c8ceb8d06b490fb3a8d0da625ba3713654941680f",
+    "tera-guide/guides/3108.js": "0f960f85fb1c159d0b90ecc7644428658e0876d58604b1a1f382e32570cca8a2",
+    "tera-guide/guides/3109.js": "c468c4e89c2f7148e67fcac77d571cfe2c92bb294c9eef7a3cc0a1302ff99444",
+    "tera-guide/guides/3111.js": "3ae07f197ce94ec237267cd7e762bb8bcf497308e722246a916ad8a1419554c8",
+    "tera-guide/guides/3123.js": "d061aa0b3bf4115700c4763a73babaab0ea19a28c4661e07e92a5890f5498fc8",
+    "tera-guide/guides/3126.js": "16717e0725fd0b9364ca5afa6bc077d9503b900d80abf88f72cd2db83d449cc1",
+    "tera-guide/guides/3147.js": "830f3776231d1d4d2df9f885bb322e433c4ef743c0210ad566cbeadfaf6a4a1c",
+    "tera-guide/guides/3201.js": "7d32e08858a76a5ac4b3ba711bfd84b0fe27fd6488f44198d36f9f4a9fd4ceea",
+    "tera-guide/guides/3202.js": "b30a66b3f95cbf712140b15e73e525535aae29bb519f8bc2fa19c20dd67f39c2",
+    "tera-guide/guides/3203.js": "e48fe4b22ab154d5882bbc1ba2081c2ca4b29c1fc42d8fb1e1642238d30d6049",
+    "tera-guide/guides/3204.js": "f72578b0517b790cdb3fdbac9d30fd14294787d99740d130be4db1af69b7ef26",
+    "tera-guide/guides/3205.js": "2a5a105c4fe7c6c0cda174d5689dba155bff51eb8814d94a819e619846044423",
+    "tera-guide/guides/3206.js": "cd0f182b618bb3b8c04078ce610f329b94cec465604261e0a2209ef8bc4ef3cc",
+    "tera-guide/guides/3209.js": "0b045a0e890dec4f2660b70101403b7fb245f0abfb6eb32c574fdcb266659a65",
+    "tera-guide/guides/3920.js": "8ed6d3c23cc1e336afc60eb868c441d9c872dc10ee217e883857bb70ba528009",
+    "tera-guide/guides/7011.js": "a8bec81fe8d60268568425dc5ce47779b2e1897406db0b51bdcfe042c14132b1",
+    "tera-guide/guides/7015.js": "f559103c9ac65a9f10f907f75bf5bb44a5e0ba700626a379411899d70057e179",
+    "tera-guide/guides/9027.js": "f37cffceebc7baa3c6eb8dd3ee011e6a457c09afae5756f7e4ecbc0ed0727001",
+    "tera-guide/guides/9029.js": "270b6b59478af87f346486efd6a4b21599b6c3444e52908785fb4fd1071872cd",
+    "tera-guide/guides/9034.js": "8576991c5fd315c7a6b0d6c1b28659528f54255dac9424a1875816ba135ff1b1",
+    "tera-guide/guides/9034_asura.js": "d9406376a47e76c3cdd1d8794d4a868c7ef57c420b021f0f8b77c8589b8e9669",
+    "tera-guide/guides/9034_vanilla.js": "26da5debe0dbdf80e3d386d0d257c7d961d13520376e3ce90c562b457272b98f",
+    "tera-guide/guides/9044.js": "fd02f263aed242f1d360eba462c6a6aea9e89ce9c5b50c415c6624ff35cd435c",
+    "tera-guide/guides/9048.js": "0afbf51aee2225206b042b9ea513faaa3a0ecb389d66fa3e35500fd9319cf65b",
+    "tera-guide/guides/9050.js": "7d2216728bdf6b09b83c192a58a621272c11fccb0fed92eac3712af2be9de50d",
+    "tera-guide/guides/9053.js": "dc9c5b647d622ad700437c067fc53e4689c39621863d9da9dff15ad73fd1b554",
+    "tera-guide/guides/9054.js": "8b512dfddcf1b9a91dca04a119b43ddfc2b4147db7592eeba96ff2390a17111d",
+    "tera-guide/guides/9056.js": "fc5cb5dc1c6e6621ea0522235593262be89b2f3297b14200ec06edc3a56a539d",
+    "tera-guide/guides/9057.js": "f4573b62d83d332c25209db4858faafd9da3e7e2ea32fc4a1bfa2e90dcf88e8a",
+    "tera-guide/guides/9059.js": "f2be44b3f99701ec56f96dd8906c98a1dac1904e089920b7003fb0dcb5f2b639",
+    "tera-guide/guides/9066.js": "fcbd27cc95fc3b3e3bd5354412c9448a1941207f424ed442b36c4202beba87ef",
+    "tera-guide/guides/9067.js": "a72f4442d0754a5ad0db52503c5e0a30bf30ecd6c3da85c21212a5b854338041",
+    "tera-guide/guides/9068.js": "58b27bdb409dac63e71f4db0ccccbbcf78e04df93745939f84a90a8b06e9b338",
+    "tera-guide/guides/9070.js": "c69224e5118184c330b792986c12ed0b82b6f27992d375b17d5e6c45bbbed9eb",
+    "tera-guide/guides/9710.js": "42c3bef1a896deb4cc2212e773cddc7fc257ba94bba39f2bf77b24ca0a0fb73f",
+    "tera-guide/guides/9716.js": "b7b344c88f650292e7bb2abd71445c5b695f5f22d6785b5ea9e55bffcfd3dcb3",
+    "tera-guide/guides/9720.js": "8b208a163e80de0ed668bb3e53fcde7c4d1312aeb03ea74089b45c3861c3571a",
+    "tera-guide/guides/9727.js": "63ad6b170eb2a6f3ebd12fcc83b08ba36a609ae9358c412a7ed8179e1917efd4",
+    "tera-guide/guides/9735.js": "1089d6c35da9d928a3c560da252c2e28103f2bbae09f96f225a5f4a151029672",
+    "tera-guide/guides/9739.js": "9b3c7b7b710272808146808e7754313707e60b0be09d3fad1da2e84d0d4469c4",
+    "tera-guide/guides/9750.js": "8cd2ec8652ab5b3b252d8c17a9cf6e79ef01852db842c8bb6196af3560fe51ae",
+    "tera-guide/guides/9754.js": "58d16663e92e4296af1de04427cce2316bb8fce550982c0106c5a754dc0535b3",
+    "tera-guide/guides/9756.js": "1084ff11b5eb4f1502462c09532574236b11790e2def40157be6d0faa2aa6d58",
+    "tera-guide/guides/9757.js": "281bfd592710f46ca06d8ef5994ef06c641bca4066164fd6b55dbe5d25b5df6f",
+    "tera-guide/guides/9759.js": "258308cfec24b109f0a04e29275de1ca17860fba85ea172aa2b48269f542f63a",
+    "tera-guide/guides/9767.js": "5ddc6b10a1ad5b0a1d19493132505d0c6dfcdb4c2efa8d9cba48c1f1787d63dd",
+    "tera-guide/guides/9768.js": "f9bc7b5cf768273ac5bff03d5b3e20dd95fd6ccf58d7fa951e33c60c2d42ace8",
+    "tera-guide/guides/9769.js": "cd6baebd95a3351a4c204fd1bfc468eb889e94dd8bb5213d0d30f349dd3f4609",
+    "tera-guide/guides/9770.js": "7883d5d88e6b14043d520b313ad9300d60502743638f971b0db534389fea7468",
+    "tera-guide/guides/9780.js": "290a193468e5061b3a5a0381cdd95d9955a578388adbc07e7118ff79ebfb46dd",
+    "tera-guide/guides/9781.js": "14f91b5616b8fdac151986e130bbf29400dd06b84dfcd1a636cfc5eb1d6a7784",
+    "tera-guide/guides/9782.js": "c3bc31da6b7a136444e6ea84a9d39653562689b35104c7caba6cc19c7d8ba9b4",
+    "tera-guide/guides/9783.js": "121572271b47cd209365c4d84811d9e64cbd527b2f8fb7eb6009785f498d2226",
+    "tera-guide/guides/9794.js": "a44ccdebf43fea73072785ba8523481b7a5690fd2e9859aa082b4470ab3741af",
+    "tera-guide/guides/9850.js": "f2d3c77450e4c0b81d7eaf24969e6bba4d8d61167b2e149a7a61471f077b90b1",
+    "tera-guide/guides/9916.js": "a556d7f4cb670f170d977fde78918c5e320da2d96986bec647d1ed87f2912b10",
+    "tera-guide/guides/9920.js": "3967e251360f8f935cbcde14fa675984cdd34d492ec5ac5f25acfdd8c951cebe",
+    "tera-guide/guides/9935.js": "45e3fcbf902e8c8e1d80809c5ac21b0873e414850a3c3f16b96c3cdda5be6471",
+    "tera-guide/guides/9939.js": "a576eec125f006a59363ec011802c4138441d5957149f015b41ef895875d8d0d",
+    "tera-guide/guides/9969.js": "a3cc72f5378a58d662de6cf03478fd51109f03e1b81935b916d6f55b3e4353e7",
+    "tera-guide/guides/9970.js": "7706b29527491ce6a339ceda6e9f5a61bb791e1be48fec58929a787a2fef955e",
+    "tera-guide/guides/9980.js": "30f050ab1ae519e559e43d83dca0999d1bdbd27b09834687a21201a87207668a",
+    "tera-guide/guides/9981.js": "5498538521efeff8338f219e23791a42edf9e33b1f85ad9d3c647469e92415cc",
+    "tera-guide/guides/9981_asura.js": "772a69da97b0fb63b40afd306fe8b9931c940ebebfba4beb6546a7a028d09785",
+    "tera-guide/guides/9981_vanilla.js": "14f4d5b3ab2b58dbd05398490e228428673079ef047974c1d35c15a9eba1d463",
+    "tera-guide/guides/9982.js": "605be3e9fdc872b89991868083ab4004458704417eaa14eb68232e6a94ae8853",
+    "tera-guide/guides/9983.js": "77e84398481812d3fbf88a666601b2c62ea2179d939e1d06dca9d12f22dba698",
+    "tera-guide/guides/9985.js": "b1877aa77c68c240d1cbe0b9257b1b07820fabed4872cd84d757ca1394d9411a",
+    "tera-guide/guides/9994.js": "915575da2f6005446fa2b330707efbe75b21c8ba91f658dd916901f4a2d734d1",
+    "tera-guide/index.js": "e96e5d5833e0c28967b3ac43f017af0e0c0a33ffa686f20c4398d86222eba491",
+    "tera-guide/module.json": "d285efe33356d872cbfc2a33691978724ca8f4d05f73830c8f4d72bd003eac26",
+    "tera-guide/LICENSE": "7fbe35da1c4792b039cd14af60048ea6813b743bd6e05ecef7a68023b50f5a43",
+    "tera-guide-core/index.js": "71013206439da3b0e0f1d414553eaa09dec20b5363c661bf6863c4206c3ddd74",
+    "tera-guide-core/module.json": "61fb30536bfdf9168b747a2b35d374b3b661f83f3240bd90efee59e9ce908ffb",
+    "tera-guide-core/LICENSE": "3a6951431f77f106f39ebc87cc32cb6aee7371cc168ec1862d2ce8775875c8f1"
+  },
+  "omitted": {
+    "2105": [],
+    "2800": [
+      {
+        "key": "s-2800-1000-1102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2800-3000-1122-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2800-3000-1123-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2800-3000-1124-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2800-3000-1127-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-90340306",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-90340307",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-90340308",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-90340309",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-90340310",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-90340311",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-90340312",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-90340313",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-90340314",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-90340315",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-2800-5002",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "ns-2800-5002",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "ns-2800-5003",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "ns-2800-5003",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "am-2800-5000-90340501",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-2800-5000-90340502",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-2800-5000-90340503",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-2800-6000-434601",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2800-7000-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2800-7000-50",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-90340703",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-90340704",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-90340705",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2800-7000-1910-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2800-7000-1901-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2800-7000-1902-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2800-7000-1903-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2800-7000-1904-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2800-7000-1905-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2800-7000-1906-0",
+        "reason": "handler func"
+      }
+    ],
+    "2802": [],
+    "2803": [],
+    "2804": [
+      {
+        "key": "initialization",
+        "reason": "custom hook S_USER_EFFECT"
+      },
+      {
+        "key": "initialization",
+        "reason": "custom hook S_ABNORMALITY_BEGIN"
+      },
+      {
+        "key": "initialization",
+        "reason": "custom hook S_USER_EFFECT"
+      },
+      {
+        "key": "h-2804-3000-89",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2804-3000-59",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2804-3000-29",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2804-3000-74",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2804-3000-39",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2804-3000-351-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2804-4000-104-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2804-4000-317-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2804-4000-318-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-98043037",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-98043038",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-98043039",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-2804-6000",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-2804-280426-28040224",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-2804-280426-28040224",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-2804-280426-28040224",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "am-2804-6000-28040220",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-2804-6000-28040220",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-2804-6000-28040220",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "nd-2804-7000",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2804-7000-49",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2804-7000-110-1",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2804-7000-136-1",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2804-7000-901-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2804-7000-902-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2804-7000-903-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2804-7000-904-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2804-7000-905-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2804-7000-906-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-90340703",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-90340704",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-90340705",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-2804-8000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-2804-8000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-2804-8000",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-2804-8000",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-2804-8000",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2804-8000-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2804-8000-49",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9034901",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9034901",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2804-8000-102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2804-8000-101-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2804-8000-106-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2804-8000-105-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2804-8000-103-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2804-8000-108-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2804-8000-407-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2804-8000-408-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2804-8000-401-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2804-8000-402-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-2804-9000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-2804-9000",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2804-9000-121-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2804-9000-122-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2804-9000-123-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2804-9000-140-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2804-9000-141-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2804-9000-142-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2804-2500-201-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-2804-2500-305-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "ns-2804-10000",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-2804-10000-28041004",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-2804-10000-28041002",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-2804-10000-28041008",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-2804-10000-28041009",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-2804-10000-28041010",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-2804-10000-28041011",
+        "reason": "handler func"
+      }
+    ],
+    "2809": [
+      {
+        "key": "ns-2809-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-2809-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-2809-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-2809-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-2809-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-2809-1001",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-2809-1002",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-2809-1003",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-2809-1004",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-2809-1005",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-2809-1000-428091001",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-2809-1000-428091001",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-2809-1000-428091002",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-2809-1000-428091002",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-2809-1000-428091003",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-2809-1000-428091003",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-2809-1000-428091004",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-2809-1000-428091004",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-2809-1000-428091005",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-2809-1000-428091005",
+        "reason": "handler func"
+      },
+      {
+        "key": "ar-2809-1000-428091001",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "ar-2809-1000-428091001",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-2809-1000-2809101",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "die",
+        "reason": "handler func"
+      },
+      {
+        "key": "resurrect",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-2809-1000-2809103",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "qb-2809-1000-2809103",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "qb-2809-1000-2809103",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "qb-2809-1000-2809103",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "qb-2809-1000-2809103",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "ns-2809-1014",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-2809-1015",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-2809-1016",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-2809-1017",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-2809-1018",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2809-1000-1313-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2809-1000-1313-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2809-1000-1312-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2809-1000-1312-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "rb-2809-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "rb-2809-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "re-2809-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2809-1000-1309-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-2809-1000-2809114",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "ns-2809-1011",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-2809-1011",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2809-1000-9",
+        "reason": "handler func"
+      }
+    ],
+    "2811": [
+      {
+        "key": "dm-0-0-28119203",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-28119204",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2811-2200-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2811-2200-30",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2811-2200-29",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2811-2200-28",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2811-2200-27",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2811-2200-26",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2811-2200-25",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2811-2200-24",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2811-2200-23",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2811-2200-22",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2811-2200-21",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2811-2200-20",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2811-2200-19",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2811-2200-18",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2811-2200-17",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2811-2200-16",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2811-2200-15",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2811-2200-14",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2811-2200-13",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2811-2200-12",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2811-2200-11",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2811-2200-10",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2811-2200-9",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2811-2200-8",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2811-2200-7",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2811-2200-6",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2811-2200-5",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2811-2200-4",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2811-2200-3",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2811-2200-2",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2811-2200-1",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2811-2200-121-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2811-2200-122-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2811-2200-120-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2811-2200-123-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2811-2200-127-0",
+        "reason": "handler func"
+      }
+    ],
+    "2813": [
+      {
+        "key": "initialization",
+        "reason": "custom hook S_ABNORMALITY_BEGIN"
+      }
+    ],
+    "2814": [
+      {
+        "key": "ns-2814-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-2814-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-2814-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-2814-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "rb-2814-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "re-2814-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-2814-1000-35",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9206011",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2814-1000-1104-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2814-1000-1102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2814-1000-1109-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2814-1000-1109-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2814-1000-1111-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2814-1000-1111-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2814-1000-1317-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2814-1000-1318-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9206007",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9206006",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-9203037",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-9203038",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-9203039",
+        "reason": "handler func"
+      }
+    ],
+    "2816": [
+      {
+        "key": "die",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2816-1000-1212-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2816-1000-1215-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2816-1000-1213-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-2816-1000-1214-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-2816-1000-3026005",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-2816-1000-3026004",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-2816-1000-3126005",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-2816-1000-3126004",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-2816-1000-30260001",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-2816-1000-30260002",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-2816-1000-31260023",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-2816-1000-31260024",
+        "reason": "handler func"
+      }
+    ],
+    "3018": [],
+    "3020": [
+      {
+        "key": "dm-0-0-30209203",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-30209204",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3020-2200-30208004",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-3020-2200-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-3020-2200-29",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3020-2200-121-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3020-2200-122-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3020-2200-120-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3020-2200-123-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3020-2200-127-0",
+        "reason": "handler func"
+      }
+    ],
+    "3023": [
+      {
+        "key": "die",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-30231000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-30231001",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3023-1000-30231000",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3023-1000-30231001",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3023-1000-3119-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3023-1000-3119-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3023-1000-3220-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3023-1000-3220-0",
+        "reason": "conditional handler"
+      }
+    ],
+    "3026": [
+      {
+        "key": "die",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3026-1000-1212-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3026-1000-1215-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3026-1000-1213-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3026-1000-1214-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-3026-1000-3026005",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-3026-1000-3026004",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-3026-1000-3126005",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-3026-1000-3126004",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3026-1000-30260001",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3026-1000-30260002",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3026-1000-31260001",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3026-1000-31260002",
+        "reason": "handler func"
+      }
+    ],
+    "3027": [
+      {
+        "key": "h-3027-1000-89",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-3027-1000-59",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-3027-1000-29",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-3027-1000-74",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-3027-1000-39",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3027-1000-351-0",
+        "reason": "handler func"
+      }
+    ],
+    "3030": [
+      {
+        "key": "s-3030-2000-309-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3030-2000-309-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3030-2000-309-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3030-2000-105-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3030-2000-105-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3030-2000-105-0",
+        "reason": "handler func"
+      }
+    ],
+    "3032": [
+      {
+        "key": "die",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-30321000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-30321001",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3032-1000-30321000",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3032-1000-30321001",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3032-1000-3119-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3032-1000-3119-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3032-1000-3220-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3032-1000-3220-0",
+        "reason": "conditional handler"
+      }
+    ],
+    "3034": [
+      {
+        "key": "s-3034-2000-301-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-3034-3000-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-3034-3000-70",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-3034311",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-3034312",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-3034302",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-3034303",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-3034304",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-3034-3000-3034301",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-3034-3000-3034302",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-3034-3000-3034303",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3034-3000-116-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3034-3000-116-1",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3034-3000-116-2",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3034-3000-116-3",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3034-3000-119-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3034-3000-119-1",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3034-3000-119-2",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3034-3000-119-3",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3034-3000-223-1",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3034-3000-222-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3034-3000-222-2",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3034-3000-117-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3034-3000-117-1",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3034-3000-117-2",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3034-3000-117-3",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3034-3000-118-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3034-3000-118-1",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3034-3000-118-2",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3034-3000-118-3",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3034-3000-222-1",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3034-3000-223-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3034-3000-223-2",
+        "reason": "handler func"
+      }
+    ],
+    "3036": [
+      {
+        "key": "initialization",
+        "reason": "custom hook S_ACTION_STAGE"
+      },
+      {
+        "key": "initialization",
+        "reason": "custom hook S_BOSS_GAGE_INFO"
+      },
+      {
+        "key": "s-3036-1001-1401-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3036-1001-1402-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3036-1001-1101-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3036-1001-1102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3036-1001-1103-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3036-1001-1106-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-3036-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-3036-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "rb-3036-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "rb-3036-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "rb-3036-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "re-3036-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "re-3036-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "re-3036-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-3036-1000-100",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-3036-1000-100",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3036-1000-1101-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3036-1000-1102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3036-1000-1103-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3036-1000-1106-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3036-1000-1401-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3036-1000-1402-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3036-1000-1701-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3036-1000-1702-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-3036-1000-3036039",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "qb-3036-1000-3036039",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "qb-3036-1000-3036039",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "qb-3036-1000-3036039",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "qb-3036-1000-3036039",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "qb-3036-1000-3036039",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "qb-3036-1000-3036039",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-3036-1000-3036040",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-3036-1000-3036041",
+        "reason": "handler func"
+      }
+    ],
+    "3037": [
+      {
+        "key": "s-3037-1000-1121-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3037-1000-1140-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-3037-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-3037-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3037-2000-1121-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3037-2000-1122-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3037-2000-1123-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3037-2000-1140-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3037-2000-1141-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3037-2000-1142-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3037-2500-1201-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3037-2500-1305-0",
+        "reason": "conditional handler"
+      }
+    ],
+    "3040": [
+      {
+        "key": "ns-3040-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-3040-1000-32042000",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3040-1000-107-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3040-1000-107-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3040-1000-110-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3040-1000-110-0",
+        "reason": "conditional handler"
+      }
+    ],
+    "3041": [],
+    "3042": [
+      {
+        "key": "s-3042-1000-102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3042-1000-102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3042-1000-105-0",
+        "reason": "conditional handler"
+      }
+    ],
+    "3043": [],
+    "3044": [],
+    "3046": [
+      {
+        "key": "ns-3046-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3046-1000-115-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3046-1000-115-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3046-1000-115-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3046-1000-115-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "e-3046-1000-115",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3046-1000-116-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3046-1000-116-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3046-1000-116-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3046-1000-116-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "e-3046-1000-116",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-3046-1001-30461011",
+        "reason": "conditional handler"
+      }
+    ],
+    "3047": [
+      {
+        "key": "initialization",
+        "reason": "custom hook S_ACTION_STAGE"
+      },
+      {
+        "key": "ns-3047-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-3047-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3047-1000-3118-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3047-1000-3118-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3047-1000-3123-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3047-1000-3123-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3047-1000-30471004",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3047-1000-30471005",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3047-1000-30471006",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3047-1000-30471007",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3047-1000-30471008",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3047-1000-30471009",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3047-1000-30471010",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3047-1000-30471011",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3047-1000-3319-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3047-1000-3320-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3047-1000-3321-0",
+        "reason": "handler func"
+      }
+    ],
+    "3055": [
+      {
+        "key": "ns-3055-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-3055-1000-30551001",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-3055-1000-30551002",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3055-1000-30551008",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3055-1000-30551009",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3055-1000-30551010",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3055-1000-30551011",
+        "reason": "handler func"
+      }
+    ],
+    "3056": [
+      {
+        "key": "ns-3056-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-3056-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-3056-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-3056-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "rb-3056-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "rb-3056-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "re-3056-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "re-3056-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3056-2000-416-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3056-2000-416-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3056-2000-416-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3056-2000-417-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3056-2000-417-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3056-2000-417-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3056-2000-602-0",
+        "reason": "handler func"
+      }
+    ],
+    "3101": [],
+    "3102": [],
+    "3103": [
+      {
+        "key": "h-3103-1000-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-3103-1000-70",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3103-1000-113-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3103-1000-113-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3103-1000-107-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3103-1000-310-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3103-1000-116-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-3103-1000-31031007",
+        "reason": "handler func"
+      }
+    ],
+    "3104": [
+      {
+        "key": "initialization",
+        "reason": "custom hook S_ABNORMALITY_BEGIN"
+      },
+      {
+        "key": "ns-3104-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-3104-1000-32042000",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-3104-1000-50",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "h-3104-1000-35",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3104-1000-107-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3104-1000-107-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3104-1000-110-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3104-1000-110-0",
+        "reason": "conditional handler"
+      }
+    ],
+    "3105": [
+      {
+        "key": "initialization",
+        "reason": "custom hook S_ABNORMALITY_BEGIN"
+      },
+      {
+        "key": "ns-3105-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3105-1000-115-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3105-1000-115-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3105-1000-115-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3105-1000-115-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "e-3105-1000-115",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3105-1000-116-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3105-1000-116-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3105-1000-116-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3105-1000-116-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "e-3105-1000-116",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-3105-1001-31051011",
+        "reason": "conditional handler"
+      }
+    ],
+    "3106": [
+      {
+        "key": "initialization",
+        "reason": "custom hook S_USER_EFFECT"
+      },
+      {
+        "key": "initialization",
+        "reason": "custom hook S_ABNORMALITY_BEGIN"
+      },
+      {
+        "key": "nd-3106-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-3106-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3106-1000-32060007",
+        "reason": "handler func"
+      },
+      {
+        "key": "ar-3106-1000-32060007",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-3106-1000-32061001",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "qb-3106-1000-32061001",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "qb-3106-1000-32061002",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "qb-3106-1000-32061002",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3106-1000-102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3106-1000-102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3106-1000-105-0",
+        "reason": "conditional handler"
+      }
+    ],
+    "3107": [
+      {
+        "key": "initialization",
+        "reason": "custom hook S_DUNGEON_EVENT_GAGE"
+      },
+      {
+        "key": "ns-3107-3003",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-3107-3000-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-3107-3000-70",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-31071418",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-31072104",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-31073233",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-31074334",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-31075430",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-3107-3000-310702",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-3107-3000-310703",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-3107-3000-310704",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3107-3000-2114-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3107-3000-1320-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3107-3000-1129-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3107-3000-1129-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3107-3000-310703401",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3107-3000-310703402",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3107-3000-1222-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3107-3000-1222-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3107-3000-1222-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "laser-helper",
+        "reason": "handler func"
+      }
+    ],
+    "3108": [
+      {
+        "key": "initialization",
+        "reason": "custom hook S_CREATURE_ROTATE"
+      },
+      {
+        "key": "s-3108-1000-107-1",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3108-1000-113-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3108-1000-104-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3108-1000-119-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3108-1000-201-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3108-1000-207-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3108-1000-109-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3108-1000-109-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3108-1000-111-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3108-1000-111-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "e-3108-1000-316",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3108-1000-317-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3108-1000-317-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3108-1000-317-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3108-1000-31083070-8",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3108-1000-31083070-7",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3108-1000-31083070-6",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3108-1000-31083070-5",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3108-1000-31083070-4",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3108-1000-31083070-3",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3108-1000-31083070-2",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3108-1000-31083070-1",
+        "reason": "handler func"
+      },
+      {
+        "key": "ad-3108-1000-31083070",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3108-1000-31083071-8",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3108-1000-31083071-7",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3108-1000-31083071-6",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3108-1000-31083071-5",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3108-1000-31083071-4",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3108-1000-31083071-3",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3108-1000-31083071-2",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3108-1000-31083071-1",
+        "reason": "handler func"
+      },
+      {
+        "key": "ad-3108-1000-31083071",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3108-1000-31083072-8",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3108-1000-31083072-7",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3108-1000-31083072-6",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3108-1000-31083072-5",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3108-1000-31083072-4",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3108-1000-31083072-3",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3108-1000-31083072-2",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3108-1000-31083072-1",
+        "reason": "handler func"
+      },
+      {
+        "key": "ad-3108-1000-31083072",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3108-1000-40004011",
+        "reason": "handler func"
+      }
+    ],
+    "3109": [
+      {
+        "key": "initialization",
+        "reason": "custom hook S_ABNORMALITY_BEGIN"
+      },
+      {
+        "key": "initialization",
+        "reason": "custom hook S_ABNORMALITY_END"
+      },
+      {
+        "key": "s-3109-2000-1602-0",
+        "reason": "handler func"
+      }
+    ],
+    "3111": [
+      {
+        "key": "initialization",
+        "reason": "custom hook S_NPC_STATUS"
+      },
+      {
+        "key": "ns-3111-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-3111-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-3111-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-3111-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-3111-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-3111-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-3111-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-3111-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-3111-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-3111-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-3111-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-3111-2000-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-3111-2000-49",
+        "reason": "handler func"
+      },
+      {
+        "key": "rb-3111-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "rb-3111-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "re-3111-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "re-3111-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-3111006",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3111-2000-1101-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3111-2000-1102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3111-2000-1103-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3111-2000-1105-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3111-2000-1106-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3111-2000-1108-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3111-2000-1111-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3111-2000-1401-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3111-2000-1402-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3111-2000-1117-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3111-2000-1807-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3111-2000-1808-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3111-2000-1809-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3111-2000-1810-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-31111001",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-31111002",
+        "reason": "handler func"
+      },
+      {
+        "key": "ar-0-0-31111001",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-3111-2000-31110002",
+        "reason": "handler func"
+      }
+    ],
+    "3123": [
+      {
+        "key": "die",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-30231000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-30231001",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3123-1000-30231000",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3123-1000-30231001",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3123-1000-3119-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3123-1000-3119-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3123-1000-3220-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3123-1000-3220-0",
+        "reason": "conditional handler"
+      }
+    ],
+    "3126": [
+      {
+        "key": "die",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3126-1000-1212-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3126-1000-1215-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3126-1000-1213-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3126-1000-1214-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-3126-1000-3026005",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-3126-1000-3026004",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-3126-1000-3126005",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-3126-1000-3126004",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3126-1000-30260001",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3126-1000-30260002",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3126-1000-31260001",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3126-1000-31260002",
+        "reason": "handler func"
+      }
+    ],
+    "3147": [
+      {
+        "key": "initialization",
+        "reason": "custom hook S_ACTION_STAGE"
+      },
+      {
+        "key": "ns-3147-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-3147-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3147-1000-3118-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3147-1000-3118-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3147-1000-3123-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3147-1000-3123-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3147-1000-31471004",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3147-1000-31471005",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3147-1000-31471006",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3147-1000-31471007",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3147-1000-310471008",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3147-1000-31471009",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3147-1000-31471010",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3147-1000-31471011",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3147-1000-3319-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3147-1000-3320-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3147-1000-3321-0",
+        "reason": "handler func"
+      }
+    ],
+    "3201": [
+      {
+        "key": "ns-3201-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3201-320126-32010224",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3201-320126-32010224",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3201-320126-32010224",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "am-3201-2000-32010220",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3201-2000-32010220",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3201-2000-32010220",
+        "reason": "conditional handler"
+      }
+    ],
+    "3202": [],
+    "3203": [
+      {
+        "key": "h-3203-1000-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-3203-1000-70",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3203-1000-113-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3203-1000-113-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3203-1000-107-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3203-1000-310-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3203-1000-116-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-3203-1000-32031007",
+        "reason": "handler func"
+      }
+    ],
+    "3204": [
+      {
+        "key": "initialization",
+        "reason": "custom hook S_ABNORMALITY_BEGIN"
+      },
+      {
+        "key": "ns-3204-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-3204-1000-32041000",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3204-1000-107-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3204-1000-107-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3204-1000-110-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3204-1000-110-0",
+        "reason": "conditional handler"
+      }
+    ],
+    "3205": [
+      {
+        "key": "initialization",
+        "reason": "custom hook S_ABNORMALITY_BEGIN"
+      },
+      {
+        "key": "ns-3205-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3205-1000-115-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3205-1000-115-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3205-1000-115-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3205-1000-115-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "e-3205-1000-115",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3205-1000-116-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3205-1000-116-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3205-1000-116-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3205-1000-116-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "e-3205-1000-116",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-3205-1001-32051011",
+        "reason": "conditional handler"
+      }
+    ],
+    "3206": [
+      {
+        "key": "initialization",
+        "reason": "custom hook S_USER_EFFECT"
+      },
+      {
+        "key": "initialization",
+        "reason": "custom hook S_ABNORMALITY_BEGIN"
+      },
+      {
+        "key": "nd-3206-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-3206-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-3206-1000-32060007",
+        "reason": "handler func"
+      },
+      {
+        "key": "ar-3206-1000-32060007",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-3206-1000-32061001",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "qb-3206-1000-32061001",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "qb-3206-1000-32061002",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "qb-3206-1000-32061002",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3206-1000-102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3206-1000-102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3206-1000-105-0",
+        "reason": "conditional handler"
+      }
+    ],
+    "3209": [
+      {
+        "key": "initialization",
+        "reason": "custom hook S_ABNORMALITY_BEGIN"
+      },
+      {
+        "key": "initialization",
+        "reason": "custom hook S_ABNORMALITY_END"
+      },
+      {
+        "key": "s-3209-2000-1602-0",
+        "reason": "handler func"
+      }
+    ],
+    "3920": [
+      {
+        "key": "ab-3920-3000-40004011",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3920-3000-107-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3920-3000-113-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3920-3000-104-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3920-3000-119-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-3920-3000-317-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3920-3000-317-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-3920-3000-317-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3920-3000-31083070-8",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3920-3000-31083070-7",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3920-3000-31083070-6",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3920-3000-31083070-5",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3920-3000-31083070-4",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3920-3000-31083070-3",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3920-3000-31083070-2",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3920-3000-31083070-1",
+        "reason": "handler func"
+      },
+      {
+        "key": "ad-3920-3000-31083070",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3920-3000-31083071-8",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3920-3000-31083071-7",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3920-3000-31083071-6",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3920-3000-31083071-5",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3920-3000-31083071-4",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3920-3000-31083071-3",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3920-3000-31083071-2",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3920-3000-31083071-1",
+        "reason": "handler func"
+      },
+      {
+        "key": "ad-3920-3000-31083071",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3920-3000-31083072-8",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3920-3000-31083072-7",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3920-3000-31083072-6",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3920-3000-31083072-5",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3920-3000-31083072-4",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3920-3000-31083072-3",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3920-3000-31083072-2",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-3920-3000-31083072-1",
+        "reason": "handler func"
+      },
+      {
+        "key": "ad-3920-3000-31083072",
+        "reason": "handler func"
+      }
+    ],
+    "7011": [],
+    "7015": [],
+    "9027": [
+      {
+        "key": "die",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-427-2007-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-427-2007-1112-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-427-2007-47702900",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-427-2007-47703000",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-427-2007-47703100",
+        "reason": "handler func"
+      }
+    ],
+    "9029": [],
+    "9034": [
+      {
+        "key": "initialization",
+        "reason": "custom hook S_CREATURE_ROTATE"
+      },
+      {
+        "key": "initialization",
+        "reason": "custom hook S_USER_EFFECT"
+      },
+      {
+        "key": "s-434-1000-1102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-434-5002",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "ns-434-5002",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "ns-434-5003",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "ns-434-5003",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "am-434-5000-90340501",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-434-5000-90340502",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-434-5000-90340503",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-434-6000-434601",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-434-7000-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-434-7000-50",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-90340703",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-90340704",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-90340705",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-7000-1901-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-7000-1902-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-7000-1903-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-7000-1904-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-7000-1905-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-7000-1906-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-434-8000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-434-8000",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-434-8000",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-434-8000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-434-8100",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-434-8200",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-434-8200",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-434-9000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-434-9000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-434-9000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-434-9000",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-434-9000",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-434-9000",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-434-9000-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-434-9000-49",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9034901",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9034901",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-1102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-1101-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-1106-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-1105-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-1103-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-1108-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-1407-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-1408-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-1401-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-1402-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "die",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-434-10000-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-10000-1112-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-434-10000-90341002",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-434-10000-90341003",
+        "reason": "handler func"
+      }
+    ],
+    "9044": [
+      {
+        "key": "initialization",
+        "reason": "custom hook S_ABNORMALITY_BEGIN"
+      },
+      {
+        "key": "s-444-1000-1121-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-444-1000-1140-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-444-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-444-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-444-2000-1121-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-444-2000-1122-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-444-2000-1123-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-444-2000-1140-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-444-2000-1141-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-444-2000-1142-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-444-2500-1201-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-444-2500-1305-0",
+        "reason": "conditional handler"
+      }
+    ],
+    "9048": [
+      {
+        "key": "initialization",
+        "reason": "custom hook S_NPC_STATUS"
+      },
+      {
+        "key": "initialization",
+        "reason": "custom hook S_ABNORMALITY_BEGIN"
+      },
+      {
+        "key": "initialization",
+        "reason": "custom hook S_ABNORMALITY_BEGIN"
+      },
+      {
+        "key": "ns-448-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-448-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-448-2000-3202-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-448-2000-3202-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-448-2000-3202-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-448-2000-3202-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-448-2000-3202-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-448-2000-3202-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-448-2000-3202-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-448-2000-3202-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-448-2000-3202-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-448-2000-3202-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-448-2000-3202-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-448-2000-3202-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-448-2000-3202-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-448-2000-3202-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-448-2000-3402-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-448-2000-1121-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-448-2000-1122-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-448-2000-1123-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-448-2000-1140-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-448-2000-1141-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-448-2000-1142-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-448-2500-1201-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-448-2500-1305-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-448-2502-1201-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-448-2502-1305-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "die",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-448-2000-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-448-2000-47702900",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-448-2000-47703000",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-448-2000-47703100",
+        "reason": "handler func"
+      }
+    ],
+    "9050": [],
+    "9053": [],
+    "9054": [],
+    "9056": [
+      {
+        "key": "initialization",
+        "reason": "custom hook S_SPAWN_NPC"
+      },
+      {
+        "key": "initialization",
+        "reason": "custom hook S_CREATURE_ROTATE"
+      },
+      {
+        "key": "s-456-1003-3101-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-456-1003-3101-0",
+        "reason": "conditional handler"
+      }
+    ],
+    "9057": [
+      {
+        "key": "h-457-1004-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-457-1004-20",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-457-1004-457003",
+        "reason": "conditional handler"
+      }
+    ],
+    "9059": [],
+    "9066": [
+      {
+        "key": "h-466-46602-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-466-46602-30",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-466-46621-466050",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-466-46621-466051",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-466-46621-466052",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-466-46622-466054",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-466-46622-466055",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-466-46622-466056",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-466-46601-1311-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-466-46601-1313-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-466-46601-1315-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-466-46601-1317-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-466-46601-1312-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-466-46601-1314-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-466-46601-1316-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-466-46601-1318-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-466-46602-1311-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-466-46602-1314-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-466-46602-1312-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-466-46602-1313-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-466-46602-1303-0",
+        "reason": "handler func"
+      }
+    ],
+    "9067": [],
+    "9068": [
+      {
+        "key": "s-468-2000-301-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-468-2000-302-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-468-2000-303-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-468-2000-304-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-468-2000-305-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-468-2000-306-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-468-2000-310-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-468-2000-311-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-468-2000-312-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-468-3000-101-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-468-3000-128-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-468-3000-128-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-468-3000-128-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-468-3000-129-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-468-3000-129-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-468-3000-129-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-468-3000-130-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-468-3000-130-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-468-3000-106-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-468-3000-106-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-468-3000-131-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-468-3000-131-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-468-3000-108-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-468-3000-108-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-468-3000-302-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-468-3000-501-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "ae-0-0-468039-4",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-468039-3",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-468039-2",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-468039-1",
+        "reason": "handler func"
+      },
+      {
+        "key": "ar-0-0-468039",
+        "reason": "handler func"
+      },
+      {
+        "key": "give_bait",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "give_bait_combo",
+        "reason": "conditional handler"
+      }
+    ],
+    "9070": [
+      {
+        "key": "initialization",
+        "reason": "custom hook S_ABNORMALITY_BEGIN"
+      },
+      {
+        "key": "initialization",
+        "reason": "custom hook S_ABNORMALITY_END"
+      },
+      {
+        "key": "initialization",
+        "reason": "custom hook S_DUNGEON_EVENT_GAGE"
+      },
+      {
+        "key": "nd-470-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-470-1000-3213-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-470-1000-3213-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-470-1000-3212-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-470-1000-3212-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-470-1000-3218-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-470-1000-3218-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "qb-470-1000-470019",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "qb-470-1000-470019",
+        "reason": "conditional handler"
+      }
+    ],
+    "9710": [],
+    "9716": [
+      {
+        "key": "s-716-1001-1101-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-716-1001-1102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-716-1001-1103-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-716-1001-1108-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-716-1000-1101-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-716-1000-1102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-716-1000-1103-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-716-1000-1108-0",
+        "reason": "handler func"
+      }
+    ],
+    "9720": [
+      {
+        "key": "h-720-2000-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-7202000",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-720-3000-1104-0",
+        "reason": "handler func"
+      }
+    ],
+    "9727": [
+      {
+        "key": "nd-727-42701",
+        "reason": "handler func"
+      },
+      {
+        "key": "rb-727-42701",
+        "reason": "handler func"
+      },
+      {
+        "key": "re-727-42701",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-727-42701-112-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-727-42701-112-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "nd-727-42702",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-727-42702-209-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9027004",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9027005",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-727-2001",
+        "reason": "handler func"
+      },
+      {
+        "key": "rb-727-2001",
+        "reason": "handler func"
+      },
+      {
+        "key": "re-727-2001",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-727-2007",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-727-2007",
+        "reason": "handler func"
+      },
+      {
+        "key": "rb-727-2007",
+        "reason": "handler func"
+      },
+      {
+        "key": "re-727-2007",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-727-2007-112-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-727-2007-205-1",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-727-2007-205-1",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-727-2007-302-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-727-2007-77702900",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-727-2007-77703000",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-727-2007-77703100",
+        "reason": "handler func"
+      },
+      {
+        "key": "ar-727-2007-77702900",
+        "reason": "handler func"
+      },
+      {
+        "key": "ar-727-2007-77703000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ar-727-2007-77703100",
+        "reason": "handler func"
+      }
+    ],
+    "9735": [],
+    "9739": [],
+    "9750": [],
+    "9754": [],
+    "9756": [
+      {
+        "key": "initialization",
+        "reason": "custom hook S_SPAWN_NPC"
+      },
+      {
+        "key": "initialization",
+        "reason": "custom hook S_CREATURE_ROTATE"
+      },
+      {
+        "key": "s-756-1003-3101-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-756-1003-3101-0",
+        "reason": "conditional handler"
+      }
+    ],
+    "9757": [],
+    "9759": [],
+    "9767": [],
+    "9768": [
+      {
+        "key": "s-768-2000-301-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-768-2000-302-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-768-2000-303-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-768-2000-304-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-768-2000-305-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-768-2000-306-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-768-2000-310-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-768-2000-311-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-768-2000-312-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-768-3000-101-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-768-3000-128-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-768-3000-128-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-768-3000-128-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-768-3000-129-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-768-3000-129-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-768-3000-129-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-768-3000-130-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-768-3000-130-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-768-3000-106-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-768-3000-106-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-768-3000-131-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-768-3000-131-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-768-3000-108-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-768-3000-108-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-768-3000-302-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "give_bait",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "give_bait_combo",
+        "reason": "conditional handler"
+      }
+    ],
+    "9769": [],
+    "9770": [
+      {
+        "key": "initialization",
+        "reason": "custom hook S_ABNORMALITY_BEGIN"
+      },
+      {
+        "key": "die",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-97000057",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-97000058",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-770-1000-97000057",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-770-1000-97000058",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-770-1000-1306-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-770-1000-1306-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-770-1000-1306-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-770-1000-1306-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-770-1000-1307-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-770-1000-1307-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-770-1000-1307-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-770-1000-1307-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-770-3000-1102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-770-3000-1102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-770-3000-1101-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-770-3000-1101-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-770-3000-1101-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-770-3000-1103-0",
+        "reason": "handler func"
+      }
+    ],
+    "9780": [],
+    "9781": [
+      {
+        "key": "s-781-927-1301-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-781-927-1302-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-781-927-1303-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-781-927-1307-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-781-927-1308-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-781-927-1309-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-781-927-1310-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-781-927-1311-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-781-927-1312-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-781-927-1313-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-781-927-1314-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-781-927-1315-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-781-3000-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-781-3000-50",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9781043",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9781044",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9781045",
+        "reason": "handler func"
+      }
+    ],
+    "9782": [
+      {
+        "key": "ab-782-1003-78200161",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-782-1003-78200162",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-78200148",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-78200149",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-782-1000-201-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-782-1000-309-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-782-1000-310-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-782-1000-312-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-782-1000-308-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-782-1000-308-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-782-3000-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-782-3000-80",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "h-782-3000-70",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-782-3000-139-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-782-3000-139-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-782-3000-139-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-782-3000-141-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-782-3000-141-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-782-3000-141-0",
+        "reason": "handler func"
+      }
+    ],
+    "9783": [
+      {
+        "key": "initialization",
+        "reason": "custom hook S_NPC_LOCATION"
+      },
+      {
+        "key": "s-783-1000-101-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-783-1000-102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-783-1000-102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-783-2001",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-783-2001",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-783-2002",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-783-2002",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-783-2003",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-783-2003",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-783-2000-78300222",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "ab-783-2000-78300223",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "ab-783-2000-78300224",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-783-2000-206-0",
+        "reason": "handler func"
+      }
+    ],
+    "9794": [
+      {
+        "key": "initialization",
+        "reason": "custom hook S_ABNORMALITY_BEGIN"
+      },
+      {
+        "key": "ns-794-3002",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-794-3002",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-794-3004",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-794-3005",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-794-3000-315-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-794-3000-316-0",
+        "reason": "handler func"
+      }
+    ],
+    "9850": [
+      {
+        "key": "qb-850-6000-434601",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-850-7000-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-850-7000-50",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-90340703",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-90340704",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-90340705",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-850-7000-1901-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-850-7000-1902-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-850-7000-1903-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-850-7000-1904-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-850-7000-1905-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-850-7000-1906-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-850-8504000",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-850-8504000",
+        "reason": "handler func"
+      },
+      {
+        "key": "rb-850-8504000",
+        "reason": "handler func"
+      },
+      {
+        "key": "re-850-8504000",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-850-8504000-49",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-850-8504000-1102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-850-8504000-1101-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-850-8504000-1106-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-850-8504000-1105-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-850-8504000-1103-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-850-8504000-1108-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-850-8504000-1401-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-850-8504000-1402-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-850-8504000-1304-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-850-8504000-1304-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-850-8504000-1308-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-850-8504000-1309-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-850-8504000-1111-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-850-8504000-1113-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9981005",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9981005",
+        "reason": "handler func"
+      },
+      {
+        "key": "die",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-850-10000-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-850-10000-1112-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-850-10000-90341002",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-850-10000-90341003",
+        "reason": "handler func"
+      }
+    ],
+    "9916": [
+      {
+        "key": "nd-916-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-916-1000-1102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-916-1000-1101-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-916-1000-1106-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-916-1000-1105-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-916-1000-1103-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-916-1000-1108-0",
+        "reason": "handler func"
+      }
+    ],
+    "9920": [
+      {
+        "key": "h-920-2000-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9202000",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-920-3000-1104-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-920-3000-1317-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-920-3000-1318-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-9203037",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-9203038",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-9203039",
+        "reason": "handler func"
+      }
+    ],
+    "9935": [
+      {
+        "key": "s-935-2000-301-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9935311",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9935312",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9935302",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9935303",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9935304",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-935-3000-935301",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-935-3000-935302",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-935-3000-935303",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-935-3000-116-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-935-3000-116-1",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-935-3000-116-2",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-935-3000-116-3",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-935-3000-119-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-935-3000-119-1",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-935-3000-119-2",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-935-3000-119-3",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-935-3000-223-1",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-935-3000-222-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-935-3000-222-2",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-935-3000-117-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-935-3000-117-1",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-935-3000-117-2",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-935-3000-117-3",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-935-3000-118-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-935-3000-118-1",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-935-3000-118-2",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-935-3000-118-3",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-935-3000-222-1",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-935-3000-223-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-935-3000-223-2",
+        "reason": "handler func"
+      }
+    ],
+    "9939": [
+      {
+        "key": "die",
+        "reason": "handler func"
+      },
+      {
+        "key": "ar-0-0-93910005",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-93910005",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-939-93910-305-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-939-93910-305-0",
+        "reason": "conditional handler"
+      }
+    ],
+    "9969": [],
+    "9970": [
+      {
+        "key": "initialization",
+        "reason": "custom hook S_ABNORMALITY_BEGIN"
+      },
+      {
+        "key": "die",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-97000042",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-97000043",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-970-1000-97000042",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-970-1000-97000043",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-970-1000-1306-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-970-1000-1306-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-970-1000-1306-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-970-1000-1306-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-970-1000-1307-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-970-1000-1307-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-970-1000-1307-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-970-1000-1307-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "h-970-3000-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-970-3000-50",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-970-3000-97000052",
+        "reason": "handler func"
+      },
+      {
+        "key": "ar-970-3000-97000052",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-970-3000-97000038",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-970-3000-1102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-970-3000-1102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-970-3000-1101-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-970-3000-1101-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-970-3000-1101-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-970-3000-1103-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-970-3000-1114-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-970-3000-1114-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-970-3000-1317-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-970-3000-1317-0",
+        "reason": "conditional handler"
+      }
+    ],
+    "9980": [],
+    "9981": [
+      {
+        "key": "s-981-927-1301-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1302-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1303-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1307-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1308-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1309-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1310-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1311-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1312-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1313-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1314-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1315-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-981-3000-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-981-3000-50",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9981043",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9981044",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9981045",
+        "reason": "handler func"
+      }
+    ],
+    "9982": [
+      {
+        "key": "ab-982-1003-98200161",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-982-1003-98200162",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-98200148",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-98200149",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-982-1000-201-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-982-1000-309-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-982-1000-310-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-982-1000-312-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-982-1000-308-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-982-1000-308-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-982-3000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-982-3000",
+        "reason": "handler func"
+      },
+      {
+        "key": "rb-982-3000",
+        "reason": "handler func"
+      },
+      {
+        "key": "re-982-3000",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-982-3000-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-982-3000-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-982-3000-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-982-3000-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-982-3000-90",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "h-982-3000-80",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "h-982-3000-45",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "h-982-3000-30",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-982-3000-139-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-982-3000-139-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-982-3000-139-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-982-3000-139-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-982-3000-141-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-982-3000-141-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-982-3000-141-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-982-3000-141-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-982-3000-300-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-982-3000-300-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-982-3000-399-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-982-3000-399-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-982-3000-360-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-982-3000-98200399",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-982-3011-352-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-982-3011-352-0",
+        "reason": "conditional handler"
+      }
+    ],
+    "9983": [
+      {
+        "key": "initialization",
+        "reason": "custom hook S_NPC_LOCATION"
+      },
+      {
+        "key": "s-983-1000-101-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-983-1000-101-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-983-1000-102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-983-1000-102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-983-2001",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-983-2001",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-983-2002",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-983-2002",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-983-2003",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-983-2003",
+        "reason": "handler func"
+      },
+      {
+        "key": "ab-983-2000-98300222",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "ab-983-2000-98300223",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "ab-983-2000-98300224",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-983-2000-206-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-983-3000-116-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-983-3000-119-0",
+        "reason": "handler func"
+      }
+    ],
+    "9985": [
+      {
+        "key": "ns-985-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-985-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "rb-985-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "re-985-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-985-1000-49",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-1000-1102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-1000-1101-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-1000-1106-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-1000-1105-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-1000-1103-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-1000-1108-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-1000-1401-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-1000-1402-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-1000-1304-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-1000-1304-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-985-1000-1308-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-1000-1309-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-1000-1111-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-1000-1113-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9981005",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9981005",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-985-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-985-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-985-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-985-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-985-2000-49",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9068016",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9981021",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-2000-1106-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-2000-1106-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-985-2000-1106-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-985-2000-1108-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-2000-1108-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-985-2000-1108-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-985-2000-1130-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-2000-1131-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-2000-1101-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-2000-1102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-927-1301-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-927-1302-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-927-1303-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-927-1307-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-927-1308-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-927-1309-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-927-1310-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-927-1311-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-927-1312-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-927-1313-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-927-1314-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-927-1315-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-985-3000",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-3000-1116-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-985-3000-1116-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-985-3000-1116-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-985-3000-1116-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "h-985-3000-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-985-3000-50",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9981043",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9981044",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9981045",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-985-3000-98135",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-3000-1101-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-3000-1102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-3000-1102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-3000-1105-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-3000-1117-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-985-3000-98133",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-985-3000-98134",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-3000-1131-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-3000-1131-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-3000-1132-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-3000-1132-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-3000-1401-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-3000-1402-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-3000-2145-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-985-3000-2145-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-985-3000-2145-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-985-3000-2145-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-3000-2144-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-985-3000-2144-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-985-3000-2144-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-985-3000-2144-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-3000-3102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-985-3000-3102-0",
+        "reason": "handler func"
+      }
+    ],
+    "9994": [
+      {
+        "key": "initialization",
+        "reason": "custom hook S_ABNORMALITY_BEGIN"
+      },
+      {
+        "key": "die",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-994-3000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-994-3002",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-994-3003",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-994-3003",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-994-3004",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-994-3005",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-994-3000-107-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-994-3000-107-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-994-3000-107-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-994-3000-108-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-994-3000-108-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-994-3000-108-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-994-3000-111-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-994-3000-111-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-994-3000-112-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-994-3000-112-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-994-3000-113-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-994-3000-113-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-994-3000-114-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-994-3000-114-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-994-3000-116-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-994-3000-118-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-994-3000-301-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-994-3000-302-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-994-3000-9943045",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-994-3000-9943046",
+        "reason": "handler func"
+      },
+      {
+        "key": "ar-0-0-9943045",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-994-3000-994022",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-994-3000-994024",
+        "reason": "handler func"
+      }
+    ],
+    "9034_asura": [
+      {
+        "key": "initialization",
+        "reason": "custom hook S_BOSS_GAGE_INFO"
+      },
+      {
+        "key": "initialization",
+        "reason": "custom hook S_CREATURE_ROTATE"
+      },
+      {
+        "key": "initialization",
+        "reason": "custom hook S_USER_EFFECT"
+      },
+      {
+        "key": "initialization",
+        "reason": "custom hook S_NPC_STATUS"
+      },
+      {
+        "key": "initialization",
+        "reason": "custom hook S_ACTION_STAGE"
+      },
+      {
+        "key": "ns-434-3000",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-434-3000",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-3000-1122-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-3000-1123-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-3000-1124-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-3000-1127-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-90340306",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-90340307",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-90340308",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-90340309",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-90340310",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-90340311",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-90340312",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-90340313",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-90340314",
+        "reason": "handler func"
+      },
+      {
+        "key": "ae-0-0-90340315",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-434-3000-434302",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-3000-1128-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1128-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1128-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1128-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1128-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1128-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1128-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1128-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1128-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1128-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1129-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1129-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1129-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1129-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1129-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1129-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1129-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1129-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1129-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1129-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1130-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-3000-1130-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1130-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1130-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1130-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1130-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1130-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1130-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1130-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-3000-1130-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-3000-1106-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-3000-1106-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1106-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1106-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-3000-1106-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-3000-1131-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-3000-1131-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1131-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1131-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1131-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1131-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1131-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1131-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1131-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-3000-1131-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-3000-1108-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-3000-1108-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1108-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1108-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-3000-1108-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-434-3000-90340330",
+        "reason": "handler func"
+      },
+      {
+        "key": "ar-434-3000-90340330",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-3000-1134-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1134-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-434-3000-1302-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-434-7000",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-90340703",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-90340704",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-90340705",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-7000-7901-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-7000-7902-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-7000-7903-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-7000-7904-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-7000-7905-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-7000-7906-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-434-8000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-434-8000",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-434-8000",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-434-8000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-434-8100",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-434-8200",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-434-8200",
+        "reason": "handler func"
+      },
+      {
+        "key": "rb-434-9000",
+        "reason": "handler func"
+      },
+      {
+        "key": "rb-434-9000",
+        "reason": "handler func"
+      },
+      {
+        "key": "re-434-9000",
+        "reason": "handler func"
+      },
+      {
+        "key": "re-434-9000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-434-9000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-434-9000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-434-9000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-434-9000",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-434-9000",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-434-9000",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-434-9000-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-434-9000-79",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-434-9000-49",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9034901",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9034901",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-1102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-1101-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-1106-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-1106-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-1105-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-1103-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-1103-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-1108-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-1407-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-1408-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-2103-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-2103-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-2105-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-2106-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-2106-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-2108-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-1401-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-1402-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-434-10000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-434-10000",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-10000-3204-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-10000-3118-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-10000-3118-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-10000-3118-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-10000-3123-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-10000-3123-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-10000-3123-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-434-10000-31471004",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-434-10000-31471005",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-434-10000-31471006",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-434-10000-31471007",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-434-10000-310471008",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-434-10000-31471009",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-434-10000-31471010",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-434-10000-31471011",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-10000-3319-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-10000-3320-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-10000-3321-0",
+        "reason": "handler func"
+      }
+    ],
+    "9034_vanilla": [
+      {
+        "key": "initialization",
+        "reason": "custom hook S_CREATURE_ROTATE"
+      },
+      {
+        "key": "initialization",
+        "reason": "custom hook S_USER_EFFECT"
+      },
+      {
+        "key": "s-434-1000-1102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-434-5002",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "ns-434-5002",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "ns-434-5003",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "ns-434-5003",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "am-434-5000-90340501",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-434-5000-90340502",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-434-5000-90340503",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-434-6000-434601",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-434-7000-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-434-7000-50",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-90340703",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-90340704",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-90340705",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-7000-1901-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-7000-1902-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-7000-1903-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-7000-1904-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-7000-1905-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-7000-1906-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-434-8000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-434-8000",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-434-8000",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-434-8000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-434-8100",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-434-8200",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-434-8200",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-434-9000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-434-9000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-434-9000",
+        "reason": "handler func"
+      },
+      {
+        "key": "ns-434-9000",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-434-9000",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-434-9000",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-434-9000-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-434-9000-49",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9034901",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9034901",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-1102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-1101-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-1106-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-1105-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-1103-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-1108-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-1407-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-1408-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-1401-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-9000-1402-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "die",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-434-10000-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-434-10000-1112-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-434-10000-90341002",
+        "reason": "handler func"
+      },
+      {
+        "key": "am-434-10000-90341003",
+        "reason": "handler func"
+      }
+    ],
+    "9981_asura": [
+      {
+        "key": "ns-981-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-981-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "rb-981-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "re-981-1000",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-981-1000-49",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-1000-1401-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-1000-1402-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-1000-1304-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "dm-0-0-9981005",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9981005",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-981-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-981-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-981-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-981-2000",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-981-2000-49",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9068016",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9981021",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-2000-1106-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-2000-1106-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-981-2000-1106-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-981-2000-1108-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-2000-1108-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-981-2000-1108-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-981-2000-1130-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-2000-1131-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-2000-1101-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-2000-1102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1301-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1302-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1303-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1307-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1308-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1309-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1310-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1311-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1312-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1313-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1314-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1315-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "nd-981-3000",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-981-3000-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-981-3000-50",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9981043",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9981044",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9981045",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-981-3000-98135",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-3000-1101-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-3000-1102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-3000-1102-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-3000-1105-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-3000-1117-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-981-3000-98133",
+        "reason": "handler func"
+      },
+      {
+        "key": "qb-981-3000-98134",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-3000-1131-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-3000-1131-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-3000-1132-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-3000-1132-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-3000-1401-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-3000-1402-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-3000-2145-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-981-3000-2145-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-981-3000-2145-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-981-3000-2145-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-3000-2144-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-981-3000-2144-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-981-3000-2144-0",
+        "reason": "conditional handler"
+      },
+      {
+        "key": "s-981-3000-2144-0",
+        "reason": "handler func"
+      }
+    ],
+    "9981_vanilla": [
+      {
+        "key": "s-981-927-1301-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1302-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1303-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1307-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1308-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1309-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1310-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1311-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1312-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1313-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1314-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "s-981-927-1315-0",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-981-3000-99",
+        "reason": "handler func"
+      },
+      {
+        "key": "h-981-3000-50",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9981043",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9981044",
+        "reason": "handler func"
+      },
+      {
+        "key": "dm-0-0-9981045",
+        "reason": "handler func"
+      }
+    ]
+  }
+}

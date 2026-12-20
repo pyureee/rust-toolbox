@@ -1,0 +1,58 @@
+# Building Rust Toolbox
+
+## Prerequisites
+
+- Windows 10/11 (x64)
+- Rust toolchain pinned by `rust-toolchain.toml` (`rustup` installs it automatically)
+- Windows 10 or 11 SDK (provides `fxc.exe`, `rc.exe`, and `mt.exe`)
+- Git (Cargo downloads Zed's GPUI from GitHub on the first build; ~2.5 GB total)
+- Optional: Inno Setup 6 (`iscc`) for compiling `installer/rust-toolbox.iss`
+
+`scripts/build-native-release.ps1` locates the newest installed Windows SDK
+`fxc.exe` and `mt.exe` automatically if `GPUI_FXC_PATH` is not already set.
+
+## Build the Two Executables
+
+```powershell
+.\scripts\build-native-release.ps1 -CompactPrRecords
+```
+
+Outputs (each verified with `requireAdministrator` manifest and icon resource 101):
+- `target\release\toolbox-native-gui.exe` — ship as `bin\electron.exe`
+- `target\release\rust-toolbox-launcher.exe` — ship as `Rust Toolbox.exe`
+
+Add `-Offline` once your Cargo cache is populated to skip network checks.
+`--locked` is always enforced so builds match the committed lockfiles.
+
+## Run Tests
+
+Without private reference files, parity tests that depend on external fixtures
+print a skip message and pass:
+
+```powershell
+cargo test --manifest-path Cargo.toml --workspace --locked
+cargo test --manifest-path Cargo.toml -p toolbox-native-gui --features shinra-preview --bin toolbox-native-gui --locked
+cargo test --manifest-path meter\Cargo.toml --locked
+cargo test --manifest-path native\Cargo.toml --features shinra-preview --locked
+```
+
+If you have local reference data, use `scripts/test-with-reference.ps1` (it sets
+`RUST_TOOLBOX_REFERENCE`, `RUST_TOOLBOX_RELEASE`, `RUST_TOOLBOX_DOCS`,
+`RUST_TOOLBOX_METER_REFERENCE`, and `RUST_TOOLBOX_METER_PARITY_STAGE`, and
+optionally `-GameCookedPc` / `-SkillSnapshot`).
+
+## Assemble a Portable Release Folder
+
+Supply a folder containing `bin\tera-client-interface-64.dll` (matching the
+SHA-256 in `release\defaults\game-client.json`) and any optional runtime asset
+directories (`modules\ping-remover-legacy\skills`,
+`modules\shinra-meter-asura\resources\{data,icons,img,sound}`):
+
+```powershell
+.\scripts\assemble-release.ps1 -ReleaseInputs <inputs-folder> -OutputDirectory dist\release
+```
+
+The script verifies `Rust Toolbox.exe --check-layout`, runs
+`toolbox-native inspect` (`ready_to_start: true`), rejects disallowed file
+extensions, writes `SHA256SUMS.txt`, and builds
+`dist\rust-toolbox-<version>-portable.zip`.

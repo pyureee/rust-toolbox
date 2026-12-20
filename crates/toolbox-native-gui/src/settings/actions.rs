@@ -1,0 +1,519 @@
+use super::*;
+use serde_json::json;
+
+const CONDITIONS: [&str; 2] = ["enableIfAbnormality", "disableIfAbnormality"];
+const INPUTS: [(&str, &str, &str); 6] = [
+    ("key", "Key", "e.g. F2"),
+    ("skillSubId", "Skill Sub-ID", "(optional)"),
+    ("duration", "Duration (ms)", "500"),
+    ("interval", "Interval (ms)", "20"),
+    ("delay", "Delay (ms)", "0"),
+    ("abnormalityId", "Abnormality ID", "Enter ID"),
+];
+
+pub(super) struct Editor {
+    pub skill: String,
+    list_item: usize,
+    original: Value,
+    initial: Value,
+    press: bool,
+    repeat: bool,
+    stop: bool,
+    condition: Option<usize>,
+    inputs: [Entity<TextField>; INPUTS.len()],
+    error: Option<String>,
+    confirm_remove: bool,
+}
+
+fn input_text(value: &Value, name: &str) -> String {
+    match value {
+        Value::Null => match name {
+            "duration" => "500".into(),
+            "interval" => "20".into(),
+            "delay" => "0".into(),
+            _ => String::new(),
+        },
+        Value::Array(ids) => ids
+            .iter()
+            .map(|id| input_text(id, name))
+            .collect::<Vec<_>>()
+            .join(", "),
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+impl Editor {
+    fn new(
+        skill: String,
+        list_item: usize,
+        original: Value,
+        cx: &mut Context<SettingsWindow>,
+    ) -> Self {
+        let action = &original["action"];
+        let condition = CONDITIONS.iter().position(|key| !action[*key].is_null());
+        let inputs = INPUTS.map(|(name, _, placeholder)| {
+            let name = if name == "abnormalityId" {
+                condition.map(|i| CONDITIONS[i]).unwrap_or(name)
+            } else {
+                name
+            };
+            let text = input_text(&action[name], name);
+            let input = cx.new(|cx| {
+                let mut field = TextField::new(placeholder, cx);
+                field.set_text(text, cx);
+                field
+            });
+            cx.subscribe(&input, |view, _, event, cx| match event {
+                TextEvent::Submit => view.save_action(false, cx),
+                TextEvent::Cancel => view.cancel_action(cx),
+                TextEvent::Changed(_) => {
+                    if let Some(editor) = &mut view.action_editor {
+                        editor.error = None;
+                        editor.confirm_remove = false;
+                    }
+                    cx.notify();
+                }
+            })
+            .detach();
+            input
+        });
+        let mut editor = Self {
+            skill,
+            list_item,
+            press: original["trigger"] == "onPress",
+            repeat: action["action"]
+                .as_str()
+                .is_some_and(|s| s.eq_ignore_ascii_case("keyRepeat")),
+            stop: action["stopOnNextCast"] == true,
+            condition,
+            original,
+            initial: Value::Null,
+            inputs,
+            error: None,
+            confirm_remove: false,
+        };
+        editor.initial = editor.payload(cx);
+        editor
+    }
+
+    fn payload(&self, cx: &App) -> Value {
+        let mut data = json!({
+            "original": self.original,
+            "trigger": if self.press { "onPress" } else { "onCast" },
+            "action": if self.repeat { "keyRepeat" } else { "keyTap" },
+            "stopOnNextCast": self.stop,
+            "condition": self.condition.map(|idx| CONDITIONS[idx]).unwrap_or(""),
+        });
+        for ((name, _, _), field) in INPUTS.iter().zip(&self.inputs) {
+            data[*name] = json!(field.read(cx).text.trim());
+        }
+        if self.condition.is_none() {
+            data["abnormalityId"] = json!("");
+        }
+        data
+    }
+}
+
+impl SettingsWindow {
+    pub(crate) fn can_leave_action(&mut self, cx: &mut Context<Self>) -> bool {
+        if let Some(editor) = &mut self.action_editor {
+            if editor.payload(cx) != editor.initial {
+                self.scroll.scroll_to_top_of_item(editor.list_item);
+                editor.error = Some("Save or cancel this macro before switching.".into());
+                cx.notify();
+                return false;
+            }
+        }
+        true
+    }
+
+    fn cancel_action(&mut self, cx: &mut Context<Self>) {
+        self.action_editor = None;
+        if self
+            .error
+            .as_ref()
+            .is_some_and(|(key, _)| key.starts_with("macro.actions."))
+        {
+            self.error = None;
+        }
+        cx.notify();
+    }
+
+    fn save_action(&mut self, remove: bool, cx: &mut Context<Self>) {
+        if !self.finish_edit(cx) {
+            return;
+        }
+        let Some(editor) = self.action_editor.as_mut() else {
+            return;
+        };
+        if self.class_fields[format!("macro.active.{}", editor.skill)] == false {
+            return;
+        }
+        if remove && !editor.confirm_remove {
+            editor.confirm_remove = true;
+            cx.notify();
+            return;
+        }
+        let key = format!("macro.actions.{}", editor.skill);
+        let mut value = editor.payload(cx);
+        value["remove"] = json!(remove);
+        if self.persist(&key, value, cx) {
+            self.action_editor = None;
+        } else if let Some(editor) = &mut self.action_editor {
+            editor.error = self.error.as_ref().map(|(_, msg)| msg.clone());
+        }
+        cx.notify();
+    }
+
+    pub(super) fn macro_button(
+        &self,
+        skill: &str,
+        list_item: usize,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let p = self.colors;
+        let id = skill.to_owned();
+        let field = format!("macro.actions.{skill}");
+        let open = self
+            .action_editor
+            .as_ref()
+            .is_some_and(|editor| editor.skill == skill);
+        let configured = self.class_fields[format!("macro.active.{skill}")] == true
+            && self.class_fields[&field]
+                .as_array()
+                .is_some_and(|rows| !rows.is_empty());
+        div()
+            .id(SharedString::from(field.clone()))
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_shrink_0()
+            .h(px(34.))
+            .w(px(108.))
+            .px_2()
+            .rounded(px(8.))
+            .border_1()
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .border_color(if open || configured {
+                tint(p.accent, 0x90)
+            } else {
+                p.edge()
+            })
+            .text_color(rgb(if open || configured { p.accent } else { p.ink }))
+            .bg(tint(
+                p.accent,
+                if open {
+                    0x35
+                } else if configured {
+                    0x19
+                } else {
+                    0x06
+                },
+            ))
+            .hover(move |d| d.bg(tint(p.accent, 0x26)))
+            .cursor_pointer()
+            .child("Macro Settings")
+            .on_click(cx.listener(move |view, _, _, cx| {
+                if !view.finish_edit(cx) || !view.can_leave_action(cx) {
+                    return;
+                }
+                if open {
+                    view.cancel_action(cx);
+                } else {
+                    let row = view.class_fields[&field][0].clone();
+                    view.action_editor = Some(Editor::new(id.clone(), list_item, row, cx));
+                    view.scroll.scroll_to_top_of_item(list_item);
+                    cx.notify();
+                }
+            }))
+    }
+
+    fn choice(
+        &self,
+        group: &'static str,
+        labels: [&'static str; 2],
+        selection: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let p = self.colors;
+        let mut buttons = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .gap(px(3.))
+            .rounded(px(7.))
+            .bg(tint(p.ink, 0x0c))
+            .p(px(2.));
+        for (idx, label) in labels.into_iter().enumerate() {
+            let selected = selection == Some(idx);
+            buttons = buttons.child(
+                div()
+                    .id(SharedString::from(format!("action-{group}-{idx}")))
+                    .flex_1()
+                    .flex()
+                    .justify_center()
+                    .items_center()
+                    .h(px(22.))
+                    .rounded(px(6.))
+                    .text_xs()
+                    .border_1()
+                    .border_color(tint(p.accent, if selected { 0x92 } else { 0 }))
+                    .bg(tint(p.accent, if selected { 0x29 } else { 0 }))
+                    .text_color(rgb(if selected { p.accent } else { p.muted }))
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(tint(p.accent, 0x20)))
+                    .when(group == "condition", |b| {
+                        b.gap_1().child(
+                            div()
+                                .size(px(9.))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(if selected {
+                                    rgb(p.accent).into()
+                                } else {
+                                    p.edge()
+                                })
+                                .when(selected, |dot| dot.bg(rgb(p.accent))),
+                        )
+                    })
+                    .child(label)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        if let Some(e) = &mut view.action_editor {
+                            match group {
+                                "trigger" => e.press = idx == 0,
+                                "kind" => e.repeat = idx == 0,
+                                "condition" => {
+                                    e.condition = (e.condition != Some(idx)).then_some(idx)
+                                }
+                                _ => e.stop = idx == 0,
+                            }
+                            e.confirm_remove = false;
+                            e.error = None;
+                            cx.notify();
+                        }
+                    })),
+            );
+        }
+        buttons
+    }
+
+    fn macro_input(&self, e: &Editor, idx: usize, cx: &App) -> impl IntoElement {
+        let p = self.colors;
+        let disabled = (!e.repeat && matches!(idx, 2 | 3)) || (idx == 5 && e.condition.is_none());
+        let off = self.class_fields[format!("macro.active.{}", e.skill)] == false;
+        let mut field = div()
+            .min_w_0()
+            .when(idx != 5, |d| d.w_full())
+            .when(idx == 5, |d| d.flex_1())
+            .rounded(px(6.))
+            .border_1()
+            .border_color(p.edge())
+            .bg(tint(p.ink, 0x09))
+            .px_2()
+            .py(px(1.))
+            .text_sm();
+        if disabled {
+            field = field.child(div().h(px(22.)).child("—"));
+        } else if off {
+            let text = &e.inputs[idx].read(cx).text;
+            field = field.child(div().truncate().h(px(22.)).child(if text.is_empty() {
+                INPUTS[idx].2.to_owned()
+            } else {
+                text.clone()
+            }));
+        } else {
+            field = field.child(e.inputs[idx].clone());
+        }
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .when(idx != 5, |d| d.flex_col().gap(px(1.)))
+            .when(idx == 5, |d| d.items_center().gap_2())
+            .when(disabled, |d| d.opacity(0.38))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(p.muted))
+                    .child(INPUTS[idx].1),
+            )
+            .child(field)
+    }
+
+    pub(super) fn action_panel(
+        &self,
+        editor: &Editor,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let p = self.colors;
+        let active = format!("macro.active.{}", editor.skill);
+        let off = self.class_fields[&active] == false;
+        let header = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .pt_1()
+            .border_t_1()
+            .border_color(p.line())
+            .child(
+                div()
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(p.ink))
+                    .child("Macro Settings"),
+            )
+            .child(self.control(&active, &self.class_fields[&active], index, false, cx));
+        let mut panel = div().relative().flex().flex_col().gap(px(4.));
+        let actions = &self.class_fields[format!("macro.actions.{}", editor.skill)];
+        if let Some(rows) = actions.as_array().filter(|rows| rows.len() > 1) {
+            let mut tabs = div().flex().flex_wrap().gap_1();
+            for (idx, action) in rows.iter().enumerate() {
+                let selected = action == &editor.original;
+                let row = action.clone();
+                tabs = tabs.child(
+                    div()
+                        .id(SharedString::from(format!("rule-{idx}")))
+                        .px_2()
+                        .py_1()
+                        .rounded(px(5.))
+                        .cursor_pointer()
+                        .text_xs()
+                        .bg(tint(p.accent, if selected { 0x38 } else { 0x0e }))
+                        .child(format!("Action {}", idx + 1))
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            if view.can_leave_action(cx) {
+                                if let Some(old) = &view.action_editor {
+                                    view.action_editor = Some(Editor::new(
+                                        old.skill.clone(),
+                                        old.list_item,
+                                        row.clone(),
+                                        cx,
+                                    ));
+                                    cx.notify();
+                                }
+                            }
+                        })),
+                );
+            }
+            panel = panel.child(tabs);
+        }
+        let mut footer = div().flex().items_center().gap_2().justify_end();
+        if !editor.original.is_null() {
+            footer = footer.child(
+                div()
+                    .id("action-remove")
+                    .text_xs()
+                    .cursor_pointer()
+                    .text_color(rgb(p.error()))
+                    .child(if editor.confirm_remove {
+                        "Confirm Remove"
+                    } else {
+                        "Remove"
+                    })
+                    .on_click(cx.listener(|view, _, _, cx| view.save_action(true, cx))),
+            );
+        }
+        footer = footer
+            .child(div().flex_1())
+            .child(
+                div()
+                    .id("action-cancel")
+                    .text_xs()
+                    .px_2()
+                    .py_1()
+                    .cursor_pointer()
+                    .child("Cancel")
+                    .on_click(cx.listener(|view, _, _, cx| view.cancel_action(cx))),
+            )
+            .child(
+                div()
+                    .id("action-save")
+                    .text_xs()
+                    .px_3()
+                    .py_1()
+                    .cursor_pointer()
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(tint(p.accent, 0x90))
+                    .bg(tint(p.accent, 0x22))
+                    .text_color(rgb(p.accent))
+                    .hover(move |d| d.bg(tint(p.accent, 0x38)))
+                    .child("Save Macro")
+                    .on_click(cx.listener(|view, _, _, cx| view.save_action(false, cx))),
+            );
+        let panel = panel
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(self.choice(
+                        "trigger",
+                        ["onPress", "onCast"],
+                        Some(usize::from(!editor.press)),
+                        cx,
+                    ))
+                    .child(self.choice(
+                        "kind",
+                        ["keyRepeat", "keyTap"],
+                        Some(usize::from(!editor.repeat)),
+                        cx,
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(self.macro_input(editor, 0, cx))
+                    .child(self.macro_input(editor, 1, cx)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(self.macro_input(editor, 2, cx))
+                    .child(self.macro_input(editor, 3, cx))
+                    .child(self.macro_input(editor, 4, cx)),
+            )
+            .child(div().flex().child(self.choice(
+                "condition",
+                ["Enable if Abnormality", "Disable if Abnormality"],
+                editor.condition,
+                cx,
+            )))
+            .child(div().flex().child(self.macro_input(editor, 5, cx)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().text_sm().child("Stop on Next Cast"))
+                    .child(self.choice("stop", ["On", "Off"], Some(usize::from(!editor.stop)), cx)),
+            )
+            .when(off, |d| {
+                d.opacity(0.38).child(div().absolute().inset_0().occlude())
+            });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(header)
+            .child(panel)
+            .when_some(editor.error.clone(), |d, msg| {
+                d.child(div().text_xs().text_color(rgb(p.error())).child(msg))
+            })
+            .when(!off, |d| d.child(footer))
+            .when(off && editor.payload(cx) != editor.initial, |d| {
+                d.child(
+                    div()
+                        .id("disabled-action-cancel")
+                        .text_xs()
+                        .cursor_pointer()
+                        .child("Discard unsaved edits")
+                        .on_click(cx.listener(|view, _, _, cx| view.cancel_action(cx))),
+                )
+            })
+    }
+}

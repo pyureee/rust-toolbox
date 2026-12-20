@@ -1,0 +1,13 @@
+{
+  "source": "Exact recovered Asura resource dictionary",
+  "source_sha256": "c9dbd78d476cb02df2988afb1937ac644a2b1fb5c2b3d95e6a1a259968b9719d",
+  "svg_icons": 73,
+  "row_height_dip": 30,
+  "row_class_icon_dip": 18,
+  "main_min_width_dip": 265,
+  "empty_height_dip": 60,
+  "main_corner_radius_dip": 8,
+  "footer_button_dip": 25,
+  "footer_margin_dip": 3,
+  "metric_font_size": 13
+}

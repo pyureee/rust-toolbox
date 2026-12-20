@@ -1,0 +1,1230 @@
+use crate::{
+    logger, settings, text_field,
+    tray::{self, TrayAction, TrayController},
+};
+use gpui::{
+    div, prelude::*, px, rgb, rgba, uniform_list, Context, Entity, FocusHandle, Focusable,
+    KeyDownEvent, PathPromptOptions, SharedString, Window,
+};
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+use toolbox_native::{
+    frontend::{Controller, ViewState},
+    profile::Module,
+};
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Mods,
+    Logs,
+    Settings,
+    ModSettings,
+}
+/// Which log levels the Log page shows. Matches, selection and copying
+/// follow the same set of rows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LogLevel {
+    All,
+    Info,
+    Warn,
+    Error,
+}
+impl LogLevel {
+    fn of(level: &str) -> Self {
+        match level {
+            "ERR" | "ERROR" => Self::Error,
+            "WARN" | "WARNING" => Self::Warn,
+            _ => Self::Info,
+        }
+    }
+    fn shows(self, level: &str) -> bool {
+        self == Self::All || Self::of(level) == self
+    }
+}
+/// What Settings > About shows about updates.
+#[derive(Clone, Debug, PartialEq)]
+enum UpdateStatus {
+    Idle,
+    Checking,
+    NotConfigured,
+    UpToDate,
+    /// Newer, but this copy can't install it by itself: offer the page.
+    Available { latest: String, page: String },
+    Downloading { latest: String, percent: u8 },
+    /// Downloaded and checked; the launcher installs it on the next start.
+    Ready { version: String },
+    Failed(String),
+}
+impl UpdateStatus {
+    fn busy(&self) -> bool {
+        matches!(self, Self::Checking | Self::Downloading { .. })
+    }
+}
+enum UpdateEvent {
+    Status(UpdateStatus),
+    Note(&'static str, String),
+}
+/// Checks GitHub and, when this copy can install it, downloads and stages
+/// the update. Runs on its own thread; reports through `events`.
+fn update_worker(install: Option<std::path::PathBuf>, manual: bool, events: async_channel::Sender<UpdateEvent>) {
+    use toolbox_native::updates::{self, UpdateCheck};
+    let status = |status| {
+        let _ = events.send_blocking(UpdateEvent::Status(status));
+    };
+    let note = |level, text: String| {
+        let _ = events.send_blocking(UpdateEvent::Note(level, format!("[updates] {text}")));
+    };
+    let current = env!("CARGO_PKG_VERSION");
+    let release = match updates::check(current) {
+        Ok(UpdateCheck::Available(release)) => release,
+        Ok(UpdateCheck::NotConfigured) => {
+            return status(if manual { UpdateStatus::NotConfigured } else { UpdateStatus::Idle })
+        }
+        Ok(UpdateCheck::UpToDate { .. }) => {
+            return status(if manual { UpdateStatus::UpToDate } else { UpdateStatus::Idle })
+        }
+        Err(error) => {
+            note("INFO", format!("Couldn't check for updates: {error:#}"));
+            return status(if manual {
+                UpdateStatus::Failed(format!("Couldn't check for updates: {error:#}"))
+            } else {
+                UpdateStatus::Idle
+            });
+        }
+    };
+    let latest = release.latest.clone();
+    let offer_page = UpdateStatus::Available { latest: latest.clone(), page: release.page.clone() };
+    let install = match install {
+        Some(install) if updates::installs_updates() && release.has_package() => install,
+        _ => {
+            note("INFO", format!("Version {latest} is available: {}", release.page));
+            return status(offer_page);
+        }
+    };
+    // A version that failed to start last time is only retried by hand.
+    if !manual && updates::skipped_version(&install).as_deref() == Some(latest.as_str()) {
+        return status(offer_page);
+    }
+    status(UpdateStatus::Downloading { latest: latest.clone(), percent: 0 });
+    let mut shown = 0;
+    let staged = updates::download_and_stage(&install, current, &release, &mut |done, total| {
+        let percent = if total == 0 { 100 } else { (done.saturating_mul(100) / total).min(100) as u8 };
+        if percent != shown {
+            shown = percent;
+            status(UpdateStatus::Downloading { latest: latest.clone(), percent });
+        }
+    });
+    match staged {
+        Ok(version) => {
+            note("INFO", format!("Version {version} is downloaded. It installs the next time you open Rust Toolbox."));
+            status(UpdateStatus::Ready { version });
+        }
+        Err(error) => {
+            note("WARN", format!("Couldn't download version {latest}: {error:#}"));
+            status(UpdateStatus::Failed(format!("Couldn't download version {latest}: {error:#}")));
+        }
+    }
+}
+struct ModSettingsTab {
+    id: String,
+    title: String,
+    editor: Option<Entity<settings::SettingsWindow>>,
+}
+// Profile order and the lowercased search corpus are stable between
+// installs/refreshes. A repaint must not clone whole modules or sort them again.
+#[derive(Default)]
+struct ModIndex(Vec<(usize, String)>);
+
+impl ModIndex {
+    fn new(state: &ViewState) -> Self {
+        let mut rows = state.modules.iter().enumerate().map(|(index, module)| {
+            let detail = state.details.get(&module.id);
+            let name = detail.map_or("", |value| value.name.as_str());
+            let author = detail.map_or("", |value| value.author.as_str());
+            let searchable = format!("{} {name} {author}", module.id).to_lowercase();
+            let sort = detail.map_or_else(|| module.id.clone(), |_| name.to_lowercase());
+            (sort, index, searchable)
+        }).collect::<Vec<_>>();
+        rows.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+        Self(rows.into_iter().map(|(_, index, text)| (index, text)).collect())
+    }
+
+    fn filter<'a>(&self, modules: &'a [Module], query: &str) -> Vec<&'a Module> {
+        let needle = query.to_lowercase();
+        let mut matches = Vec::with_capacity(self.0.len());
+        for (index, text) in &self.0 {
+            if needle.is_empty() || text.contains(&needle) {
+                matches.push(&modules[*index]);
+            }
+        }
+        matches
+    }
+}
+
+pub struct Launcher {
+    controller: Arc<Mutex<Controller>>,
+    state: ViewState,
+    ping_ms: Option<u64>,
+    #[cfg(feature = "ui-verify")]
+    preview_ping: Option<u64>,
+    filter: Entity<text_field::TextField>,
+    filter_text: String,
+    mod_index: std::cell::OnceCell<ModIndex>,
+    mod_filter_cache: Option<(String, Vec<usize>)>,
+    log_rows_cache: Option<(
+        Arc<[Arc<toolbox_native::frontend::UiLog>]>,
+        LogLevel,
+        Option<Arc<[usize]>>,
+    )>,
+    day_data: Option<serde_json::Value>,
+    day_error: Option<String>,
+    day_busy: bool,
+    day_focus: [FocusHandle; 13],
+    tab: Tab,
+    mod_settings_tab: Option<ModSettingsTab>,
+    mod_settings_error: Option<String>,
+    focus: FocusHandle,
+    busy: bool,
+    closing: bool,
+    hidden: bool,
+    hidden_flag: Arc<std::sync::atomic::AtomicBool>,
+    tray: Option<Arc<TrayController>>,
+    logger: Entity<logger::Panel>,
+    show_logger: bool,
+    started: Instant,
+    first_frame: bool,
+    colors: Vec<Entity<text_field::TextField>>,
+    fast_connect: toolbox_native::transport::FastConnectConfig,
+    fast_connect_text: Entity<text_field::TextField>,
+    fast_connect_message: Option<(bool, String)>,
+    /// Settings > About: what updating is doing or found.
+    update_status: UpdateStatus,
+    /// The install folder this copy updates; `None` for development builds.
+    update_install: Option<std::path::PathBuf>,
+    /// After closing, start `Rust Toolbox.exe` to install the downloaded update.
+    relaunch: bool,
+    appearance_error: Option<String>,
+    color_picker_open: bool,
+    slider_bounds: Option<gpui::Bounds<gpui::Pixels>>,
+    slider_dragging: bool,
+    expanded_mod: Option<String>,
+    log_level: LogLevel,
+    memory_mib: f64,
+    last_memory_update: Instant,
+    log_scroll: gpui::UniformListScrollHandle,
+    follow_logs: bool,
+    log_anchor: Option<(usize, usize)>,
+    log_cursor: Option<(usize, usize)>,
+    log_dragging: bool,
+    color_blur_registered: bool,
+    preview_transparency: Option<u8>,
+    log_search: Entity<text_field::TextField>,
+    log_query: String,
+    search_visible: bool,
+    log_matches: Vec<(usize, std::ops::Range<usize>)>,
+    current_match: Option<usize>,
+    slider_focus: FocusHandle,
+    gear: Entity<crate::gear::Gear>,
+    #[cfg(feature = "shinra-preview")]
+    presence: Option<crate::meter_presence::Presence>,
+    #[cfg(feature = "ui-verify")]
+    preview_gear_running: bool,
+}
+impl Focusable for Launcher {
+    fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+impl Launcher {
+    pub fn new(controller: Controller, verification: bool, cx: &mut Context<Self>) -> Self {
+        let (state, initial_poll_token) = controller.snapshot_with_token();
+        // The meter's own close button doesn't change the engine snapshot.
+        #[cfg(feature = "shinra-preview")]
+        cx.observe_global::<crate::meter_presence::MeterRunning>(|_, cx| cx.notify())
+            .detach();
+        let gear = cx.new(|_| crate::gear::Gear::new());
+        let day_data = controller.read_dynamic_day().ok();
+        let (fast_connect, fast_connect_warning) = controller.fast_connect_settings();
+        let fast_connect_text = cx.new(|cx| {
+            let mut field = text_field::TextField::new("Blank = lowest", cx);
+            if fast_connect.target_rtt_ms != 0 {
+                field.set_text(fast_connect.target_rtt_ms.to_string(), cx);
+            }
+            field
+        });
+        cx.subscribe(&fast_connect_text, |view, _, event, cx| {
+            if matches!(event, text_field::TextEvent::Submit) {
+                view.save_fast_connect_target(cx);
+            }
+        }).detach();
+        let controller = Arc::new(Mutex::new(controller));
+        let filter = cx.new(|cx| text_field::TextField::new("Search mods", cx));
+        cx.subscribe(&filter, |view, _, event, cx| {
+            match event {
+                text_field::TextEvent::Changed(text) => view.filter_text = text.clone(),
+                text_field::TextEvent::Cancel => {
+                    view.filter_text.clear();
+                    view.filter
+                        .update(cx, |input, cx| input.set_text(String::new(), cx));
+                }
+                _ => {}
+            }
+            cx.notify();
+        })
+        .detach();
+        let log_search = cx.new(|cx| text_field::TextField::new("Search log", cx));
+        cx.subscribe(&log_search, |view, _, event, cx| {
+            match event {
+                text_field::TextEvent::Changed(text) => {
+                    view.log_query = text.clone();
+                    // The field is always visible now; typing starts a search.
+                    if !text.is_empty() {
+                        view.search_visible = true;
+                    }
+                    view.search_logs(true);
+                }
+                text_field::TextEvent::Submit => view.next_log_match(1),
+                text_field::TextEvent::Cancel => view.clear_log_search(cx),
+            }
+            cx.notify();
+        })
+        .detach();
+        let tint = u32::from_str_radix(state.theme_color.trim_start_matches('#'), 16).unwrap_or(0);
+        let values = [
+            format!("#{tint:06X}"),
+            (tint >> 16 & 255).to_string(),
+            (tint >> 8 & 255).to_string(),
+            (tint & 255).to_string(),
+        ];
+        let colors = values
+            .into_iter()
+            .enumerate()
+            .map(|(index, value)| {
+                let field = cx.new(|cx| {
+                    let mut input = text_field::TextField::new("", cx);
+                    input.set_text(value, cx);
+                    input
+                });
+                cx.subscribe(&field, move |view, _, event, cx| match event {
+                    text_field::TextEvent::Submit => view.apply_color_input(index, cx),
+                    text_field::TextEvent::Cancel => view.sync_colors(cx),
+                    text_field::TextEvent::Changed(text)
+                        if index == 0
+                            && text.trim_start_matches('#').len() == 6
+                            && format!("#{}", text.trim_start_matches('#').to_uppercase())
+                                != view.state.theme_color =>
+                    {
+                        view.apply_color_input(index, cx);
+                    }
+                    _ => {}
+                })
+                .detach();
+                field
+            })
+            .collect();
+        let panel = controller.clone();
+        let logger = cx.new(|cx| logger::Panel::new(panel, cx));
+        let tray = if verification {
+            None
+        } else {
+            Some(Arc::new(TrayController::spawn()))
+        };
+        if let Some(tray) = &tray {
+            let actions = tray.actions();
+            cx.spawn(async move |view, cx| {
+                while let Ok(action) = actions.recv().await {
+                    let quit = view
+                        .update(cx, |view, cx| {
+                            match action {
+                                TrayAction::Restore => view.hide(false, cx),
+                                TrayAction::ToggleVisibility => view.hide(!view.hidden, cx),
+                                TrayAction::Quit => {
+                                    view.close(cx);
+                                    return true;
+                                }
+                            }
+                            false
+                        })
+                        .unwrap_or(true);
+                    if quit {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
+        let poll = controller.clone();
+        let hidden_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let poll_hidden = hidden_flag.clone();
+        cx.spawn(async move |view, cx| {
+            let mut poll_token = initial_poll_token;
+            #[cfg(feature = "shinra-preview")]
+            let mut last_presence_seq: u64 = u64::MAX;
+            #[cfg(feature = "shinra-preview")]
+            let mut last_meter_running: bool = false;
+            #[cfg(feature = "shinra-preview")]
+            let mut cached_activity: Option<serde_json::Value> = None;
+            loop {
+                let delay = if poll_hidden.load(std::sync::atomic::Ordering::Relaxed) {
+                    Duration::from_millis(1000)
+                } else {
+                    Duration::from_millis(250)
+                };
+                cx.background_executor().timer(delay).await;
+                let controller = poll.clone();
+                #[cfg(feature = "shinra-preview")]
+                let prev_presence = last_presence_seq;
+                let (next_token, state, activity_update, settings_request, ping_ms) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let controller = controller.lock().unwrap();
+                        #[cfg(feature = "shinra-preview")]
+                        let activity_update = {
+                            let seq = controller.discord_presence_seq();
+                            if seq != prev_presence {
+                                Some((seq, controller.discord_activity()))
+                            } else {
+                                None
+                            }
+                        };
+                        #[cfg(not(feature = "shinra-preview"))]
+                        let activity_update = ();
+                        let state = controller.poll_snapshot(&mut poll_token);
+                        (
+                            poll_token,
+                            state,
+                            activity_update,
+                            controller.take_mod_settings_request(),
+                            controller.display_ping_ms(),
+                        )
+                    })
+                    .await;
+                poll_token = next_token;
+                #[cfg(feature = "shinra-preview")]
+                let mut activity_dirty = false;
+                #[cfg(feature = "shinra-preview")]
+                if let Some((seq, activity)) = activity_update {
+                    last_presence_seq = seq;
+                    cached_activity = activity;
+                    activity_dirty = true;
+                }
+                #[cfg(not(feature = "shinra-preview"))]
+                let _ = activity_update;
+                if view
+                    .update(cx, |view, cx| {
+                        if view.ping_ms != ping_ms {
+                            view.ping_ms = ping_ms;
+                            cx.notify();
+                        }
+                        if view.tab == Tab::ModSettings && !view.closing {
+                            if let Some(editor) = view
+                                .mod_settings_tab
+                                .as_ref()
+                                .and_then(|tab| tab.editor.clone())
+                            {
+                                editor.update(cx, |editor, cx| editor.refresh(cx));
+                            }
+                        }
+                        if let Some(id) = settings_request {
+                            if !view.closing {
+                                view.mod_settings(&id, cx);
+                                cx.activate(true);
+                            }
+                        }
+                        #[cfg(feature = "shinra-preview")]
+                        if !view.closing && !view.busy && view.state.engine.is_some() {
+                            let running = cx
+                                .try_global::<crate::meter_presence::MeterRunning>()
+                                .is_some_and(|meter| meter.0);
+                            if activity_dirty || running != last_meter_running {
+                                last_meter_running = running;
+                                if let Some(presence) = &mut view.presence {
+                                    presence.update(if running {
+                                        cached_activity.clone()
+                                    } else {
+                                        None
+                                    });
+                                }
+                            }
+                        }
+                        let memory_changed = !view.hidden
+                            && view.tab == Tab::Logs
+                            && view.last_memory_update.elapsed() >= Duration::from_secs(1);
+                        #[cfg(feature = "memory-profile")]
+                        crate::memory_profile::update_context(
+                            !view.hidden,
+                            state
+                                .as_ref()
+                                .unwrap_or(&view.state)
+                                .engine
+                                .as_ref()
+                                .is_some_and(|engine| engine.running_connections > 0),
+                        );
+                        if memory_changed {
+                            view.memory_mib =
+                                tray::current_process_memory().private_bytes as f64 / 1048576.;
+                            view.last_memory_update = Instant::now();
+                        }
+                        if let Some(state) = state {
+                            if view.state != state {
+                                let shown = view.visible_log_len(&state.logs);
+                                if view.follow_logs
+                                    && shown > 0
+                                    && state.total_logs != view.state.total_logs
+                                {
+                                    view.log_scroll.scroll_to_item(
+                                        shown - 1,
+                                        gpui::ScrollStrategy::Bottom,
+                                    );
+                                }
+                                let request = state.loggers.iter().any(|logger| {
+                                    logger.state.open_requested
+                                        && !view.state.loggers.iter().any(|old| {
+                                            old.id == logger.id && old.state.open_requested
+                                        })
+                                });
+                                let open = view.logger.update(cx, |panel, cx| {
+                                    panel.update(state.loggers.clone(), cx)
+                                });
+                                if open {
+                                    view.show_logger = true;
+                                    if request {
+                                        cx.activate(true);
+                                    }
+                                }
+                                if view.state.engine.is_some() && state.engine.is_none() {
+                                    if let Some(day) = view.day_data.as_mut() {
+                                        day["randomActive"] = serde_json::Value::Bool(false);
+                                    }
+                                }
+                                view.adopt_state(state);
+                                if !view.hidden {
+                                    cx.notify();
+                                }
+                            }
+                        }
+                        if memory_changed {
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+        let mut view = Self {
+            controller,
+            state,
+            filter,
+            filter_text: String::new(),
+            mod_index: std::cell::OnceCell::new(),
+            mod_filter_cache: None,
+            log_rows_cache: None,
+            tab: Tab::Logs,
+            mod_settings_tab: None,
+            mod_settings_error: None,
+            day_data,
+            day_error: None,
+            day_busy: false,
+            day_focus: std::array::from_fn(|_| cx.focus_handle()),
+            focus: cx.focus_handle(),
+            busy: false,
+            closing: false,
+            hidden: false,
+            hidden_flag,
+            tray,
+            logger,
+            show_logger: false,
+            started: Instant::now(),
+            first_frame: false,
+            colors,
+            fast_connect,
+            fast_connect_text,
+            fast_connect_message: fast_connect_warning.map(|message| (true, message)),
+            update_status: UpdateStatus::Idle,
+            update_install: std::env::current_exe()
+                .ok()
+                .and_then(|exe| toolbox_native::updates::install_dir_of(&exe)),
+            relaunch: false,
+            appearance_error: None,
+            color_picker_open: false,
+            slider_bounds: None,
+            slider_dragging: false,
+            expanded_mod: None,
+            log_level: LogLevel::All,
+            memory_mib: tray::current_process_memory().private_bytes as f64 / 1048576.,
+            last_memory_update: Instant::now(),
+            log_scroll: gpui::UniformListScrollHandle::new(),
+            follow_logs: true,
+            log_anchor: None,
+            log_cursor: None,
+            log_dragging: false,
+            color_blur_registered: false,
+            preview_transparency: None,
+            log_search,
+            log_query: String::new(),
+            search_visible: false,
+            log_matches: Vec::new(),
+            current_match: None,
+            slider_focus: cx.focus_handle(),
+            gear,
+            #[cfg(feature = "shinra-preview")]
+            presence: (!verification).then(crate::meter_presence::Presence::default),
+            #[cfg(feature = "ui-verify")]
+            preview_gear_running: false,
+            #[cfg(feature = "ui-verify")]
+            preview_ping: None,
+            ping_ms: None,
+        };
+        view.start_updates(verification, cx);
+        view
+    }
+    fn adopt_state(&mut self, state: ViewState) {
+        let refresh_search = self.search_visible && !Arc::ptr_eq(&self.state.logs, &state.logs);
+        self.reconcile_log_selection(&state.logs);
+        if !Arc::ptr_eq(&self.state.modules, &state.modules)
+            || !Arc::ptr_eq(&self.state.details, &state.details)
+        {
+            self.mod_index.take();
+            self.mod_filter_cache = None;
+        }
+        self.state = state;
+        if refresh_search {
+            self.search_logs(false);
+        }
+    }
+
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        if self.closing {
+            return;
+        }
+        if !self.finish_mod_settings_edit(cx) {
+            return;
+        }
+        if std::mem::take(&mut self.relaunch) {
+            // The launcher waits for this process to end, then installs.
+            let started = self.update_install.as_ref().map(|install| {
+                std::process::Command::new(install.join(toolbox_native::updates::LAUNCHER_FILE))
+                    .arg("--after")
+                    .arg(std::process::id().to_string())
+                    .current_dir(install)
+                    .spawn()
+            });
+            if let Some(Err(error)) = started {
+                self.update_status = UpdateStatus::Failed(format!("Couldn't restart Rust Toolbox: {error}"));
+                cx.notify();
+                return;
+            }
+        }
+        self.closing = true;
+        #[cfg(feature = "shinra-preview")]
+        if let Some(presence) = &mut self.presence {
+            presence.update(None);
+        }
+        self.busy = true;
+        let controller = self.controller.clone();
+        let tray = self.tray.clone();
+        cx.spawn(async move |view, cx| {
+            cx.background_executor()
+                .spawn(async move {
+                    let _ = controller.lock().unwrap().stop();
+                    if let Some(tray) = tray {
+                        tray.shutdown();
+                    }
+                })
+                .await;
+            let _ = view.update(cx, |_, cx| cx.quit());
+        })
+        .detach();
+    }
+    fn hide(&mut self, hidden: bool, cx: &mut Context<Self>) {
+        if tray::set_main_window_visible(!hidden) {
+            self.hidden = hidden;
+            self.hidden_flag
+                .store(hidden, std::sync::atomic::Ordering::Relaxed);
+            if hidden {
+                self.gear.update(cx, |gear, cx| gear.set_running(false, cx));
+            }
+            self.controller.lock().unwrap().note(
+                "INFO",
+                if hidden {
+                    "[launcher] Window hidden to tray; proxy state retained"
+                } else {
+                    "[launcher] Window restored from tray"
+                },
+            );
+            if !hidden {
+                let state = self.controller.lock().unwrap().snapshot();
+                self.adopt_state(state);
+                self.memory_mib =
+                    tray::current_process_memory().private_bytes as f64 / 1048576.;
+                self.last_memory_update = Instant::now();
+                cx.notify();
+            }
+        } else {
+            self.controller
+                .lock()
+                .unwrap()
+                .note("ERR", "[launcher] Could not change window visibility");
+        }
+    }
+    fn perform(
+        &mut self,
+        operation: impl FnOnce(&mut Controller) -> anyhow::Result<()> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        let controller = self.controller.clone();
+        cx.notify();
+        cx.spawn(async move |view, cx| {
+            let state = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut controller = controller.lock().unwrap();
+                    if let Err(error) = operation(&mut controller) {
+                        controller.note("ERR", format!("{error:#}"));
+                    }
+                    controller.snapshot()
+                })
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                view.busy = false;
+                let was_running = view.state.engine.is_some();
+                if was_running && state.engine.is_none() {
+                    if let Some(day) = view.day_data.as_mut() {
+                        day["randomActive"] = serde_json::Value::Bool(false);
+                    }
+                }
+                view.adopt_state(state);
+                #[cfg(feature = "shinra-preview")]
+                if !was_running && view.state.engine.is_some() && view.shinra_enabled()
+                {
+                    if let Err(error) = crate::meter::MeterWindow::open(view.controller.clone(), cx)
+                    {
+                        view.controller
+                            .lock()
+                            .unwrap()
+                            .note("ERROR", format!("[Shinra] Opening meter: {error:#}"));
+                    }
+                } else if was_running && view.state.engine.is_none() {
+                    crate::meter::MeterWindow::close(cx);
+                }
+                view.logger.update(cx, |panel, cx| {
+                    panel.update(view.state.loggers.clone(), cx);
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    #[cfg(feature = "shinra-preview")]
+    fn shinra_enabled(&self) -> bool {
+        self.state.modules.iter().any(|m| m.enabled && m.id == "shinra-meter-asura")
+    }
+
+    #[cfg(feature = "shinra-preview")]
+    fn show_shinra(&mut self, cx: &mut Context<Self>) {
+        if self.closing || self.busy {
+            return;
+        }
+        // Manual requests may raise an existing window. Auto-start keeps
+        // its usual non-focusing behavior and the same session controller.
+        let result = crate::meter::MeterWindow::open(self.controller.clone(), cx)
+            .and_then(|handle| handle.update(cx, |_, window, _| window.activate_window()));
+        if let Err(error) = result {
+            self.controller.lock().unwrap().note("ERR", format!("[Shinra] Opening meter: {error:#}"));
+        }
+    }
+
+    fn toggle_engine(&mut self, cx: &mut Context<Self>) {
+        let active = self.state.engine.is_some();
+        #[cfg(feature = "shinra-preview")]
+        if active {
+            if let Some(presence) = &mut self.presence {
+                presence.update(None);
+            }
+        }
+        if !active {
+            self.tab = Tab::Logs;
+            self.show_logger = false;
+        }
+        self.perform(
+            move |controller| {
+                if active {
+                    controller.stop()
+                } else {
+                    controller.start()
+                }
+            },
+            cx,
+        );
+    }
+    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let key = event.keystroke.key.as_str();
+        if event.keystroke.modifiers.control {
+            match key {
+                "q" => self.close(cx),
+                "s" => self.toggle_engine(cx),
+                "h" => self.hide(!self.hidden, cx),
+                "w" if self.tab == Tab::ModSettings => {
+                    self.close_mod_settings(cx);
+                    if self.mod_settings_tab.is_none() {
+                        self.focus.focus(window, cx);
+                    }
+                    cx.stop_propagation();
+                }
+                "i" if self.tab == Tab::Mods && self.state.engine.is_none() => {
+                    self.install(event.keystroke.modifiers.shift, cx);
+                }
+                "c" if self.tab == Tab::Logs && !self.show_logger && self.focus.is_focused(window) => {
+                    self.copy_logs(true, cx);
+                    cx.stop_propagation();
+                }
+                _ => {}
+            }
+        } else {
+            match key {
+                "escape" => {
+                    self.clear_log_search(cx);
+                    self.filter_text.clear();
+                    self.filter
+                        .update(cx, |input, cx| input.set_text(String::new(), cx));
+                    cx.notify();
+                }
+                "tab" if self.tab == Tab::ModSettings
+                    && self.mod_settings_tab.as_ref().is_some_and(|tab| tab.id == "dynamic-day")
+                    && self.day_data.is_some() => {
+                    if event.keystroke.modifiers.shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                    cx.stop_propagation();
+                }
+                "f5" => self.perform(Controller::refresh, cx),
+                _ => {}
+            }
+        }
+    }
+    fn install(&mut self, folder: bool, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let selection = cx.prompt_for_paths(PathPromptOptions {
+            files: !folder,
+            directories: folder,
+            multiple: false,
+            prompt: Some(
+                if folder {
+                    "Select a mod folder with a compiled native port"
+                } else {
+                    "Select a recognized .js mod to import as its native port"
+                }
+                .into(),
+            ),
+        });
+        cx.spawn(async move |view, cx| {
+            if let Ok(Ok(Some(paths))) = selection.await {
+                if let Some(path) = paths.into_iter().next() {
+                    let _ = view.update(cx, |view, cx| {
+                        view.perform(move |controller| controller.install_module(&path), cx)
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+    /// At startup: confirm a just-installed update works, report what the
+    /// launcher did, and look for a newer release in the background.
+    fn start_updates(&mut self, verification: bool, cx: &mut Context<Self>) {
+        use toolbox_native::updates;
+        let Some(install) = self.update_install.clone() else {
+            return;
+        };
+        // This window opening is what tells the launcher the new version works.
+        updates::confirm_started(&install);
+        if let Some(result) = updates::take_result(&install) {
+            let controller = self.controller.lock().unwrap();
+            if result.installed {
+                controller.note("INFO", format!("[updates] Updated to version {}.", result.version));
+            } else if result.message.starts_with("Version") {
+                controller.note("WARN", format!("[updates] {}.", result.message));
+            } else {
+                controller.note(
+                    "WARN",
+                    format!("[updates] Couldn't install version {}: {}", result.version, result.message),
+                );
+            }
+        }
+        let current = env!("CARGO_PKG_VERSION");
+        if let Some(version) = updates::staged_version(&install)
+            .filter(|version| updates::is_newer(version, current) == Some(true))
+        {
+            self.update_status = UpdateStatus::Ready { version };
+            return;
+        }
+        if !verification {
+            self.check_for_updates(false, cx);
+        }
+    }
+
+    /// `manual` is the Check for updates button; automatic checks stay quiet
+    /// when nothing is found and skip a version that failed to start.
+    fn check_for_updates(&mut self, manual: bool, cx: &mut Context<Self>) {
+        if self.update_status.busy() {
+            return;
+        }
+        self.update_status = UpdateStatus::Checking;
+        cx.notify();
+        let (sender, events) = async_channel::unbounded();
+        let install = self.update_install.clone();
+        let started = std::thread::Builder::new()
+            .name("updates".into())
+            .spawn(move || update_worker(install, manual, sender));
+        if let Err(error) = started {
+            self.update_status = UpdateStatus::Failed(format!("Couldn't check for updates: {error}"));
+            return;
+        }
+        cx.spawn(async move |view, cx| {
+            while let Ok(event) = events.recv().await {
+                let updated = view.update(cx, |view, cx| {
+                    match event {
+                        UpdateEvent::Status(status) => view.update_status = status,
+                        UpdateEvent::Note(level, text) => view.controller.lock().unwrap().note(level, text),
+                    }
+                    cx.notify();
+                });
+                if updated.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Closes and lets the launcher install the downloaded update.
+    fn restart_to_update(&mut self, cx: &mut Context<Self>) {
+        if self.state.engine.is_some() || self.update_install.is_none() {
+            return;
+        }
+        self.relaunch = true;
+        self.close(cx);
+        if !self.closing {
+            self.relaunch = false;
+        }
+    }
+
+    fn save_fast_connect_target(&mut self, cx: &mut Context<Self>) {
+        let input = self.fast_connect_text.read(cx).text.trim();
+        let target = if input.is_empty() { Ok(0) } else { input.parse::<u64>() };
+        match target {
+            Ok(value) if value <= 60_000 => self.save_fast_connect(None, Some(value), cx),
+            _ => {
+                self.fast_connect_message = Some((true, "Enter a whole number from 1 to 60,000 ms, or leave it blank for Auto.".into()));
+                cx.notify();
+            }
+        }
+    }
+
+    fn save_fast_connect(&mut self, enabled: Option<bool>, target: Option<u64>, cx: &mut Context<Self>) {
+        let result = self.controller.lock().unwrap().update_fast_connect(enabled, target);
+        match result {
+            Ok(config) => {
+                self.fast_connect = config;
+                if target.is_some() {
+                    let value = self.fast_connect.target_rtt_ms;
+                    self.fast_connect_text.update(cx, |field, cx| {
+                        field.set_text(if value == 0 { String::new() } else { value.to_string() }, cx);
+                    });
+                }
+                self.fast_connect_message = Some((false, "Saved. Applies on your next connection.".into()));
+            }
+            Err(error) => self.fast_connect_message = Some((true, format!("{error:#}"))),
+        }
+        cx.notify();
+    }
+
+    fn mod_settings_enabled(id: &str) -> bool {
+        matches!(
+            id,
+            "ping-remover-legacy" | "ninja-skill-effects" | "macro-maker"
+        )
+    }
+    fn mod_settings(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !Self::mod_settings_enabled(id) || self.mod_settings_tab.is_some() {
+            return;
+        }
+        self.mod_settings_error = None;
+        #[cfg(feature = "shinra-preview")]
+        if id == "shinra-meter-asura" {
+            let meter_id = self
+                .controller
+                .lock()
+                .unwrap()
+                .meters()
+                .first()
+                .map_or(0, |view| view.id);
+            if let Err(error) =
+                crate::meter_settings::MeterSettings::open(self.controller.clone(), meter_id, cx)
+            {
+                self.controller
+                    .lock()
+                    .unwrap()
+                    .note("ERROR", format!("[Shinra] Settings: {error:#}"));
+            }
+            return;
+        }
+        let name = self
+            .state
+            .details
+            .get(id)
+            .map(|detail| detail.name.clone())
+            .unwrap_or_else(|| id.into());
+        let editor = if id == "dynamic-day" {
+            self.reload_dynamic_day(cx);
+            None
+        } else {
+            match settings::SettingsWindow::embedded(id.into(), name.clone(), self.controller.clone(), cx) {
+                Ok(editor) => Some(editor),
+                Err(error) => {
+                    let message = format!("Couldn't open {name} settings: {error:#}");
+                    self.controller.lock().unwrap().note("ERR", &message);
+                    self.mod_settings_error = Some(message);
+                    cx.notify();
+                    return;
+                }
+            }
+        };
+        self.mod_settings_tab = Some(ModSettingsTab { id: id.into(), title: name, editor });
+        self.tab = Tab::ModSettings;
+        self.show_logger = false;
+        cx.notify();
+    }
+    fn finish_mod_settings_edit(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(page) = &self.mod_settings_tab else { return true };
+        if page.id == "dynamic-day" && self.day_busy {
+            return false;
+        }
+        if let Some(editor) = &page.editor {
+            if !editor.update(cx, |editor, cx| editor.finish_edit(cx) && editor.can_leave_action(cx)) {
+                self.tab = Tab::ModSettings;
+                self.show_logger = false;
+                cx.notify();
+                return false;
+            }
+        }
+        true
+    }
+    fn close_mod_settings(&mut self, cx: &mut Context<Self>) {
+        if !self.finish_mod_settings_edit(cx) {
+            return;
+        }
+        self.mod_settings_tab.take();
+        if self.tab == Tab::ModSettings {
+            self.tab = Tab::Mods;
+        }
+        cx.notify();
+    }
+    fn filtered(&self) -> Vec<&Module> {
+        self.mod_index.get_or_init(|| ModIndex::new(&self.state))
+            .filter(&self.state.modules, &self.filter_text)
+    }
+    fn refresh_view_caches(&mut self) {
+        if self
+            .mod_filter_cache
+            .as_ref()
+            .is_none_or(|(query, _)| *query != self.filter_text)
+        {
+            let index = self.mod_index.get_or_init(|| ModIndex::new(&self.state));
+            let needle = self.filter_text.to_lowercase();
+            let mut matches = Vec::with_capacity(index.0.len());
+            for (idx, text) in &index.0 {
+                if needle.is_empty() || text.contains(&needle) {
+                    matches.push(*idx);
+                }
+            }
+            self.mod_filter_cache = Some((self.filter_text.clone(), matches));
+        }
+        let log_hit = self.log_rows_cache.as_ref().is_some_and(|(logs, level, _)| {
+            Arc::ptr_eq(logs, &self.state.logs) && *level == self.log_level
+        });
+        if !log_hit {
+            let rows = (self.log_level != LogLevel::All).then(|| {
+                self.state
+                    .logs
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, entry)| self.log_level.shows(&entry.level))
+                    .map(|(row, _)| row)
+                    .collect()
+            });
+            self.log_rows_cache = Some((self.state.logs.clone(), self.log_level, rows));
+        }
+    }
+    #[cfg(feature = "ui-verify")]
+    pub fn write_verification(&mut self, output: &std::path::Path) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.state.engine.is_none(),
+            "UI verification must never start the engine"
+        );
+        let total = self.filtered().len();
+        self.filter_text = "camera".into();
+        let camera = self.filtered().len();
+        self.filter_text = String::new();
+        std::fs::write(
+            output.with_extension("json"),
+            serde_json::to_vec_pretty(
+                &serde_json::json!({"engine_started":false,"window_visible":false,"tray_started":self.tray.is_some(),"first_frame":self.first_frame,"modules":total,"camera_filter_matches":camera,"settings_buttons":self.state.details.iter().filter(|(id, detail)| Self::mod_settings_enabled(id) && detail.settings).count(),"tabs":["Log","My Mods","Settings"],"ram_visible":true,"settings":["Appearance","Fast Connect","Log","About"],"logs":self.state.logs.len()}),
+            )?,
+        )?;
+        Ok(())
+    }
+    #[cfg(feature = "ui-verify")]
+    pub fn update_busy(&self) -> bool {
+        self.update_status.busy()
+    }
+    pub fn verification_page(&mut self, page: &str, cx: &mut Context<Self>) {
+        #[cfg(feature = "ui-verify")]
+        {
+            self.preview_ping = match page {
+                "ping-preview" => Some(36),
+                "ping-yellow" => Some(100),
+                "ping-red" => Some(200),
+                _ => None,
+            };
+            self.preview_gear_running = page == "gear-running" || self.preview_ping.is_some();
+            // Each update state, for offscreen review. update-live really checks
+            // (and downloads), and the review waits for it to finish.
+            let preview = match page {
+                "update-checking" => Some(UpdateStatus::Checking),
+                "update-unset" => Some(UpdateStatus::NotConfigured),
+                "update-latest" => Some(UpdateStatus::UpToDate),
+                "update-available" => Some(UpdateStatus::Available {
+                    latest: "0.2.0".into(),
+                    page: "https://github.com/OWNER/REPO/releases/latest".into(),
+                }),
+                "update-downloading" => Some(UpdateStatus::Downloading { latest: "0.2.0".into(), percent: 45 }),
+                "update-ready" => Some(UpdateStatus::Ready { version: "0.2.0".into() }),
+                "update-error" => Some(UpdateStatus::Failed(
+                    "Couldn't check for updates: GitHub is limiting update checks right now. Try again later".into(),
+                )),
+                _ => None,
+            };
+            if let Some(status) = preview {
+                self.update_status = status;
+            }
+            if page == "update-live" {
+                self.check_for_updates(true, cx);
+            }
+            if self.preview_ping.is_some() {
+                let controller = self.controller.lock().unwrap();
+                controller.note("INFO", "[launcher] Toolbox ready");
+                controller.note("INFO", "[06:00:02] [proxy] Connected to TERA");
+                controller.note("INFO", "[pinger] Monitoring connection latency");
+                controller.note("WARN", "[mods] A sample module is disabled");
+            }
+        }
+        self.tab = match page {
+            "mods" => Tab::Mods,
+            "settings" => Tab::Settings,
+            page if page.starts_with("update-") => Tab::Settings,
+            _ => Tab::Logs,
+        };
+        if page == "dynamic-day" {
+            self.mod_settings("dynamic-day", cx);
+        } else if let Some(id) = page.strip_prefix("mod-settings:") {
+            self.mod_settings(id, cx);
+        }
+    }
+}
+impl Launcher {
+    fn tera_connected(&self) -> bool {
+        #[cfg(feature = "ui-verify")]
+        if self.preview_ping.is_some() {
+            return true;
+        }
+        self.state.engine.as_ref().is_some_and(|s| s.running_connections > 0)
+    }
+    fn badge_ping_ms(&self) -> Option<u64> {
+        #[cfg(feature = "ui-verify")]
+        if self.preview_ping.is_some() {
+            return self.preview_ping;
+        }
+        self.tera_connected().then_some(self.ping_ms).flatten()
+    }
+    fn gear_running(&self) -> bool {
+        #[cfg(feature = "ui-verify")]
+        if self.preview_gear_running {
+            return true;
+        }
+        self.state.engine.is_some()
+    }
+    #[cfg(feature = "ui-verify")]
+    pub fn preview_stop_gear(&mut self, cx: &mut Context<Self>) {
+        self.preview_gear_running = false;
+        cx.notify();
+    }
+}
+#[cfg(test)]
+mod mod_index_tests {
+    use super::*;
+    use toolbox_native::desktop::ModDetails;
+
+    #[test]
+    fn filter_preserves_author_id_unicode_and_stable_name_order() {
+        let modules: Vec<Module> = ["z", "first", "second", "camera-control"].iter()
+            .map(|id| Module {
+                id: id.to_string(), enabled: true, implementation: String::new(),
+                source_hash: String::new(), settings_hash: String::new(), dependencies: vec![],
+                conflicts: vec![], reason: String::new(), command_prefix: String::new(), reloadable: false,
+            }).collect();
+        let details = [("first", "Auto", "Müller"), ("second", "auto", "June"),
+                       ("camera-control", "Camera", "June")].into_iter()
+            .map(|(id, name, author)| (id.into(), ModDetails {
+                name: name.into(), author: author.into(), version: String::new(), settings: true,
+            })).collect();
+        let state = ViewState {
+            details: Arc::new(details), modules: modules.into(), logs: Arc::default(),
+            loggers: Arc::default(), engine: None, settings: serde_json::Value::Null,
+            total_logs: 0, transparency: 0, theme_color: String::new(), clean_start: false,
+            last_change: None, startup_blocker: None, profile: Default::default(),
+        };
+        let index = ModIndex::new(&state);
+        let ids = |needle| index.filter(&state.modules, needle).into_iter()
+            .map(|module| module.id.as_str()).collect::<Vec<_>>();
+        assert_eq!(ids(""), ["first", "second", "camera-control", "z"]);
+        assert_eq!(ids("AUTO"), ["first", "second"]);
+        assert_eq!(ids("mÜLLer"), ["first"]);
+        assert_eq!(ids("June"), ["second", "camera-control"]);
+        assert_eq!(ids("control Camera"), ["camera-control"]);
+        assert_eq!(ids("z"), ["z"]);
+    }
+
+    #[test]
+    fn only_allowed_mods_expose_settings_pages() {
+        for id in ["ping-remover-legacy", "ninja-skill-effects", "macro-maker"] {
+            assert!(Launcher::mod_settings_enabled(id), "{id}");
+        }
+        for id in [
+            "auto-boss-cards",
+            "auto-pot",
+            "camera-control",
+            "dynamic-day",
+            "ping",
+            "shinra-meter-asura",
+            "tera-guide",
+        ] {
+            assert!(!Launcher::mod_settings_enabled(id), "{id}");
+        }
+    }
+}
+
+include!("launcher_layout.rs");
+#[cfg(feature = "ui-verify")]
+include!("launcher_verify.rs");

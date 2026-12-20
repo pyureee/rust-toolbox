@@ -1,0 +1,577 @@
+//! Native settings envelopes; unknown keys and original filenames survive.
+use anyhow::{ensure, Context, Result};
+use serde_json::{json, Value};
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
+};
+pub struct Bank {
+    root: PathBuf,
+    stores: Mutex<std::collections::HashMap<String, Arc<Settings>>>,
+    open_window: Mutex<Option<String>>,
+    // Odd generations indicate a session-only Random override.
+    pub(crate) dynamic_day_roll: AtomicU64,
+    pub(crate) dynamic_day_revision: AtomicU64,
+    mod_config_revisions: Mutex<std::collections::HashMap<String, u64>>,
+    mod_config_seq: AtomicU64,
+    reload_requests: Mutex<std::collections::HashMap<String, u64>>,
+    reload_seq: AtomicU64,
+    wakers: Mutex<Vec<std::sync::Weak<Mutex<Option<crate::transport::Wake>>>>>,
+}
+impl Bank {
+    pub fn new(root: &Path) -> Arc<Self> {
+        Arc::new(Self {
+            root: root.to_owned(),
+            stores: Mutex::new(std::collections::HashMap::new()),
+            open_window: Mutex::new(None),
+            dynamic_day_roll: AtomicU64::new(0),
+            dynamic_day_revision: AtomicU64::new(0),
+            mod_config_revisions: Mutex::new(std::collections::HashMap::new()),
+            mod_config_seq: AtomicU64::new(0),
+            reload_requests: Mutex::new(std::collections::HashMap::new()),
+            reload_seq: AtomicU64::new(0),
+            wakers: Mutex::new(Vec::new()),
+        })
+    }
+    pub fn get(&self, id: &str) -> Result<Arc<Settings>> {
+        let mut stores = self.stores.lock().unwrap();
+        if let Some(settings) = stores.get(id) {
+            return Ok(settings.clone());
+        }
+        let revisions = crate::ports::revisions_shared();
+        let filename = revisions[id]["options"]["settingsFile"]
+            .as_str()
+            .unwrap_or("config.json");
+        let settings = Settings::load(&self.root.join("modules").join(id).join(filename), id)?;
+        stores.insert(id.into(), settings.clone());
+        Ok(settings)
+    }
+    pub fn update_dynamic_day(&self, changes: serde_json::Map<String, Value>) -> Result<()> {
+        let settings = self.get("dynamic-day")?;
+        let resume_mode =
+            changes.contains_key("timeType") || changes.get("enabled") == Some(&Value::Bool(false));
+        settings.update_dynamic_day(changes)?;
+        if resume_mode {
+            let _ = self
+                .dynamic_day_roll
+                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                    (n & 1 != 0).then(|| n.wrapping_add(1))
+                });
+        }
+        self.dynamic_day_revision.fetch_add(1, Ordering::Release);
+        self.wake_all();
+        Ok(())
+    }
+    pub fn request_dynamic_day_roll(&self) -> Result<()> {
+        ensure!(
+            self.get("dynamic-day")?.data_shared()["enabled"] == true,
+            "Enable the Dynamic Day effect first"
+        );
+        let _ = self
+            .dynamic_day_roll
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                Some(n.wrapping_add(2) | 1)
+            });
+        self.wake_all();
+        Ok(())
+    }
+    pub fn dynamic_day_random_active(&self) -> bool {
+        self.dynamic_day_roll.load(Ordering::Acquire) & 1 != 0
+    }
+
+    pub fn bump_mod_config(&self, id: &str) {
+        let key = id.to_ascii_lowercase();
+        {
+            let mut revs = self.mod_config_revisions.lock().unwrap();
+            let entry = revs.entry(key).or_insert(0);
+            *entry = entry.wrapping_add(1);
+        }
+        self.mod_config_seq.fetch_add(1, Ordering::Release);
+        self.wake_all();
+    }
+
+    pub fn mod_config_revision(&self, id: &str) -> u64 {
+        let key = id.to_ascii_lowercase();
+        self.mod_config_revisions
+            .lock()
+            .unwrap()
+            .get(&key)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    pub(crate) fn mod_config_seq(&self) -> u64 {
+        self.mod_config_seq.load(Ordering::Acquire)
+    }
+
+    pub fn request_reload(&self, id: &str) {
+        let key = id.to_ascii_lowercase();
+        {
+            let mut reqs = self.reload_requests.lock().unwrap();
+            let entry = reqs.entry(key).or_insert(0);
+            *entry = entry.wrapping_add(1);
+        }
+        self.reload_seq.fetch_add(1, Ordering::Release);
+        self.wake_all();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reload_revision(&self, id: &str) -> u64 {
+        let key = id.to_ascii_lowercase();
+        self.reload_requests
+            .lock()
+            .unwrap()
+            .get(&key)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    pub(crate) fn reload_seq(&self) -> u64 {
+        self.reload_seq.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn reload_revisions_snapshot(&self) -> std::collections::HashMap<String, u64> {
+        self.reload_requests.lock().unwrap().clone()
+    }
+
+    pub fn register_waker(&self, slot: &crate::transport::WakeSlot) {
+        let weak = Arc::downgrade(slot);
+        let mut wakers = self.wakers.lock().unwrap();
+        wakers.retain(|existing| existing.strong_count() > 0);
+        if !wakers.iter().any(|existing| existing.ptr_eq(&weak)) {
+            wakers.push(weak);
+        }
+    }
+
+    pub fn wake_all(&self) {
+        let callbacks: Vec<crate::transport::Wake> = {
+            let mut wakers = self.wakers.lock().unwrap();
+            let mut live = Vec::new();
+            wakers.retain(|weak| match weak.upgrade() {
+                Some(slot) => {
+                    if let Some(wake) = slot.lock().unwrap().as_ref() {
+                        live.push(wake.clone());
+                    }
+                    true
+                }
+                None => false,
+            });
+            live
+        };
+        for wake in callbacks {
+            wake();
+        }
+    }
+
+    pub fn request_macro_config_reload(&self) {
+        self.bump_mod_config("macro-maker");
+    }
+
+    pub(crate) fn request_window(&self, id: &str) {
+        *self.open_window.lock().unwrap() = Some(id.to_owned());
+    }
+    pub(crate) fn take_window_request(&self) -> Option<String> {
+        self.open_window.lock().unwrap().take()
+    }
+}
+
+pub fn truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(value) => *value,
+        Value::Number(value) => value.as_f64().is_some_and(|value| value != 0.0),
+        Value::String(value) => !value.is_empty(),
+        _ => true,
+    }
+}
+struct SettingsInner {
+    document: Value,
+    data_shared: Arc<Value>,
+}
+pub struct Settings {
+    path: PathBuf,
+    inner: Mutex<SettingsInner>,
+    envelope: bool,
+    revision: AtomicU64,
+}
+impl Settings {
+    pub fn load(path: &Path, id: &str) -> Result<Arc<Self>> {
+        let saved = match fs::read(path) {
+            Ok(bytes) => Some(
+                serde_json::from_slice::<Value>(&bytes)
+                    .with_context(|| format!("Reading {}", path.display()))?,
+            ),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
+        let (version, defaults) = match id {
+            "command" => (
+                Some(3.0),
+                json!({"silent_mode":false,"login_message":true,"private_channel_name":"Toolbox","public_enable":true,"hide_module_names":false}),
+            ),
+            "afker" => (Some(81.3), json!({"enabled":true,"logs":false})),
+            "auto-wine" => (Some(1.0), json!({"enabled":true})),
+            "ngsp_100" => (None, crate::ngsp::defaults()),
+            "auto-boss-cards" => (Some(3.0), crate::auto_boss_cards::defaults()),
+            "resistance-tracker" => (Some(3.0), crate::resistance_tracker::defaults()),
+            "tera-guide" => (Some(1.19), crate::guide::defaults()),
+            "no-more-motes" => (Some(1.0), json!({"enabled":true,"mysticMode":false})),
+            "justspamf" => (Some(4.0), json!({"enabled":true})),
+            "fps-utils" => (Some(19.0), crate::fps::settings::defaults()),
+            "translate-chat" => (
+                Some(2.0),
+                json!({"enabled":true,"sourceLang":"auto","targetLang":"en","sendMode":false,"sendLang":"en"}),
+            ),
+            "dynamic-day" => (Some(3.0), crate::dynamic_day::defaults()),
+            "auto-loot" => (
+                None,
+                json!({"enable":true,"enableAuto":true,"interval":30,"throttleMax":45,"scanInterval":60,"radius":180,"blacklist":[]}),
+            ),
+            "instant-everything" => (
+                Some(1.0),
+                json!({"enchant":true,"upgrade":true,"soulbind":true,"merge":true,"dismantle":true}),
+            ),
+            "auto-vanguard" => (Some(4.0), json!({"enabled":true,"exclude":{}})),
+            "auto-banker" => (
+                Some(3.0),
+                json!({"enabled":true,"blacklist":{},"delay":150}),
+            ),
+            "auto-pet" => (
+                Some(2.0),
+                json!({"enabled":true,"petFood":[{"id":206049,"name":"Puppy Figurine","cd":2},{"id":206050,"name":"Piglet Figurine","cd":2},{"id":206051,"name":"Popori Figurine","cd":2}],"feedWhenBelow":90,"servantsList":{},"characters":{}}),
+            ),
+            "auto-cutscene" => (None, json!({"enable":true})),
+            "salt-remover" => (None, json!({"enabled":true})),
+            "broker-watcher" => (None, crate::broker_watcher::defaults()),
+            _ => anyhow::bail!("No native settings schema for {id}"),
+        };
+        let mut document = if let Some(mut saved) = saved {
+            ensure!(saved.is_object(), "Settings must be an object");
+            if let Some(target) = version {
+                if let Some(previous) = saved.get("version") {
+                    if id == "resistance-tracker" && previous.is_null() {
+                        saved["data"] = defaults.clone();
+                        saved["version"] = json!(target);
+                        saved
+                    } else {
+                        let previous = previous.as_f64().context("Invalid settings version")?;
+                        ensure!(previous <= target, "Unsupported newer settings version");
+                        ensure!(saved["data"].is_object(), "Settings data must be an object");
+                        if previous != target {
+                            match id {
+                                "fps-utils" => {
+                                    saved["data"] = crate::fps::settings::migrate(
+                                        previous,
+                                        target,
+                                        saved["data"].take(),
+                                    )?;
+                                }
+                                "translate-chat" => {
+                                    if previous < 2.0 {
+                                        saved["data"]["sendMode"] = json!(false);
+                                        saved["data"]["sendLang"] = json!("en");
+                                    }
+                                }
+                                "dynamic-day" => {
+                                    if previous < 2.0 {
+                                        saved["data"]["staticTime"] = json!("night");
+                                    }
+                                    if previous < 3.0 {
+                                        saved["data"]["useWeather"] = json!(true);
+                                    }
+                                }
+                                "auto-wine" => {
+                                    // The JS migrator defaults to enabled except explicit false.
+                                    // Retain unknown user fields in the native envelope.
+                                    saved["data"]["enabled"] =
+                                        json!(saved["data"]["enabled"] != false);
+                                }
+                                "tera-guide" => {
+                                    saved["data"] = crate::guide::migrate_settings(
+                                        previous,
+                                        saved["data"].take(),
+                                    )?;
+                                }
+                                "resistance-tracker" => {
+                                    saved["data"] = crate::resistance_tracker::migrate_settings(
+                                        saved["data"].take(),
+                                    );
+                                }
+                                "auto-pet" => saved["data"] = defaults.clone(),
+                                "auto-banker" => {
+                                    let previous = saved["data"].as_object().unwrap();
+                                    let mut next = defaults.clone();
+                                    for (key, value) in previous {
+                                        if next.get(key).is_some() {
+                                            next[key] = value.clone();
+                                        }
+                                    }
+                                    saved["data"] = next;
+                                }
+                                "auto-vanguard" => {
+                                    let data = saved["data"].as_object_mut().unwrap();
+                                    for (old, new, stage) in [
+                                        ("charExclusion", "exclude", 3.0),
+                                        ("enable", "enabled", 4.0),
+                                    ] {
+                                        if previous < stage {
+                                            if let Some(value) = data.remove(old) {
+                                                data.insert(new.into(), value);
+                                            } else {
+                                                data.remove(new);
+                                            }
+                                        }
+                                    }
+                                }
+                                "command" => {
+                                    ensure!(
+                                        previous.fract() == 0.0 && previous >= 1.0,
+                                        "Unsupported command settings version"
+                                    );
+                                    if previous < 2.0
+                                        && saved["data"]["private_channel_name"] == "Proxy"
+                                    {
+                                        saved["data"]["private_channel_name"] = json!("Toolbox");
+                                    }
+                                    if previous < 3.0 {
+                                        saved["data"]["silent_mode"] = json!(false);
+                                    }
+                                }
+                                "no-more-motes" | "justspamf" => {
+                                    let old = saved["data"].as_object().unwrap();
+                                    let mut next = defaults.clone();
+                                    for (key, value) in old {
+                                        if truthy(&next[key]) {
+                                            next[key] = value.clone();
+                                        }
+                                    }
+                                    saved["data"] = next;
+                                }
+                                _ => {
+                                    anyhow::bail!("This mod has no older-version settings migrator")
+                                }
+                            }
+                            saved["version"] = json!(target);
+                        } else if id == "resistance-tracker" {
+                            saved["data"] =
+                                crate::resistance_tracker::migrate_settings(saved["data"].take());
+                        } else if id == "auto-boss-cards" {
+                            if let (Some(data), Some(defaults)) =
+                                (saved["data"].as_object_mut(), defaults.as_object())
+                            {
+                                for (key, value) in defaults {
+                                    data.entry(key.clone()).or_insert_with(|| value.clone());
+                                }
+                            }
+                        }
+                        saved
+                    }
+                } else {
+                    let mut data = defaults.clone();
+                    data.as_object_mut()
+                        .unwrap()
+                        .extend(saved.as_object().unwrap().clone());
+                    let data = if id == "resistance-tracker" {
+                        crate::resistance_tracker::migrate_settings(data)
+                    } else {
+                        data
+                    };
+                    json!({"version":target,"data":data})
+                }
+            } else {
+                saved
+            }
+        } else if let Some(version) = version {
+            json!({"version":version,"data":defaults})
+        } else {
+            defaults
+        };
+        if version.is_some() {
+            ensure!(document["data"].is_object(), "Invalid native settings data");
+        } else {
+            ensure!(document.is_object(), "Invalid native configuration");
+            if id == "broker-watcher" {
+                crate::broker_watcher::validate_settings_value(&document)?;
+            }
+        }
+        // Normalize only the known envelope version; keep every other field.
+        if let Some(version) = version {
+            document["version"] = json!(version);
+        }
+        let envelope = version.is_some();
+        let data_shared = Arc::new(if envelope {
+            document["data"].clone()
+        } else {
+            document.clone()
+        });
+        let value = Arc::new(Self {
+            path: path.to_owned(),
+            inner: Mutex::new(SettingsInner {
+                document,
+                data_shared,
+            }),
+            envelope,
+            revision: AtomicU64::new(1),
+        });
+        #[cfg(feature = "memory-profile")]
+        crate::memory_profile::register(&value);
+        Ok(value)
+    }
+    pub(crate) fn update_dynamic_day(&self, changes: serde_json::Map<String, Value>) -> Result<()> {
+        for (key, value) in &changes {
+            crate::dynamic_day::validate_setting(key, value)?;
+        }
+        self.mutate(true, |data| {
+            for (key, value) in changes {
+                data[key] = value;
+            }
+            Ok(())
+        })
+    }
+    pub fn data_shared(&self) -> Arc<Value> {
+        Arc::clone(&self.inner.lock().unwrap().data_shared)
+    }
+    pub fn data(&self) -> Value {
+        (*self.data_shared()).clone()
+    }
+    pub fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+    pub fn enabled(&self, key: &str) -> bool {
+        let inner = self.inner.lock().unwrap();
+        truthy(&inner.data_shared[key])
+    }
+    pub fn change(&self, key: &str, value: Value, save: bool) -> Result<()> {
+        let mut inner = self.inner.lock().unwrap();
+        if self.envelope {
+            inner.document["data"][key] = value;
+            inner.data_shared = Arc::new(inner.document["data"].clone());
+        } else {
+            inner.document[key] = value;
+            inner.data_shared = Arc::new(inner.document.clone());
+        }
+        self.revision.fetch_add(1, Ordering::Release);
+        drop(inner);
+        if save {
+            self.save()?;
+        }
+        Ok(())
+    }
+    pub fn toggle(&self, key: &str, save: bool) -> Result<bool> {
+        let next = !self.enabled(key);
+        self.change(key, json!(next), save)?;
+        Ok(next)
+    }
+    pub fn mutate(
+        &self,
+        save: bool,
+        callback: impl FnOnce(&mut Value) -> Result<()>,
+    ) -> Result<()> {
+        let mut inner = self.inner.lock().unwrap();
+        let mut next = inner.document.clone();
+        callback(if self.envelope {
+            &mut next["data"]
+        } else {
+            &mut next
+        })?;
+        inner.data_shared = Arc::new(if self.envelope {
+            next["data"].clone()
+        } else {
+            next.clone()
+        });
+        inner.document = next;
+        self.revision.fetch_add(1, Ordering::Release);
+        drop(inner);
+        if save {
+            self.save()?;
+        }
+        Ok(())
+    }
+    pub fn reload_validated(&self, validate: impl FnOnce(&Value) -> Result<()>) -> Result<()> {
+        let bytes =
+            fs::read(&self.path).with_context(|| format!("Reading {}", self.path.display()))?;
+        let text = String::from_utf8_lossy(&bytes);
+        let stripped = text.strip_prefix('\u{feff}').unwrap_or(&text);
+        let document: Value = serde_json::from_str(stripped)
+            .with_context(|| format!("Parsing {}", self.path.display()))?;
+        ensure!(document.is_object(), "Invalid native configuration");
+        let data = if self.envelope {
+            ensure!(document["data"].is_object(), "Invalid native settings data");
+            &document["data"]
+        } else {
+            &document
+        };
+        validate(data)?;
+        let mut inner = self.inner.lock().unwrap();
+        inner.data_shared = Arc::new(data.clone());
+        inner.document = document;
+        self.revision.fetch_add(1, Ordering::Release);
+        Ok(())
+    }
+    pub fn save(&self) -> Result<()> {
+        let inner = self.inner.lock().unwrap();
+        let parent = self.path.parent().context("Missing settings parent")?;
+        fs::create_dir_all(parent)?;
+        let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+        staged.write_all(&serde_json::to_vec_pretty(&inner.document)?)?;
+        staged.as_file().sync_all()?;
+        staged
+            .persist(&self.path)
+            .context("Saving native mod settings")?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn bank_revisions_and_wakers_fan_out_without_consuming() {
+        let dir = tempfile::tempdir().unwrap();
+        let bank = Bank::new(dir.path());
+        let w1 = Arc::new(Mutex::new(None::<crate::transport::Wake>));
+        let w2 = Arc::new(Mutex::new(None::<crate::transport::Wake>));
+        let hits1 = Arc::new(AtomicU64::new(0));
+        let hits2 = Arc::new(AtomicU64::new(0));
+        {
+            let h = hits1.clone();
+            *w1.lock().unwrap() = Some(Arc::new(move || { h.fetch_add(1, Ordering::Relaxed); }));
+        }
+        {
+            let h = hits2.clone();
+            *w2.lock().unwrap() = Some(Arc::new(move || { h.fetch_add(1, Ordering::Relaxed); }));
+        }
+        bank.register_waker(&w1);
+        bank.register_waker(&w1); // deduplicated
+        bank.register_waker(&w2);
+        assert_eq!(bank.mod_config_revision("ping"), 0);
+        assert_eq!(bank.reload_revision("ping"), 0);
+        bank.bump_mod_config("ping");
+        bank.request_reload("ping");
+        assert_eq!(bank.mod_config_revision("ping"), 1);
+        assert_eq!(bank.mod_config_revision("PING"), 1);
+        assert_eq!(bank.reload_revision("ping"), 1);
+        assert_eq!(bank.mod_config_seq(), 1);
+        assert_eq!(bank.reload_seq(), 1);
+        assert_eq!(hits1.load(Ordering::Relaxed), 2);
+        assert_eq!(hits2.load(Ordering::Relaxed), 2);
+        // Dropping one waker slot cleans up safely without affecting the other.
+        drop(w1);
+        bank.bump_mod_config("auto-pot");
+        assert_eq!(hits2.load(Ordering::Relaxed), 3);
+        assert_eq!(bank.mod_config_revision("auto-pot"), 1);
+    }
+}
+
+#[cfg(feature = "memory-profile")]
+impl crate::memory_profile::Source for Settings {
+    fn memory_stats(&self) -> Value {
+        json!({"kind":"module_settings","module":self.path.parent().and_then(Path::file_name).and_then(|name|name.to_str()),
+            "estimated_heap":crate::memory_profile::json_heap(&self.inner.lock().unwrap().document).json(),"scope":"settings only; opaque runtime closures are not counted"})
+    }
+}

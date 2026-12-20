@@ -1,0 +1,400 @@
+[PR][11:23:08 am][88421][S_ABNORMALITY_REFRESH] <-R id:10154040 stacks:1 duration:30000
+[PR][11:23:08 am][88437][RETRY] cast allowed through 4 {"chain":true,"time":20,"type":4,"skillId":11242}
+[PR][11:23:08 am][88593][S_ACTION_END] <-R skill:11230 type:4 loc:-130611:-113619:248
+[PR][11:23:08 am][88593][S_ABNORMALITY_END] <-R id:10154000
+[PR][11:23:08 am][88593][abnormEndHandler] Not ending due to recently ended 1792207388593 1792207388679
+[PR][11:23:08 am][88594][S_ACTION_STAGE] <-R skill:11241 stage:0 speed:1 ps:1 es:1 w:3.138 loc:-130611:-113620:248 dest:-130664:-113620:249 animSeq:[]
+[PR][11:23:08 am][88611][S_ABNORMALITY_BEGIN] <-R id:10154001 stacks:1 duration:1500
+[PR][11:23:08 am][88611][abnormalityBeginRefreshHandler] Blocking
+[PR][11:23:08 am][88655][C_START_SKILL] R-> skill:141102 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.57 loc:-130635:-113620:248 dest:0:0:0
+[PR][11:23:08 am][88656][SKILL_UPDATE] 141102 -> {"chain":true,"time":88,"type":4,"skillId":141130} == 4 delay:0ping:151jitter:26
+[PR][11:23:08 am][88656][C_START_SKILL] F-> skill:141102 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.57 loc:-130635:-113620:248 dest:0:0:0
+[PR][11:23:08 am][88656][S_ACTION_END] <-F skill:11241 type:4 loc:-130626:-113620:248
+[PR][11:23:08 am][88656][SPEED] R:1.59 S:1.59 P:1.59 F:1 NF:1.59
+[PR][11:23:08 am][88656][S_ACTION_STAGE] <-F skill:141130 stage:0 speed:1.59 ps:1.59 es:1 w:-1.57 loc:-130635:-113620:248 dest:-130635:-113782:248 animSeq:[]
+[PR][11:23:08 am][88657][S_ABNORMALITY_END] <-F id:10154001
+[PR][11:23:08 am][88657][EMULATION] Length for skill: 141130(0) is 898.7421383647799
+[PR][11:23:08 am][88667][C_START_SKILL] F-> skill:141102 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.57 loc:-130635:-113620:248 dest:0:0:0
+[PR][11:23:08 am][88677][C_START_SKILL] F-> skill:141102 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.57 loc:-130635:-113620:248 dest:0:0:0
+[PR][11:23:08 am][88687][C_START_SKILL] F-> skill:141102 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.57 loc:-130635:-113620:248 dest:0:0:0
+[PR][11:23:08 am][88707][C_START_SKILL] F-> skill:141102 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.57 loc:-130635:-113620:248 dest:0:0:0
+[PR][11:23:08 am][88725][S_DECREASE_COOLTIME_SKILL] <-R skill:71200 cooldown:1181 usedStacks:null nextStackCooldown:null
+[PR][11:23:08 am][88727][C_START_SKILL] F-> skill:141102 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.57 loc:-130635:-113620:248 dest:0:0:0
+[PR][11:23:08 am][88731][S_DECREASE_COOLTIME_SKILL] <-R skill:121000 cooldown:262 usedStacks:null nextStackCooldown:null
+[PR][11:23:08 am][88732][S_DECREASE_COOLTIME_SKILL] <-R skill:121001 cooldown:262 usedStacks:null nextStackCooldown:null
+[PR][11:23:08 am][88732][S_DECREASE_COOLTIME_SKILL] <-R skill:121002 cooldown:262 usedStacks:null nextStackCooldown:null
+[PR][11:23:08 am][88732][S_DECREASE_COOLTIME_SKILL] <-R skill:121030 cooldown:262 usedStacks:null nextStackCooldown:null
+[PR][11:23:08 am][88732][S_ABNORMALITY_REFRESH] <-R id:10154040 stacks:1 duration:30000
+[PR][11:23:08 am][88737][C_START_SKILL] F-> skill:141102 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.57 loc:-130635:-113620:248 dest:0:0:0
+[PR][11:23:08 am][88747][C_START_SKILL] F-> skill:141102 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.57 loc:-130635:-113620:248 dest:0:0:0
+[PR][11:23:08 am][88752][C_NOTIFY_LOCATION_IN_ACTION] R-> skill:141130 stage:0 w:-1.57 loc:-130636:-113623:248
+[PR][11:23:08 am][88802][S_START_COOLTIME_SKILL] <-F skill:141100 cooldown:1 usedStacks:null nextStackCooldown:null
+[PR][11:23:08 am][88802][S_START_COOLTIME_SKILL] <-F skill:141130 cooldown:1 usedStacks:null nextStackCooldown:null
+[PR][11:23:08 am][88825][S_ACTION_END] <-R skill:11241 type:4 loc:-130635:-113620:249
+[PR][11:23:08 am][88826][S_ABNORMALITY_END] <-R id:10154001
+[PR][11:23:08 am][88826][abnormEndHandler] Not ending due to recently ended 1792207388826 1792207388934
+[PR][11:23:08 am][88826][S_ABNORMALITY_BEGIN] <-R id:32047 stacks:1 duration:5000
+[PR][11:23:08 am][88826][S_ACTION_STAGE] <-R skill:141130 stage:0 speed:1.59 ps:1.59 es:1 w:-1.57 loc:-130635:-113620:248 dest:-130635:-113782:249 animSeq:[]
+[PR][11:23:08 am][88953][S_START_COOLTIME_SKILL] <-R skill:141130 cooldown:3564 usedStacks:null nextStackCooldown:null
+[PR][11:23:08 am][88953][S_START_COOLTIME_SKILL] <-R skill:141100 cooldown:3564 usedStacks:null nextStackCooldown:null
+[PR][11:23:08 am][88953][S_START_COOLTIME_SKILL] <-R skill:141101 cooldown:3564 usedStacks:null nextStackCooldown:null
+[PR][11:23:08 am][88953][S_START_COOLTIME_SKILL] <-R skill:141102 cooldown:3564 usedStacks:null nextStackCooldown:null
+[PR][11:23:08 am][88955][S_ABNORMALITY_REFRESH] <-R id:10154040 stacks:1 duration:30000
+[PR][11:23:08 am][88956][S_ABNORMALITY_REFRESH] <-R id:89314220 stacks:1 duration:9000
+[PR][11:23:09 am][89053][S_ABNORMALITY_END] <-F id:32005
+[PR][11:23:09 am][89137][S_ABNORMALITY_END] <-F id:10154031
+[PR][11:23:09 am][89169][S_ABNORMALITY_REFRESH] <-R id:10154040 stacks:1 duration:30000
+[PR][11:23:09 am][89170][S_ABNORMALITY_REFRESH] <-R id:89314220 stacks:1 duration:9000
+[PR][11:23:09 am][89179][C_START_SKILL] R-> skill:121001 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.463 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:09 am][89179][SKILL_UPDATE] 121001 -> {"chain":true,"time":206,"type":4,"skillId":121030} == 4 delay:0ping:151jitter:18
+[PR][11:23:09 am][89180][C_START_SKILL] F-> skill:121001 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.463 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:09 am][89180][S_ACTION_END] <-F skill:141130 type:4 loc:-130636:-113623:248
+[PR][11:23:09 am][89180][SPEED] R:1.59 S:1.59 P:1.59 F:1 NF:1.59
+[PR][11:23:09 am][89180][S_ACTION_STAGE] <-F skill:121030 stage:0 speed:1.59 ps:1.59 es:1 w:-1.463 loc:-130636:-113623:248 dest:-130620:-113777:248 animSeq:[]
+[PR][11:23:09 am][89180][EMULATION] Length for skill: 121030(0) is 830.188679245283
+[PR][11:23:09 am][89191][C_START_SKILL] F-> skill:121001 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.463 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:09 am][89201][C_START_SKILL] F-> skill:121001 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.463 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:09 am][89210][S_ABNORMALITY_END] <-R id:32005
+[PR][11:23:09 am][89210][abnormEndHandler] Not ending due to recently ended 1792207389210 1792207389322
+[PR][11:23:09 am][89211][C_START_SKILL] F-> skill:121001 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.463 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:09 am][89231][C_START_SKILL] F-> skill:121001 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.463 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:09 am][89243][S_START_COOLTIME_SKILL] <-F skill:121000 cooldown:1 usedStacks:null nextStackCooldown:null
+[PR][11:23:09 am][89243][S_START_COOLTIME_SKILL] <-F skill:121030 cooldown:1 usedStacks:null nextStackCooldown:null
+[PR][11:23:09 am][89251][C_START_SKILL] F-> skill:121001 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.463 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:09 am][89261][C_START_SKILL] F-> skill:121001 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.463 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:09 am][89271][C_START_SKILL] F-> skill:121001 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.463 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:09 am][89291][C_START_SKILL] F-> skill:121001 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.463 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:09 am][89292][C_NOTIFY_LOCATION_IN_ACTION] R-> skill:121030 stage:0 w:-1.463 loc:-130636:-113623:248
+[PR][11:23:09 am][89310][S_ABNORMALITY_END] <-R id:10154031
+[PR][11:23:09 am][89310][abnormEndHandler] Not ending due to recently ended 1792207389310 1792207389406
+[PR][11:23:09 am][89310][S_ABNORMALITY_REFRESH] <-R id:10154032 stacks:5 duration:60000
+[PR][11:23:09 am][89310][S_ABNORMALITY_END] <-F id:10154032
+[PR][11:23:09 am][89311][S_ABNORMALITY_BEGIN] <-F id:10154032 stacks:5 duration:59831
+[PR][11:23:09 am][89311][S_ABNORMALITY_BEGIN] <-R id:10154031 stacks:1 duration:1000
+[PR][11:23:09 am][89311][C_START_SKILL] F-> skill:121001 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.463 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:09 am][89321][C_START_SKILL] F-> skill:121001 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.463 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:09 am][89331][C_START_SKILL] F-> skill:121001 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.463 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:09 am][89335][S_ACTION_END] <-R skill:141130 type:4 loc:-130636:-113621:248
+[PR][11:23:09 am][89341][S_ACTION_STAGE] <-R skill:121030 stage:0 speed:1.59 ps:1.59 es:1 w:-1.463 loc:-130636:-113623:248 dest:-130620:-113777:249 animSeq:[]
+[PR][11:23:09 am][89403][S_START_COOLTIME_SKILL] <-R skill:121030 cooldown:5450 usedStacks:null nextStackCooldown:null
+[PR][11:23:09 am][89404][S_START_COOLTIME_SKILL] <-R skill:121000 cooldown:5450 usedStacks:null nextStackCooldown:null
+[PR][11:23:09 am][89404][S_START_COOLTIME_SKILL] <-R skill:121001 cooldown:5450 usedStacks:null nextStackCooldown:null
+[PR][11:23:09 am][89404][S_START_COOLTIME_SKILL] <-R skill:121002 cooldown:5450 usedStacks:null nextStackCooldown:null
+[PR][11:23:09 am][89404][S_ABNORMALITY_REFRESH] <-R id:10154040 stacks:1 duration:30000
+[PR][11:23:09 am][89405][S_DECREASE_COOLTIME_SKILL] <-R skill:121000 cooldown:4434 usedStacks:null nextStackCooldown:null
+[PR][11:23:09 am][89405][S_DECREASE_COOLTIME_SKILL] <-R skill:121001 cooldown:4434 usedStacks:null nextStackCooldown:null
+[PR][11:23:09 am][89405][S_DECREASE_COOLTIME_SKILL] <-R skill:121002 cooldown:4434 usedStacks:null nextStackCooldown:null
+[PR][11:23:09 am][89405][S_DECREASE_COOLTIME_SKILL] <-R skill:121030 cooldown:4434 usedStacks:null nextStackCooldown:null
+[PR][11:23:09 am][89640][S_ABNORMALITY_REFRESH] <-R id:10154040 stacks:1 duration:30000
+[PR][11:23:09 am][89641][S_DECREASE_COOLTIME_SKILL] <-R skill:121000 cooldown:3200 usedStacks:null nextStackCooldown:null
+[PR][11:23:09 am][89641][S_DECREASE_COOLTIME_SKILL] <-R skill:121001 cooldown:3200 usedStacks:null nextStackCooldown:null
+[PR][11:23:09 am][89641][S_DECREASE_COOLTIME_SKILL] <-R skill:121002 cooldown:3200 usedStacks:null nextStackCooldown:null
+[PR][11:23:09 am][89641][S_DECREASE_COOLTIME_SKILL] <-R skill:121030 cooldown:3200 usedStacks:null nextStackCooldown:null
+[PR][11:23:09 am][89765][S_ABNORMALITY_REFRESH] <-R id:10154040 stacks:1 duration:30000
+[PR][11:23:09 am][89765][S_DECREASE_COOLTIME_SKILL] <-R skill:121000 cooldown:2075 usedStacks:null nextStackCooldown:null
+[PR][11:23:09 am][89766][S_DECREASE_COOLTIME_SKILL] <-R skill:121001 cooldown:2075 usedStacks:null nextStackCooldown:null
+[PR][11:23:09 am][89766][S_DECREASE_COOLTIME_SKILL] <-R skill:121002 cooldown:2075 usedStacks:null nextStackCooldown:null
+[PR][11:23:09 am][89766][S_DECREASE_COOLTIME_SKILL] <-R skill:121030 cooldown:2075 usedStacks:null nextStackCooldown:null
+[PR][11:23:09 am][89816][C_START_SKILL] R-> skill:11200 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.464 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:09 am][89816][SKILL_UPDATE] 11200 -> {"chain":true,"time":219,"type":4,"skillId":11230} == 4 delay:0ping:151jitter:10
+[PR][11:23:09 am][89816][C_START_SKILL] F-> skill:11200 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.464 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:09 am][89817][S_ACTION_END] <-F skill:121030 type:4 loc:-130636:-113623:248
+[PR][11:23:09 am][89817][SPEED] R:1 S:1 P:1 F:1 NF:1.59
+[PR][11:23:09 am][89817][S_ACTION_STAGE] <-F skill:11230 stage:0 speed:1 ps:1 es:1 w:-1.464 loc:-130636:-113623:248 dest:-130632:-113667:248 animSeq:[]
+[PR][11:23:09 am][89817][EMULATION] Length for skill: 11230(0) is 650
+[PR][11:23:09 am][89817][S_ABNORMALITY_END] <-F id:32047
+[PR][11:23:09 am][89818][S_ABNORMALITY_BEGIN] <-F id:10154000 stacks:1 duration:1650
+[PR][11:23:09 am][89837][RETRY] cast allowed through 4 {"chain":false,"time":19,"type":4,"skillId":11201}
+[PR][11:23:09 am][89981][S_ACTION_END] <-R skill:121030 type:4 loc:-130637:-113621:248
+[PR][11:23:09 am][89982][S_ABNORMALITY_END] <-R id:32047
+[PR][11:23:09 am][89982][abnormEndHandler] Not ending due to recently ended 1792207389982 1792207390078
+[PR][11:23:09 am][89982][S_ACTION_STAGE] <-R skill:11230 stage:0 speed:1 ps:1 es:1 w:-1.464 loc:-130636:-113623:248 dest:-130632:-113667:249 animSeq:[]
+[PR][11:23:10 am][90001][C_NOTIFY_LOCATION_IN_ACTION] R-> skill:11230 stage:0 w:-1.464 loc:-130636:-113623:248
+[PR][11:23:10 am][90015][S_ABNORMALITY_BEGIN] <-R id:10154000 stacks:1 duration:1650
+[PR][11:23:10 am][90015][abnormalityBeginRefreshHandler] Blocking
+[PR][11:23:10 am][90142][S_ABNORMALITY_END] <-F id:10154031
+[PR][11:23:10 am][90271][C_START_SKILL] R-> skill:11200 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.464 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:10 am][90272][SKILL_UPDATE] 11200 -> {"chain":true,"time":154,"type":4,"skillId":11201} == 4 delay:0ping:151jitter:14
+[PR][11:23:10 am][90272][C_START_SKILL] F-> skill:11200 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.464 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:10 am][90272][S_ACTION_END] <-F skill:11230 type:4 loc:-130636:-113623:248
+[PR][11:23:10 am][90273][SPEED] R:1 S:1 P:1 F:1 NF:1.59
+[PR][11:23:10 am][90273][S_ACTION_STAGE] <-F skill:11201 stage:0 speed:1 ps:1 es:1 w:-1.464 loc:-130636:-113623:248 dest:-130631:-113675:248 animSeq:[]
+[PR][11:23:10 am][90273][S_ABNORMALITY_END] <-F id:10154000
+[PR][11:23:10 am][90273][EMULATION] Length for skill: 11201(0) is 1138
+[PR][11:23:10 am][90273][S_ABNORMALITY_BEGIN] <-F id:10154001 stacks:1 duration:1500
+[PR][11:23:10 am][90293][RETRY] cast allowed through 4 {"chain":true,"time":-81,"type":4,"skillId":11202}
+[PR][11:23:10 am][90313][S_DECREASE_COOLTIME_SKILL] <-R skill:121000 cooldown:1028 usedStacks:null nextStackCooldown:null
+[PR][11:23:10 am][90313][S_DECREASE_COOLTIME_SKILL] <-R skill:121001 cooldown:1028 usedStacks:null nextStackCooldown:null
+[PR][11:23:10 am][90314][S_DECREASE_COOLTIME_SKILL] <-R skill:121002 cooldown:1028 usedStacks:null nextStackCooldown:null
+[PR][11:23:10 am][90314][S_DECREASE_COOLTIME_SKILL] <-R skill:121030 cooldown:1028 usedStacks:null nextStackCooldown:null
+[PR][11:23:10 am][90314][S_DECREASE_COOLTIME_SKILL] <-R skill:141100 cooldown:1705 usedStacks:null nextStackCooldown:null
+[PR][11:23:10 am][90314][S_DECREASE_COOLTIME_SKILL] <-R skill:141101 cooldown:1705 usedStacks:null nextStackCooldown:null
+[PR][11:23:10 am][90314][S_DECREASE_COOLTIME_SKILL] <-R skill:141102 cooldown:1705 usedStacks:null nextStackCooldown:null
+[PR][11:23:10 am][90314][S_DECREASE_COOLTIME_SKILL] <-R skill:141130 cooldown:1705 usedStacks:null nextStackCooldown:null
+[PR][11:23:10 am][90315][S_ABNORMALITY_REFRESH] <-R id:10154040 stacks:1 duration:30000
+[PR][11:23:10 am][90315][S_ABNORMALITY_END] <-R id:10154031
+[PR][11:23:10 am][90315][abnormEndHandler] Not ending due to recently ended 1792207390315 1792207390407
+[PR][11:23:10 am][90316][S_ABNORMALITY_REFRESH] <-R id:10154032 stacks:5 duration:60000
+[PR][11:23:10 am][90316][S_ABNORMALITY_END] <-F id:10154032
+[PR][11:23:10 am][90316][S_ABNORMALITY_BEGIN] <-F id:10154032 stacks:5 duration:59835
+[PR][11:23:10 am][90316][S_ABNORMALITY_BEGIN] <-R id:10154031 stacks:1 duration:1000
+[PR][11:23:10 am][90437][S_ACTION_END] <-R skill:11230 type:4 loc:-130637:-113621:248
+[PR][11:23:10 am][90438][S_ABNORMALITY_END] <-R id:10154000
+[PR][11:23:10 am][90438][abnormEndHandler] Not ending due to recently ended 1792207390438 1792207390538
+[PR][11:23:10 am][90438][S_ACTION_STAGE] <-R skill:11201 stage:0 speed:1 ps:1 es:1 w:-1.464 loc:-130636:-113623:248 dest:-130631:-113675:249 animSeq:[]
+[PR][11:23:10 am][90463][S_ABNORMALITY_BEGIN] <-R id:10154001 stacks:1 duration:1500
+[PR][11:23:10 am][90463][abnormalityBeginRefreshHandler] Blocking
+[PR][11:23:10 am][90482][C_NOTIFY_LOCATION_IN_ACTION] R-> skill:11201 stage:0 w:-1.464 loc:-130636:-113623:248
+[PR][11:23:10 am][90577][S_DECREASE_COOLTIME_SKILL] <-R skill:121000 cooldown:262 usedStacks:null nextStackCooldown:null
+[PR][11:23:10 am][90577][S_DECREASE_COOLTIME_SKILL] <-R skill:121001 cooldown:262 usedStacks:null nextStackCooldown:null
+[PR][11:23:10 am][90577][S_DECREASE_COOLTIME_SKILL] <-R skill:121002 cooldown:262 usedStacks:null nextStackCooldown:null
+[PR][11:23:10 am][90577][S_DECREASE_COOLTIME_SKILL] <-R skill:121030 cooldown:262 usedStacks:null nextStackCooldown:null
+[PR][11:23:10 am][90577][S_DECREASE_COOLTIME_SKILL] <-R skill:141100 cooldown:939 usedStacks:null nextStackCooldown:null
+[PR][11:23:10 am][90578][S_DECREASE_COOLTIME_SKILL] <-R skill:141101 cooldown:939 usedStacks:null nextStackCooldown:null
+[PR][11:23:10 am][90578][S_DECREASE_COOLTIME_SKILL] <-R skill:141102 cooldown:939 usedStacks:null nextStackCooldown:null
+[PR][11:23:10 am][90578][S_DECREASE_COOLTIME_SKILL] <-R skill:141130 cooldown:939 usedStacks:null nextStackCooldown:null
+[PR][11:23:10 am][90578][S_ABNORMALITY_REFRESH] <-R id:10154040 stacks:1 duration:30000
+[PR][11:23:10 am][90580][C_START_SKILL] R-> skill:11200 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.467 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:10 am][90580][SKILL_UPDATE] 11200 -> {"chain":true,"time":156,"type":4,"skillId":11202} == 4 delay:0ping:151jitter:14
+[PR][11:23:10 am][90581][C_START_SKILL] F-> skill:11200 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.467 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:10 am][90581][S_ACTION_END] <-F skill:11201 type:4 loc:-130636:-113623:248
+[PR][11:23:10 am][90581][SPEED] R:1 S:1 P:1 F:1 NF:1.59
+[PR][11:23:10 am][90581][S_ACTION_STAGE] <-F skill:11202 stage:0 speed:1 ps:1 es:1 w:-1.467 loc:-130636:-113623:248 dest:-130629:-113692:248 animSeq:[]
+[PR][11:23:10 am][90582][S_ABNORMALITY_END] <-F id:10154001
+[PR][11:23:10 am][90582][EMULATION] Length for skill: 11202(0) is 1212
+[PR][11:23:10 am][90582][S_ABNORMALITY_BEGIN] <-F id:10154002 stacks:1 duration:1400
+[PR][11:23:10 am][90602][RETRY] cast allowed through 4 {"chain":true,"time":0,"type":4,"skillId":11203}
+[PR][11:23:10 am][90706][C_NOTIFY_LOCATION_IN_ACTION] R-> skill:11202 stage:0 w:-1.467 loc:-130636:-113623:248
+[PR][11:23:10 am][90749][S_ACTION_END] <-R skill:11201 type:4 loc:-130637:-113621:248
+[PR][11:23:10 am][90749][S_ABNORMALITY_END] <-R id:10154001
+[PR][11:23:10 am][90749][abnormEndHandler] Not ending due to recently ended 1792207390749 1792207390847
+[PR][11:23:10 am][90750][S_ACTION_STAGE] <-R skill:11202 stage:0 speed:1 ps:1 es:1 w:-1.467 loc:-130636:-113623:248 dest:-130629:-113692:249 animSeq:[]
+[PR][11:23:10 am][90772][S_ABNORMALITY_BEGIN] <-R id:10154002 stacks:1 duration:1400
+[PR][11:23:10 am][90772][abnormalityBeginRefreshHandler] Blocking
+[PR][11:23:10 am][90803][S_DECREASE_COOLTIME_SKILL] <-R skill:121000 cooldown:0 usedStacks:null nextStackCooldown:null
+[PR][11:23:10 am][90809][S_DECREASE_COOLTIME_SKILL] <-R skill:121001 cooldown:0 usedStacks:null nextStackCooldown:null
+[PR][11:23:10 am][90809][S_DECREASE_COOLTIME_SKILL] <-R skill:121002 cooldown:0 usedStacks:null nextStackCooldown:null
+[PR][11:23:10 am][90810][S_DECREASE_COOLTIME_SKILL] <-R skill:121030 cooldown:0 usedStacks:null nextStackCooldown:null
+[PR][11:23:10 am][90810][S_DECREASE_COOLTIME_SKILL] <-R skill:141100 cooldown:205 usedStacks:null nextStackCooldown:null
+[PR][11:23:10 am][90810][S_DECREASE_COOLTIME_SKILL] <-R skill:141101 cooldown:205 usedStacks:null nextStackCooldown:null
+[PR][11:23:10 am][90810][S_DECREASE_COOLTIME_SKILL] <-R skill:141102 cooldown:205 usedStacks:null nextStackCooldown:null
+[PR][11:23:10 am][90810][S_DECREASE_COOLTIME_SKILL] <-R skill:141130 cooldown:205 usedStacks:null nextStackCooldown:null
+[PR][11:23:10 am][90811][S_ABNORMALITY_REFRESH] <-R id:10154040 stacks:1 duration:30000
+[PR][11:23:10 am][90862][C_START_SKILL] R-> skill:121002 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.485 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:10 am][90862][SKILL_UPDATE] 121002 -> {"chain":true,"time":204,"type":4,"skillId":121030} == 4 delay:0ping:151jitter:17
+[PR][11:23:10 am][90863][C_START_SKILL] F-> skill:121002 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.485 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:10 am][90863][S_ACTION_END] <-F skill:11202 type:4 loc:-130636:-113623:248
+[PR][11:23:10 am][90863][SPEED] R:1.59 S:1.59 P:1.59 F:1 NF:1.59
+[PR][11:23:10 am][90863][S_ACTION_STAGE] <-F skill:121030 stage:0 speed:1.59 ps:1.59 es:1 w:-1.485 loc:-130636:-113623:248 dest:-130623:-113777:248 animSeq:[]
+[PR][11:23:10 am][90864][S_ABNORMALITY_END] <-F id:10154002
+[PR][11:23:10 am][90864][EMULATION] Length for skill: 121030(0) is 830.188679245283
+[PR][11:23:10 am][90874][C_START_SKILL] F-> skill:121002 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.485 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:10 am][90884][C_START_SKILL] F-> skill:121002 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.485 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:10 am][90894][C_START_SKILL] F-> skill:121002 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.485 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:10 am][90914][C_START_SKILL] F-> skill:121002 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.485 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:10 am][90934][C_START_SKILL] F-> skill:121002 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.485 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:10 am][90944][C_START_SKILL] F-> skill:121002 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.485 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:10 am][90954][C_START_SKILL] F-> skill:121002 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.485 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:10 am][90974][C_START_SKILL] F-> skill:121002 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.485 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:10 am][90975][C_NOTIFY_LOCATION_IN_ACTION] R-> skill:121030 stage:0 w:-1.485 loc:-130636:-113623:248
+[PR][11:23:10 am][90994][C_START_SKILL] F-> skill:121002 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.485 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:11 am][91004][C_START_SKILL] F-> skill:121002 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.485 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:11 am][91014][C_START_SKILL] F-> skill:121002 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.485 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:11 am][91022][S_ACTION_END] <-R skill:11202 type:4 loc:-130637:-113621:248
+[PR][11:23:11 am][91028][S_ABNORMALITY_END] <-R id:10154002
+[PR][11:23:11 am][91028][abnormEndHandler] Not ending due to recently ended 1792207391028 1792207391132
+[PR][11:23:11 am][91029][S_ACTION_STAGE] <-R skill:121030 stage:0 speed:1.59 ps:1.59 es:1 w:-1.485 loc:-130636:-113623:248 dest:-130623:-113777:249 animSeq:[]
+[PR][11:23:11 am][91053][S_ABNORMALITY_END] <-F id:10154480
+[PR][11:23:11 am][91085][S_START_COOLTIME_SKILL] <-R skill:121030 cooldown:5450 usedStacks:null nextStackCooldown:null
+[PR][11:23:11 am][91091][S_START_COOLTIME_SKILL] <-R skill:121000 cooldown:5450 usedStacks:null nextStackCooldown:null
+[PR][11:23:11 am][91091][S_START_COOLTIME_SKILL] <-R skill:121001 cooldown:5450 usedStacks:null nextStackCooldown:null
+[PR][11:23:11 am][91091][S_START_COOLTIME_SKILL] <-R skill:121002 cooldown:5450 usedStacks:null nextStackCooldown:null
+[PR][11:23:11 am][91091][S_ABNORMALITY_REFRESH] <-R id:10154040 stacks:1 duration:30000
+[PR][11:23:11 am][91092][S_DECREASE_COOLTIME_SKILL] <-R skill:121000 cooldown:4435 usedStacks:null nextStackCooldown:null
+[PR][11:23:11 am][91092][S_DECREASE_COOLTIME_SKILL] <-R skill:121001 cooldown:4435 usedStacks:null nextStackCooldown:null
+[PR][11:23:11 am][91092][S_DECREASE_COOLTIME_SKILL] <-R skill:121002 cooldown:4435 usedStacks:null nextStackCooldown:null
+[PR][11:23:11 am][91092][S_DECREASE_COOLTIME_SKILL] <-R skill:121030 cooldown:4435 usedStacks:null nextStackCooldown:null
+[PR][11:23:11 am][91151][S_ABNORMALITY_END] <-F id:10154031
+[PR][11:23:11 am][91252][S_ABNORMALITY_END] <-R id:10154040
+[PR][11:23:11 am][91252][S_ABNORMALITY_END] <-R id:10154482
+[PR][11:23:11 am][91253][S_ABNORMALITY_END] <-R id:10154483
+[PR][11:23:11 am][91253][S_ABNORMALITY_END] <-R id:10154480
+[PR][11:23:11 am][91253][abnormEndHandler] Not ending due to recently ended 1792207391253 1792207391318
+[PR][11:23:11 am][91325][S_ABNORMALITY_END] <-R id:10154031
+[PR][11:23:11 am][91325][abnormEndHandler] Not ending due to recently ended 1792207391325 1792207391416
+[PR][11:23:11 am][91326][S_ABNORMALITY_REFRESH] <-R id:10154032 stacks:5 duration:60000
+[PR][11:23:11 am][91326][S_ABNORMALITY_END] <-F id:10154032
+[PR][11:23:11 am][91326][S_ABNORMALITY_BEGIN] <-F id:10154032 stacks:5 duration:59835
+[PR][11:23:11 am][91326][S_ABNORMALITY_BEGIN] <-R id:10154031 stacks:1 duration:1000
+[PR][11:23:11 am][91355][S_ABNORMALITY_BEGIN] <-R id:10154040 stacks:1 duration:30000
+[PR][11:23:11 am][91361][S_DECREASE_COOLTIME_SKILL] <-R skill:121000 cooldown:3169 usedStacks:null nextStackCooldown:null
+[PR][11:23:11 am][91362][S_DECREASE_COOLTIME_SKILL] <-R skill:121001 cooldown:3169 usedStacks:null nextStackCooldown:null
+[PR][11:23:11 am][91362][S_DECREASE_COOLTIME_SKILL] <-R skill:121002 cooldown:3169 usedStacks:null nextStackCooldown:null
+[PR][11:23:11 am][91362][S_DECREASE_COOLTIME_SKILL] <-R skill:121030 cooldown:3169 usedStacks:null nextStackCooldown:null
+[PR][11:23:11 am][91434][S_ABNORMALITY_REFRESH] <-R id:10154040 stacks:1 duration:30000
+[PR][11:23:11 am][91437][S_DECREASE_COOLTIME_SKILL] <-R skill:121000 cooldown:2091 usedStacks:null nextStackCooldown:null
+[PR][11:23:11 am][91437][S_DECREASE_COOLTIME_SKILL] <-R skill:121001 cooldown:2091 usedStacks:null nextStackCooldown:null
+[PR][11:23:11 am][91437][S_DECREASE_COOLTIME_SKILL] <-R skill:121002 cooldown:2091 usedStacks:null nextStackCooldown:null
+[PR][11:23:11 am][91437][S_DECREASE_COOLTIME_SKILL] <-R skill:121030 cooldown:2091 usedStacks:null nextStackCooldown:null
+[PR][11:23:11 am][91496][C_START_SKILL] R-> skill:141101 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.485 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:11 am][91497][SKILL_UPDATE] 141101 -> {"chain":true,"time":217,"type":4,"skillId":141130} == 4 delay:0ping:151jitter:14
+[PR][11:23:11 am][91497][C_START_SKILL] F-> skill:141101 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.485 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:11 am][91498][S_ACTION_END] <-F skill:121030 type:4 loc:-130636:-113623:248
+[PR][11:23:11 am][91498][SPEED] R:1.59 S:1.59 P:1.59 F:1 NF:1.59
+[PR][11:23:11 am][91498][S_ACTION_STAGE] <-F skill:141130 stage:0 speed:1.59 ps:1.59 es:1 w:-1.485 loc:-130636:-113623:248 dest:-130622:-113784:248 animSeq:[]
+[PR][11:23:11 am][91498][EMULATION] Length for skill: 141130(0) is 898.7421383647799
+[PR][11:23:11 am][91508][C_START_SKILL] F-> skill:141101 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.485 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:11 am][91518][C_START_SKILL] F-> skill:141101 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.485 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:11 am][91528][C_START_SKILL] F-> skill:141101 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.485 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:11 am][91548][C_START_SKILL] F-> skill:141101 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.485 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:11 am][91568][C_START_SKILL] F-> skill:141101 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.485 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:11 am][91578][C_START_SKILL] F-> skill:141101 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.485 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:11 am][91588][C_START_SKILL] F-> skill:141101 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-1.485 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:11 am][91592][C_NOTIFY_LOCATION_IN_ACTION] R-> skill:141130 stage:0 w:-1.485 loc:-130636:-113623:248
+[PR][11:23:11 am][91643][S_START_COOLTIME_SKILL] <-F skill:141100 cooldown:1 usedStacks:null nextStackCooldown:null
+[PR][11:23:11 am][91643][S_START_COOLTIME_SKILL] <-F skill:141130 cooldown:1 usedStacks:null nextStackCooldown:null
+[PR][11:23:11 am][91669][S_ACTION_END] <-R skill:121030 type:4 loc:-130636:-113621:248
+[PR][11:23:11 am][91669][S_ABNORMALITY_BEGIN] <-R id:32047 stacks:1 duration:5000
+[PR][11:23:11 am][91670][S_ACTION_STAGE] <-R skill:141130 stage:0 speed:1.59 ps:1.59 es:1 w:-1.485 loc:-130636:-113623:248 dest:-130622:-113784:249 animSeq:[]
+[PR][11:23:11 am][91825][S_START_COOLTIME_SKILL] <-R skill:141130 cooldown:3564 usedStacks:null nextStackCooldown:null
+[PR][11:23:11 am][91826][S_START_COOLTIME_SKILL] <-R skill:141100 cooldown:3564 usedStacks:null nextStackCooldown:null
+[PR][11:23:11 am][91826][S_START_COOLTIME_SKILL] <-R skill:141101 cooldown:3564 usedStacks:null nextStackCooldown:null
+[PR][11:23:11 am][91826][S_START_COOLTIME_SKILL] <-R skill:141102 cooldown:3564 usedStacks:null nextStackCooldown:null
+[PR][11:23:11 am][91826][S_ABNORMALITY_REFRESH] <-R id:10154040 stacks:1 duration:30000
+[PR][11:23:11 am][91827][S_ABNORMALITY_REFRESH] <-R id:89314220 stacks:1 duration:9000
+[PR][11:23:11 am][91977][S_ABNORMALITY_REFRESH] <-R id:10154040 stacks:1 duration:30000
+[PR][11:23:11 am][91983][S_ABNORMALITY_REFRESH] <-R id:89314220 stacks:1 duration:9000
+[PR][11:23:12 am][92018][C_START_SKILL] R-> skill:173300 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.021 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:12 am][92019][SKILL_UPDATE] 173300 -> {"chain":true,"time":205,"type":4,"skillId":173330} == 4 delay:0ping:151jitter:21
+[PR][11:23:12 am][92019][C_START_SKILL] F-> skill:173300 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.021 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:12 am][92019][S_ACTION_END] <-F skill:141130 type:4 loc:-130636:-113623:248
+[PR][11:23:12 am][92020][SPEED] R:1.59 S:1.59 P:1.59 F:1 NF:1.59
+[PR][11:23:12 am][92020][S_ACTION_STAGE] <-F skill:173330 stage:0 speed:1.59 ps:1.59 es:1 w:-2.021 loc:-130636:-113623:248 dest:-130636:-113623:248 animSeq:[]
+[PR][11:23:12 am][92020][S_ABNORMALITY_END] <-F id:32047
+[PR][11:23:12 am][92020][EMULATION] Length for skill: 173330(0) is 625.7861635220125
+[PR][11:23:12 am][92030][C_START_SKILL] F-> skill:173300 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.021 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:12 am][92040][C_START_SKILL] F-> skill:173300 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.021 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:12 am][92050][C_START_SKILL] F-> skill:173300 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.021 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:12 am][92070][C_START_SKILL] F-> skill:173300 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.021 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:12 am][92090][C_START_SKILL] F-> skill:173300 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.021 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:12 am][92100][C_START_SKILL] F-> skill:173300 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.021 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:12 am][92110][C_START_SKILL] F-> skill:173300 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.021 loc:-130636:-113623:248 dest:0:0:0
+[PR][11:23:12 am][92161][S_ABNORMALITY_END] <-F id:10154031
+[PR][11:23:12 am][92184][S_ACTION_END] <-R skill:141130 type:4 loc:-130636:-113621:248
+[PR][11:23:12 am][92185][S_ABNORMALITY_BEGIN] <-R id:32058 stacks:1 duration:10000
+[PR][11:23:12 am][92185][S_START_COOLTIME_SKILL] <-R skill:173330 cooldown:43149 usedStacks:null nextStackCooldown:null
+[PR][11:23:12 am][92185][S_START_COOLTIME_SKILL] <-R skill:170100 cooldown:43149 usedStacks:null nextStackCooldown:null
+[PR][11:23:12 am][92185][S_START_COOLTIME_SKILL] <-R skill:170130 cooldown:43149 usedStacks:null nextStackCooldown:null
+[PR][11:23:12 am][92186][S_START_COOLTIME_SKILL] <-R skill:173300 cooldown:43149 usedStacks:null nextStackCooldown:null
+[PR][11:23:12 am][92186][S_ACTION_STAGE] <-R skill:173330 stage:0 speed:1.59 ps:1.59 es:1 w:-2.021 loc:-130636:-113623:248 dest:-130636:-113623:248 animSeq:[]
+[PR][11:23:12 am][92191][C_START_SKILL] R-> skill:53200 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.687 loc:-130636:-113623:248 dest:-130646:-113628:328
+[PR][11:23:12 am][92191][SKILL_UPDATE] 53200 -> {"chain":true,"time":44,"type":4,"skillId":50930} == 4 delay:0ping:151jitter:15
+[PR][11:23:12 am][92192][C_START_SKILL] F-> skill:53200 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.687 loc:-130636:-113623:248 dest:-130646:-113628:328
+[PR][11:23:12 am][92192][S_CONNECT_SKILL_ARROW] <-F skill:50930 unk1:0 unk2:1
+[PR][11:23:12 am][92192][S_ACTION_END] <-F skill:173330 type:4 loc:-130636:-113623:248
+[PR][11:23:12 am][92195][C_START_SKILL] R-> skill:53230 byGrant:1 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.697 loc:-130636:-113623:248 dest:-130646:-113627:328
+[PR][11:23:12 am][92195][SKILL_UPDATE] 53230 -> {"skillId":53230,"charge":false,"noAction":true} == -1 delay:14ping:151jitter:15
+[PR][11:23:12 am][92209][C_START_SKILL] F-> skill:53230 byGrant:1 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.697 loc:-130636:-113623:248 dest:-130646:-113627:328
+[PR][11:23:12 am][92209][SPEED] R:1.59 S:1.59 P:1.59 F:1 NF:1.59
+[PR][11:23:12 am][92209][S_ACTION_STAGE] <-F skill:53230 stage:0 speed:1.59 ps:1.59 es:1 w:-2.697 loc:-130636:-113623:248 dest:-130373:-113498:248 animSeq:[]
+[PR][11:23:12 am][92210][EMULATION] Length for skill: 53230(0) is 642.7672955974842
+[PR][11:23:12 am][92220][C_START_SKILL] F-> skill:53230 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.697 loc:-130636:-113623:248 dest:-130646:-113627:328
+[PR][11:23:12 am][92220][C_START_SKILL] F-> skill:53230 byGrant:1 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.697 loc:-130636:-113623:248 dest:-130646:-113627:328
+[PR][11:23:12 am][92226][S_ABNORMALITY_BEGIN] <-R id:302000 stacks:1 duration:1000
+[PR][11:23:12 am][92238][S_ABNORMALITY_BEGIN] <-R id:10154510 stacks:1 duration:10100
+[PR][11:23:12 am][92238][S_ABNORMALITY_BEGIN] <-R id:10154513 stacks:1 duration:10100
+[PR][11:23:12 am][92260][C_START_SKILL] F-> skill:53230 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.697 loc:-130636:-113623:248 dest:-130646:-113627:328
+[PR][11:23:12 am][92260][C_START_SKILL] F-> skill:53230 byGrant:1 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.697 loc:-130636:-113623:248 dest:-130646:-113627:328
+[PR][11:23:12 am][92280][C_START_SKILL] F-> skill:53230 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.697 loc:-130636:-113623:248 dest:-130646:-113627:328
+[PR][11:23:12 am][92280][C_START_SKILL] F-> skill:53230 byGrant:1 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.697 loc:-130636:-113623:248 dest:-130646:-113627:328
+[PR][11:23:12 am][92311][C_START_SKILL] F-> skill:53230 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.697 loc:-130636:-113623:248 dest:-130646:-113627:328
+[PR][11:23:12 am][92311][C_START_SKILL] F-> skill:53230 byGrant:1 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.697 loc:-130636:-113623:248 dest:-130646:-113627:328
+[PR][11:23:12 am][92325][S_ABNORMALITY_END] <-R id:10154031
+[PR][11:23:12 am][92325][abnormEndHandler] Not ending due to recently ended 1792207392325 1792207392433
+[PR][11:23:12 am][92326][S_ABNORMALITY_REFRESH] <-R id:10154032 stacks:5 duration:60000
+[PR][11:23:12 am][92326][S_ABNORMALITY_END] <-F id:10154032
+[PR][11:23:12 am][92326][S_ABNORMALITY_BEGIN] <-F id:10154032 stacks:5 duration:59834
+[PR][11:23:12 am][92326][S_ABNORMALITY_BEGIN] <-R id:10154031 stacks:1 duration:1000
+[PR][11:23:12 am][92341][C_START_SKILL] F-> skill:53230 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.697 loc:-130636:-113623:248 dest:-130646:-113627:328
+[PR][11:23:12 am][92341][C_START_SKILL] F-> skill:53230 byGrant:1 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.697 loc:-130636:-113623:248 dest:-130646:-113627:328
+[PR][11:23:12 am][92359][S_ACTION_END] <-R skill:173330 type:4 loc:-130636:-113623:248
+[PR][11:23:12 am][92360][S_CONNECT_SKILL_ARROW] <-R skill:50930 unk1:0 unk2:1
+[PR][11:23:12 am][92371][C_START_SKILL] F-> skill:53230 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.697 loc:-130636:-113623:248 dest:-130646:-113627:328
+[PR][11:23:12 am][92371][C_START_SKILL] F-> skill:53230 byGrant:1 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.697 loc:-130636:-113623:248 dest:-130646:-113627:328
+[PR][11:23:12 am][92372][S_ACTION_STAGE] <-R skill:53230 stage:0 speed:1.59 ps:1.59 es:1 w:-2.697 loc:-130636:-113623:248 dest:-130373:-113497:249 animSeq:[]
+[PR][11:23:12 am][92383][S_START_COOLTIME_SKILL] <-F skill:53230 cooldown:13000 usedStacks:null nextStackCooldown:null
+[PR][11:23:12 am][92392][revertingAbnormality] restarting 32047 with the following duration left: 4106
+[PR][11:23:12 am][92392][S_ABNORMALITY_BEGIN] <-F id:32047 stacks:1 duration:4106
+[PR][11:23:12 am][92491][C_START_SKILL] R-> skill:220110 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.469 loc:-130483:-113550:248 dest:0:0:0
+[PR][11:23:12 am][92491][SKILL_UPDATE] 220110 -> {"skillId":220120,"chain":true,"type":4,"time":0,"ninjaQuickAttack":true} == 4 delay:0ping:151jitter:11
+[PR][11:23:12 am][92491][C_START_SKILL] F-> skill:220110 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.469 loc:-130483:-113550:248 dest:0:0:0
+[PR][11:23:12 am][92492][S_ACTION_END] <-F skill:53230 type:4 loc:-130496:-113556:248
+[PR][11:23:12 am][92492][SPEED] R:1.59 S:1.59 P:1.59 F:1 NF:1.59
+[PR][11:23:12 am][92492][S_ACTION_STAGE] <-F skill:220120 stage:0 speed:1.59 ps:1.59 es:1 w:-2.469 loc:-130483:-113550:248 dest:-130581:-113628:248 animSeq:[]
+[PR][11:23:12 am][92492][EMULATION] Length for skill: 220120(0) is 823.8993710691824
+[PR][11:23:12 am][92492][NINJA-QUICK-ATTACK] Predicted cast {"skillId":220120,"direct":false}
+[PR][11:23:12 am][92502][C_START_SKILL] F-> skill:220110 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.469 loc:-130483:-113550:248 dest:0:0:0
+[PR][11:23:12 am][92512][C_START_SKILL] F-> skill:220110 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.469 loc:-130483:-113550:248 dest:0:0:0
+[PR][11:23:12 am][92522][C_START_SKILL] F-> skill:220110 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.469 loc:-130483:-113550:248 dest:0:0:0
+[PR][11:23:12 am][92531][S_START_COOLTIME_SKILL] <-R skill:53230 cooldown:6684 usedStacks:null nextStackCooldown:null
+[PR][11:23:12 am][92532][S_START_USER_PROJECTILE] <-R skill:53220 id:140776175829054 loc:-130562:-113587:329 dest:-130646:-113627:249 curve:1 distance:1 speed:600 projectileSpeed:1
+[PR][11:23:12 am][92552][C_START_SKILL] F-> skill:220110 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.469 loc:-130483:-113550:248 dest:0:0:0
+[PR][11:23:12 am][92562][C_START_SKILL] F-> skill:220110 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.469 loc:-130483:-113550:248 dest:0:0:0
+[PR][11:23:12 am][92571][C_HIT_USER_PROJECTILE] R-> id:140776175829054 end:0 loc:-130579:-113596:313
+[PR][11:23:12 am][92572][C_START_SKILL] F-> skill:220110 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.469 loc:-130483:-113550:248 dest:0:0:0
+[PR][11:23:12 am][92582][C_START_SKILL] F-> skill:220110 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.469 loc:-130483:-113550:248 dest:0:0:0
+[PR][11:23:12 am][92612][C_START_SKILL] F-> skill:220110 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.469 loc:-130483:-113550:248 dest:0:0:0
+[PR][11:23:12 am][92622][C_START_SKILL] F-> skill:220110 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.469 loc:-130483:-113550:248 dest:0:0:0
+[PR][11:23:12 am][92632][C_START_SKILL] F-> skill:220110 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.469 loc:-130483:-113550:248 dest:0:0:0
+[PR][11:23:12 am][92642][C_START_SKILL] F-> skill:220110 byGrant:0 moving:0 destPosOnAir:1 isPerfectCombo:0 w:-2.469 loc:-130483:-113550:248 dest:0:0:0
+[PR][11:23:12 am][92653][S_ACTION_END] <-R skill:53230 type:4 loc:-130480:-113548:249
+[PR][11:23:12 am][92654][S_ACTION_STAGE] <-R skill:220120 stage:0 speed:1.59 ps:1.59 es:1 w:-2.469 loc:-130483:-113550:248 dest:-130581:-113628:249 animSeq:[]
+[PR][11:23:12 am][92654][NINJA-QUICK-ATTACK] Server confirmed {"predicted":220120,"actual":220120,"elapsed":163,"retries":11}
+[PR][11:23:12 am][92687][S_START_COOLTIME_SKILL] <-F skill:220100 cooldown:8000 usedStacks:null nextStackCooldown:null
+[PR][11:23:12 am][92687][S_START_COOLTIME_SKILL] <-F skill:220120 cooldown:8000 usedStacks:null nextStackCooldown:null
+[PR][11:23:12 am][92735][C_HIT_USER_PROJECTILE] R-> id:140776175829054 end:1 loc:-130646:-113627:249
+[PR][11:23:12 am][92856][S_START_COOLTIME_SKILL] <-R skill:220120 cooldown:4844 usedStacks:null nextStackCooldown:null
+[PR][11:23:12 am][92857][S_START_COOLTIME_SKILL] <-R skill:220100 cooldown:4844 usedStacks:null nextStackCooldown:null
+[PR][11:23:12 am][92857][S_START_COOLTIME_SKILL] <-R skill:220110 cooldown:4844 usedStacks:null nextStackCooldown:null
+[PR][11:23:12 am][92857][S_START_COOLTIME_SKILL] <-R skill:220130 cooldown:4844 usedStacks:null nextStackCooldown:null
+[PR][11:23:12 am][92857][S_START_COOLTIME_SKILL] <-R skill:220140 cooldown:4844 usedStacks:null nextStackCooldown:null
+[PR][11:23:12 am][92857][S_START_COOLTIME_SKILL] <-R skill:220150 cooldown:4844 usedStacks:null nextStackCooldown:null
+[PR][11:23:12 am][92857][S_START_COOLTIME_SKILL] <-R skill:220160 cooldown:4844 usedStacks:null nextStackCooldown:null
+[PR][11:23:12 am][92858][S_ABNORMALITY_REFRESH] <-R id:10154040 stacks:1 duration:30000
+[PR][11:23:12 am][92859][S_ABNORMALITY_BEGIN] <-R id:10154400 stacks:1 duration:5000
+[PR][11:23:12 am][92999][S_ABNORMALITY_REFRESH] <-R id:10154040 stacks:1 duration:30000
+[PR][11:23:13 am][93000][S_ABNORMALITY_BEGIN] <-R id:10154450 stacks:1 duration:8000
+[PR][11:23:13 am][93000][S_ABNORMALITY_BEGIN] <-R id:32005 stacks:1 duration:4000
+[PR][11:23:13 am][93060][S_ABNORMALITY_END] <-F id:302000
+[PR][11:23:13 am][93161][S_ABNORMALITY_END] <-F id:10154031
+[PR][11:23:13 am][93226][S_ABNORMALITY_END] <-R id:302000
+[PR][11:23:13 am][93226][abnormEndHandler] Not ending due to recently ended 1792207393226 1792207393322
+[PR][11:23:13 am][93316][S_ACTION_END] <-F skill:220120 type:0 loc:-130575:-113623:248
+[PR][11:23:13 am][93345][S_ABNORMALITY_END] <-R id:10154031
+[PR][11:23:13 am][93346][abnormEndHandler] Not ending due to recently ended 1792207393346 1792207393423
+[PR][11:23:13 am][93346][S_ABNORMALITY_REFRESH] <-R id:10154032 stacks:5 duration:60000
+[PR][11:23:13 am][93346][S_ABNORMALITY_END] <-F id:10154032
+[PR][11:23:13 am][93346][S_ABNORMALITY_BEGIN] <-F id:10154032 stacks:5 duration:59838
+[PR][11:23:13 am][93346][S_ABNORMALITY_BEGIN] <-R id:10154031 stacks:1 duration:1000
+[PR][11:23:13 am][93509][S_ACTION_END] <-R skill:220120 type:0 loc:-130581:-113628:249
+[PR][11:23:14 am][94184][S_ABNORMALITY_END] <-F id:10154031
+[PR][11:23:14 am][94331][S_ABNORMALITY_END] <-R id:10154031
+[PR][11:23:14 am][94332][abnormEndHandler] Not ending due to recently ended 1792207394332 1792207394477
+[PR][11:23:14 am][94332][S_ABNORMALITY_REFRESH] <-R id:10154032 stacks:5 duration:60000
+[PR][11:23:14 am][94332][S_ABNORMALITY_END] <-F id:10154032
+[PR][11:23:14 am][94332][S_ABNORMALITY_BEGIN] <-F id:10154032 stacks:5 duration:59807
+[PR][11:23:14 am][94333][S_ABNORMALITY_BEGIN] <-R id:10154031 stacks:1 duration:1000
+[PR][11:23:15 am][95140][S_ABNORMALITY_END] <-F id:10154031
+[PR][11:23:15 am][95341][S_ABNORMALITY_END] <-R id:10154031
+[PR][11:23:15 am][95341][abnormEndHandler] Not ending due to recently ended 1792207395341 1792207395433
+[PR][11:23:15 am][95341][S_ABNORMALITY_REFRESH] <-R id:10154032 stacks:5 duration:60000
+[PR][11:23:15 am][95342][S_ABNORMALITY_END] <-F id:10154032
+[PR][11:23:15 am][95342][S_ABNORMALITY_BEGIN] <-F id:10154032 stacks:5 duration:59807
+[PR][11:23:15 am][95342][S_ABNORMALITY_BEGIN] <-R id:10154031 stacks:1 duration:1000
+[PR][11:23:16 am][96149][S_ABNORMALITY_END] <-F id:10154031
+[PR][11:23:16 am][96356][S_ABNORMALITY_END] <-R id:10154031
+[PR][11:23:16 am][96357][abnormEndHandler] Not ending due to recently ended 1792207396357 1792207396442
+[PR][11:23:16 am][96357][S_ABNORMALITY_REFRESH] <-R id:10154032 stacks:5 duration:60000
+[PR][11:23:16 am][96357][S_ABNORMALITY_END] <-F id:10154032
+[PR][11:23:16 am][96357][S_ABNORMALITY_BEGIN] <-F id:10154032 stacks:5 duration:59807
+[PR][11:23:16 am][96357][S_ABNORMALITY_BEGIN] <-R id:10154031 stacks:1 duration:1000

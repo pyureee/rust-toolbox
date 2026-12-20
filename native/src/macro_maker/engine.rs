@@ -1,0 +1,1044 @@
+use super::definition::Definition;
+use crate::{
+    chat::Chat,
+    game_model::Model,
+    input::{self, Binding, Event, Gesture, Session},
+    library_state::Library,
+    ports::{Millis, Services},
+    runtime::{Owner, Runtime},
+    transport::WakeSlot,
+};
+use anyhow::{Context, Result};
+use serde_json::{json, Value};
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+        Arc, Mutex,
+    },
+};
+use toolbox_core::Dispatch;
+struct State {
+    skill_keys: super::skill_keys::Trace,
+    file: Option<String>,
+    pending_restore: Option<String>,
+    definition: Option<Arc<Definition>>,
+    input: Option<Arc<dyn Session>>,
+    running: bool,
+    enabled: bool,
+    compiled: bool,
+    reloading: bool,
+    debug: bool,
+    abnormal_debug: bool,
+    generation: u64,
+    timers: HashSet<u64>,
+    physical_repeaters: HashMap<String, u64>,
+    cooldowns: HashMap<u32, (u64, f64)>,
+    last_cast: Arc<AtomicU32>,
+    emulated: HashMap<u32, bool>,
+    last_time: Option<u64>,
+    last_speed: Option<f64>,
+    repeater_enabled: bool,
+    repeater_flag: Arc<AtomicBool>,
+    repeater_gen: Arc<AtomicU64>,
+    uses_independent_repeat: bool,
+    hook_observes_chat: bool,
+}
+pub(super) struct Engine {
+    state: Mutex<State>,
+    root: PathBuf,
+    config: Value,
+    runtime: Runtime,
+    owner: Owner,
+    clock: Millis,
+    model: Arc<Model>,
+    library: Arc<Library>,
+    chat: Arc<Chat>,
+    prefix: String,
+    pid: u32,
+    factory: Arc<dyn input::Factory>,
+    wake: WakeSlot,
+    game: Arc<crate::game::GameState>,
+    chat_open: Arc<AtomicBool>,
+    pub(super) abnormal_debug_flag: AtomicBool,
+}
+fn num(value: Option<&Value>) -> f64 {
+    value.map(crate::js_number::number).unwrap_or(f64::NAN)
+}
+fn jsmax(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else {
+        a.max(b)
+    }
+}
+fn list(value: Option<&Value>) -> Vec<Value> {
+    match value {
+        Some(Value::Array(values)) => values.clone(),
+        Some(value) => vec![value.clone()],
+        None => vec![],
+    }
+}
+fn parsed_ids(value: Option<&Value>) -> Vec<u32> {
+    list(value)
+        .iter()
+        .map(|value| crate::js_number::parse_int(&js_string(value), None))
+        .filter(|number| !number.is_nan())
+        .map(|number| number as u32)
+        .collect()
+}
+fn js_string(value: &Value) -> String {
+    match value {
+        Value::String(value) => value.clone(),
+        Value::Number(value) => crate::js_number::display(value.as_f64().unwrap_or(f64::NAN)),
+        Value::Null => "null".into(),
+        value => value.to_string(),
+    }
+}
+impl Engine {
+    pub fn new(
+        root: &Path,
+        config: Value,
+        runtime: Runtime,
+        owner: Owner,
+        clock: Millis,
+        model: Arc<Model>,
+        library: Arc<Library>,
+        chat: Arc<Chat>,
+        services: &Services,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            state: Mutex::new(State {
+                skill_keys: Default::default(),
+                file: None,
+                pending_restore: None,
+                definition: None,
+                input: None,
+                running: false,
+                enabled: true,
+                compiled: false,
+                reloading: false,
+                debug: false,
+                abnormal_debug: false,
+                generation: 0,
+                timers: HashSet::new(),
+                physical_repeaters: HashMap::new(),
+                cooldowns: HashMap::new(),
+                last_cast: Arc::new(AtomicU32::new(0)),
+                emulated: HashMap::new(),
+                last_time: None,
+                last_speed: None,
+                repeater_enabled: !crate::settings::truthy(&config["repeaterStartSuspended"]),
+                repeater_flag: Arc::new(AtomicBool::new(
+                    !crate::settings::truthy(&config["repeaterStartSuspended"]),
+                )),
+                repeater_gen: Arc::new(AtomicU64::new(0)),
+                uses_independent_repeat: false,
+                hook_observes_chat: false,
+            }),
+            root: root.to_owned(),
+            config,
+            runtime,
+            owner,
+            clock,
+            model,
+            library,
+            chat,
+            prefix: services
+                .labels
+                .get("macro-maker")
+                .filter(|s| !s.is_empty())
+                .cloned()
+                .unwrap_or_else(|| "Macro-Maker".into()),
+            pid: services
+                .client
+                .as_ref()
+                .map(|client| client.game_pid)
+                .unwrap_or(0),
+            factory: services
+                .client
+                .as_ref()
+                .and_then(|client| client.input.clone())
+                .unwrap_or_else(|| Arc::new(input::NativeFactory)),
+            wake: services.wake.clone(),
+            game: services.game.clone(),
+            chat_open: Arc::new(AtomicBool::new(false)),
+            abnormal_debug_flag: AtomicBool::new(false),
+        })
+    }
+    fn message(&self, dispatch: &mut Dispatch, message: &str) -> Result<()> {
+        self.chat.message(dispatch, Some(&self.prefix), message)
+    }
+    pub fn stop(&self, reset: bool) {
+        let (input, timers) = {
+            let mut state = self.state.lock().unwrap();
+            state.generation = state.generation.wrapping_add(1);
+            state.running = false;
+            state.skill_keys = Default::default();
+            state.repeater_flag.store(false, Ordering::Release);
+            state.repeater_gen.fetch_add(1, Ordering::AcqRel);
+            state.uses_independent_repeat = false;
+            state.physical_repeaters.clear();
+            if reset {
+                self.chat_open.store(false, Ordering::Release);
+                state.definition = None;
+                state.cooldowns.clear();
+                state.emulated.clear();
+                state.last_cast = Arc::new(AtomicU32::new(0));
+            }
+            let timers = state.timers.drain().collect::<Vec<_>>();
+            (state.input.take(), timers)
+        };
+        for timer in timers {
+            self.runtime.clone().cancel_timer(timer);
+        }
+        if let Some(input) = input {
+            input.close();
+        }
+    }
+    fn start_input(&self) -> Result<()> {
+        let (needs, toggle) = {
+            let state = self.state.lock().unwrap();
+            if state.reloading || state.running || !state.enabled {
+                return Ok(());
+            }
+            let Some(definition) = &state.definition else {
+                return Ok(());
+            };
+            (
+                definition.use_input
+                    || !definition.repeaters.is_empty()
+                    || !definition.hotkeys.is_empty()
+                    || crate::settings::truthy(&self.config["repeaterOnlyInCombat"]),
+                definition.toggle.clone(),
+            )
+        };
+        let combat_only = crate::settings::truthy(&self.config["repeaterOnlyInCombat"]);
+        let input = if needs {
+            let input = self.factory.open(self.pid, self.wake.clone())?;
+            if self.toggle_key_active() {
+                input.set_global_control(toggle);
+            }
+            Some(input)
+        } else {
+            None
+        };
+        let mut state = self.state.lock().unwrap();
+        if !state.enabled || state.reloading {
+            drop(state);
+            if let Some(input) = input {
+                input.close();
+            }
+            return Ok(());
+        }
+        state.hook_observes_chat = input.as_ref().is_some_and(|input| input.observe_chat(self.chat_open.clone()));
+        state.input = input;
+        state.running = true;
+        state.repeater_enabled = if combat_only {
+            self.model.me.in_combat()
+        } else {
+            !crate::settings::truthy(&self.config["repeaterStartSuspended"])
+        };
+        state
+            .repeater_flag
+            .store(state.repeater_enabled, Ordering::Release);
+        state.repeater_gen.fetch_add(1, Ordering::AcqRel);
+        Ok(())
+    }
+    fn select(&self) -> Option<String> {
+        let me = self.model.me.snapshot();
+        let name = me["name"].as_str()?;
+        let server = self.model.me.server_id.lock().unwrap().clone();
+        let server = js_string(&server);
+        let class = match me["class"].as_str()? {
+            "warrior" => "Warrior",
+            "lancer" => "Lancer",
+            "slayer" => "Slayer",
+            "berserker" => "Berserker",
+            "sorcerer" => "Sorcerer",
+            "archer" => "Archer",
+            "priest" => "Priest",
+            "elementalist" => "Mystic",
+            "soulless" => "Reaper",
+            "engineer" => "Gunner",
+            "fighter" => "Brawler",
+            "assassin" => "Ninja",
+            "glaiver" => "Valkyrie",
+            _ => return None,
+        };
+        for file in [
+            format!("{name}-{server}.json"),
+            format!("{name}.json"),
+            format!("{class}.json"),
+        ] {
+            if Path::new(&file).components().count() == 1
+                && self.root.join("macros").join(&file).is_file()
+            {
+                return Some(format!("macros/{file}"));
+            }
+        }
+        None
+    }
+    pub fn load(self: &Arc<Self>, file: Option<String>) -> Result<()> {
+        self.stop(false);
+        let Some(file) = file.or_else(|| self.select()) else {
+            let mut state = self.state.lock().unwrap();
+            state.file = None;
+            state.definition = None;
+            return Ok(());
+        };
+        anyhow::ensure!(
+            Path::new(&file)
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_))),
+            "Macro path must stay inside its module"
+        );
+        let value: Value = serde_json::from_slice(&std::fs::read(self.root.join(&file))?)?;
+        {
+            let mut state = self.state.lock().unwrap();
+            state.file = Some(file);
+            state.definition = None;
+        }
+        let macros = crate::settings::truthy(&value["enabled"]);
+        let repeater = self.config["repeaterEnabled"] != false;
+        if !macros && !repeater {
+            return Ok(());
+        }
+        let mut definition = Definition::compile_with_actions(value, macros)?;
+        if !macros && definition.repeaters.is_empty() {
+            return Ok(());
+        }
+        // The master switch only controls held keys. Scripted keyRepeat actions are independent.
+        if !repeater {
+            definition.repeaters.clear();
+        }
+        let definition = Arc::new(definition);
+        {
+            let mut state = self.state.lock().unwrap();
+            state.definition = Some(definition);
+            state.compiled = true;
+        }
+        self.start_input()
+    }
+    fn timer(
+        self: &Arc<Self>,
+        delay: f64,
+        interval: Option<u64>,
+        callback: impl Fn(&Arc<Self>, &mut Dispatch, u64) -> Result<()> + Send + Sync + 'static,
+    ) -> Result<u64> {
+        let generation = self.state.lock().unwrap().generation;
+        let weak = Arc::downgrade(self);
+        let slot = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let token = slot.clone();
+        let timer = self.runtime.clone().timer(
+            &self.owner,
+            crate::js_number::timeout(delay),
+            interval,
+            move |_, dispatch, _| {
+                if let Some(engine) = weak.upgrade() {
+                    let id = token.load(Ordering::Acquire);
+                    if interval.is_none() {
+                        engine.state.lock().unwrap().timers.remove(&id);
+                    }
+                    let allowed = {
+                        let state = engine.state.lock().unwrap();
+                        state.generation == generation && state.enabled && state.running
+                    };
+                    if allowed {
+                        callback(&engine, dispatch, id)?;
+                    }
+                }
+                Ok(())
+            },
+        )?;
+        slot.store(timer, Ordering::Release);
+        self.state.lock().unwrap().timers.insert(timer);
+        Ok(timer)
+    }
+    fn defer(
+        self: &Arc<Self>,
+        callback: impl Fn(&Arc<Self>, &mut Dispatch, u64) -> Result<()> + Send + Sync + 'static,
+    ) -> Result<u64> {
+        let generation = self.state.lock().unwrap().generation;
+        let weak = Arc::downgrade(self);
+        let slot = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let token = slot.clone();
+        let timer = self
+            .runtime
+            .clone()
+            .defer(&self.owner, move |_, dispatch, _| {
+                if let Some(engine) = weak.upgrade() {
+                    let id = token.load(Ordering::Acquire);
+                    engine.state.lock().unwrap().timers.remove(&id);
+                    let allowed = {
+                        let state = engine.state.lock().unwrap();
+                        state.generation == generation && state.enabled && state.running
+                    };
+                    if allowed {
+                        callback(&engine, dispatch, id)?;
+                    }
+                }
+                Ok(())
+            })?;
+        slot.store(timer, Ordering::Release);
+        self.state.lock().unwrap().timers.insert(timer);
+        Ok(timer)
+    }
+    pub fn error(&self, error: anyhow::Error) {
+        self.runtime.record_error(format!("Macro Maker: {error:#}"));
+    }
+    fn cancel(&self, timer: u64) {
+        self.state.lock().unwrap().timers.remove(&timer);
+        self.runtime.clone().cancel_timer(timer);
+    }
+    fn tap(self: &Arc<Self>, binding: Binding, hold: Value) -> Result<()> {
+        let input = self.state.lock().unwrap().input.clone();
+        let Some(input) = input else { return Ok(()) };
+        if crate::settings::truthy(&hold) {
+            input.send(&binding, Gesture::Down)?;
+            let release = binding.clone();
+            self.timer(num(Some(&hold)), None, move |engine, _, _| {
+                if let Some(input) = engine.state.lock().unwrap().input.clone() {
+                    input.send(&release, Gesture::Up)?;
+                }
+                Ok(())
+            })?;
+        } else {
+            input.send(&binding, Gesture::Tap)?;
+        }
+        Ok(())
+    }
+    fn repeat(
+        self: &Arc<Self>,
+        binding: Binding,
+        duration: Value,
+        interval: Value,
+        stop: Option<(u32, Arc<AtomicU32>)>,
+        keep_alive: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    ) -> Result<()> {
+        if !crate::settings::truthy(&duration) || !crate::settings::truthy(&interval) {
+            return Ok(());
+        }
+        let input = self.state.lock().unwrap().input.clone();
+        if let Some(input) = input {
+            let runtime = self.runtime.clone();
+            if input.start_repeat(input::RepeatRequest {
+                binding: binding.clone(),
+                duration: std::time::Duration::from_millis(crate::js_number::timeout(num(Some(&duration)))),
+                interval: std::time::Duration::from_millis(crate::js_number::timeout(num(Some(&interval))).max(1)),
+                stop_on_cast: stop.clone(),
+                keep_alive: keep_alive.clone(),
+                pause: None,
+                on_error: Arc::new(move |error| runtime.record_error(format!("Macro Maker: {error}"))),
+            })? { return Ok(()); }
+        }
+        let timeout = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let end = timeout.clone();
+        let repeated = binding.clone();
+        let condition = stop.clone();
+        let alive_timer = keep_alive.clone();
+        let timer = self.timer(
+            num(Some(&interval)),
+            Some(crate::js_number::timeout(num(Some(&interval)))),
+            move |engine, _, timer| {
+                if condition
+                    .as_ref()
+                    .is_some_and(|(skill, last)| last.load(Ordering::Acquire) != *skill)
+                    || alive_timer.as_ref().is_some_and(|check| !check())
+                {
+                    engine.cancel(timer);
+                    engine.cancel(end.load(Ordering::Acquire));
+                    return Ok(());
+                }
+                engine.tap(repeated.clone(), Value::Null)
+            },
+        )?;
+        let immediate = binding;
+        self.defer(move |engine, _, _| {
+            if stop
+                .as_ref()
+                .is_none_or(|(skill, last)| last.load(Ordering::Acquire) == *skill)
+                && keep_alive.as_ref().is_none_or(|check| check())
+            {
+                engine.tap(immediate.clone(), Value::Null)?;
+            }
+            Ok(())
+        })?;
+        let finish = self.timer(num(Some(&duration)), None, move |engine, _, _| {
+            engine.cancel(timer);
+            Ok(())
+        })?;
+        timeout.store(finish, Ordering::Release);
+        Ok(())
+    }
+    fn action(
+        self: &Arc<Self>,
+        action: &Value,
+        trigger: Option<&Value>,
+        trigger_key: Option<u16>,
+    ) -> Result<()> {
+        let aspd = self.library.player_number("aspd");
+        let divisor = if action["fixedDelay"] == true {
+            1.0
+        } else {
+            jsmax(
+                aspd,
+                trigger
+                    .map(|trigger| num(trigger.get("speed")))
+                    .unwrap_or(0.0),
+            )
+        };
+        let delay = if crate::settings::truthy(&action["delay"]) {
+            num(action.get("delay"))
+        } else {
+            0.0
+        } / divisor;
+        let now = (self.clock)();
+        let state = self.state.lock().unwrap();
+        for (key, require) in [
+            ("enableIfSkillCooldown", true),
+            ("disableIfSkillCooldown", false),
+        ] {
+            if !crate::settings::truthy(&action[key]) {
+                continue;
+            }
+            for skill in parsed_ids(action.get(key)) {
+                let active = state
+                    .cooldowns
+                    .get(&skill)
+                    .is_some_and(|(start, cooldown)| {
+                        (now as f64 - *start as f64) < *cooldown - delay
+                    });
+                if active != require {
+                    return Ok(());
+                }
+            }
+        }
+        for (key, require) in [
+            ("enableIfAbnormality", true),
+            ("disableIfAbnormality", false),
+        ] {
+            if !crate::settings::truthy(&action[key]) {
+                continue;
+            }
+            for id in parsed_ids(action.get(key)) {
+                let remaining = self
+                    .model
+                    .me
+                    .abnormality(id)
+                    .map(|(_, remaining)| remaining as f64);
+                if require {
+                    if remaining.is_none_or(|remaining| remaining < delay) {
+                        return Ok(());
+                    }
+                } else if remaining.is_some_and(|remaining| remaining >= delay) {
+                    return Ok(());
+                }
+            }
+        }
+        if let Some(combat) = action["inCombat"].as_bool() {
+            if combat != self.model.me.in_combat() {
+                return Ok(());
+            }
+        }
+        if let Some(trigger) = trigger {
+            let sub = num(trigger["skill"].get("id")) % 100.0;
+            let subs: Vec<_> = list(action.get("skillSubId"))
+                .iter()
+                .filter(|value| !crate::js_number::number(value).is_nan())
+                .map(|value| crate::js_number::parse_int(&js_string(value), None))
+                .collect();
+            if !subs.is_empty() && !subs.contains(&sub) {
+                return Ok(());
+            }
+        }
+        let definition = state
+            .definition
+            .clone()
+            .context("Macro definition is unavailable")?;
+        let last = state.last_cast.clone();
+        drop(state);
+        let Some(binding) = definition.key_for(action)? else {
+            return Ok(());
+        };
+        let action = action.clone();
+        let kind = action["action"]
+            .as_str()
+            .context("Macro action type is missing")?
+            .to_lowercase();
+        let stop = crate::settings::truthy(&action["stopOnNextCast"]).then(|| {
+            let base = trigger.map_or_else(
+                || last.load(Ordering::Acquire),
+                |event| (num(event["skill"].get("id")) / 10000.0).floor() as u32,
+            );
+            (base, last)
+        });
+        let keep_alive = if crate::settings::truthy(&action["stopOnRelease"]) {
+            let key_code = trigger_key.unwrap_or(binding.key.code);
+            let input = self.state.lock().unwrap().input.clone();
+            let model = self.model.clone();
+            let required = parsed_ids(action.get("enableIfAbnormality"));
+            let forbidden = parsed_ids(action.get("disableIfAbnormality"));
+            let required_combat = action["inCombat"].as_bool();
+            Some(Arc::new(move || {
+                let Some(input) = &input else {
+                    return false;
+                };
+                input.physical_down(key_code)
+                    && input.focused()
+                    && required_combat.is_none_or(|want| model.me.in_combat() == want)
+                    && required
+                        .iter()
+                        .all(|&id| model.me.abnormality(id).is_some_and(|(_, rem)| rem > 0))
+                    && forbidden
+                        .iter()
+                        .all(|&id| model.me.abnormality(id).is_none_or(|(_, rem)| rem == 0))
+            }) as Arc<dyn Fn() -> bool + Send + Sync>)
+        } else {
+            None
+        };
+        match kind.as_str() {
+            "keytap" => {
+                self.timer(delay, None, move |engine, _, _| {
+                    if stop.as_ref().is_some_and(|(base, last)| last.load(Ordering::Acquire) != *base) {
+                        return Ok(());
+                    }
+                    engine.tap(binding.clone(), action["holdDuration"].clone())
+                })?;
+            }
+            "keyrepeat" => {
+                if keep_alive.is_some()
+                    && (!crate::settings::truthy(&action["delay"]) || delay <= 0.0)
+                {
+                    self.repeat(
+                        binding,
+                        action["duration"].clone(),
+                        action["interval"].clone(),
+                        stop,
+                        keep_alive,
+                    )?;
+                } else {
+                    self.timer(delay, None, move |engine, _, _| {
+                        engine.repeat(
+                            binding.clone(),
+                            action["duration"].clone(),
+                            action["interval"].clone(),
+                            stop.clone(),
+                            keep_alive.clone(),
+                        )
+                    })?;
+                }
+            }
+            _ => self
+                .chat
+                .log(&format!("Unknown action {}", js_string(&action["action"]))),
+        }
+        Ok(())
+    }
+    pub fn stage(
+        self: &Arc<Self>,
+        dispatch: &mut Dispatch,
+        event: Value,
+        fake: bool,
+    ) -> Result<()> {
+        if !event["gameId"]
+            .as_u64()
+            .is_some_and(|id| self.model.me.is(id))
+        {
+            return Ok(());
+        }
+        let skill = num(event["skill"].get("id")) as u32;
+        let actions = {
+            let mut state = self.state.lock().unwrap();
+            if let Some(chosen) = state.emulated.get(&skill) {
+                if *chosen != fake {
+                    return Ok(());
+                }
+            } else {
+                state.emulated.insert(skill, fake);
+            }
+            if state.debug && event["stage"] == 0 {
+                let elapsed = state
+                    .last_time
+                    .zip(state.last_speed)
+                    .map(|(time, speed)| (((self.clock)() as f64 - time as f64) * speed).ceil())
+                    .unwrap_or(f64::NAN);
+                let message = format!(
+                    "skillId: {} subId: {} ({}ms)",
+                    skill / 10000,
+                    skill % 100,
+                    crate::js_number::display(elapsed)
+                );
+                state.last_time = Some((self.clock)());
+                state.last_speed = Some(jsmax(
+                    self.library.player_number("aspd"),
+                    num(event.get("speed")),
+                ));
+                drop(state);
+                self.message(dispatch, &message)?;
+                state = self.state.lock().unwrap();
+            }
+            if !state.enabled || !state.running || event["stage"] != 0 {
+                return Ok(());
+            }
+            state.last_cast.store(skill / 10000, Ordering::Release);
+            state
+                .definition
+                .as_ref()
+                .and_then(|definition| definition.skills.get(&(skill / 10000).to_string()).cloned())
+                .unwrap_or_default()
+        };
+        for action in actions {
+            self.action(&action, Some(&event), None)?;
+        }
+        Ok(())
+    }
+    pub(super) fn is_me(&self, id: u64) -> bool {
+        self.model.me.is(id)
+    }
+    pub fn cooldown_values(&self, skill_id: u32, cooldown: f64) {
+        self.state
+            .lock()
+            .unwrap()
+            .cooldowns
+            .insert(skill_id / 10000, ((self.clock)(), cooldown));
+    }
+    pub fn cooldown(&self, event: &Value) {
+        let skill = num(event["skill"].get("id")) as u32;
+        self.cooldown_values(skill, num(event.get("cooldown")));
+    }
+    pub fn abnormal(&self, dispatch: &mut Dispatch, event: &Value) -> Result<()> {
+        if !self.state.lock().unwrap().abnormal_debug
+            || !event["target"]
+                .as_u64()
+                .is_some_and(|id| self.model.me.is(id))
+        {
+            return Ok(());
+        }
+        let id = event["id"].as_u64().unwrap_or(0) as u32;
+        if let Some((abnormality, _)) = self.model.me.abnormality(id) {
+            let data = self.model.me.data.get("abnormalities", u64::from(id));
+            if let Some(data) = data {
+                let data = data.lock().unwrap();
+                self.message(
+                    dispatch,
+                    &format!(
+                        "{} (ID: {} duration: {})",
+                        data["name"]
+                            .as_str()
+                            .filter(|name| !name.is_empty())
+                            .unwrap_or("Unnamed"),
+                        abnormality.id,
+                        data.get("time")
+                            .map(js_string)
+                            .unwrap_or_else(|| "undefined".into())
+                    ),
+                )?;
+            }
+        }
+        Ok(())
+    }
+    pub fn combat(&self, enabled: bool) {
+        let mut state = self.state.lock().unwrap();
+        if state.running {
+            state.repeater_enabled = enabled;
+            state.repeater_flag.store(enabled, Ordering::Release);
+            if !enabled {
+                state.repeater_gen.fetch_add(1, Ordering::AcqRel);
+            }
+        }
+    }
+    fn toggle_key_active(&self) -> bool {
+        self.config["repeaterEnabled"] != false
+            && self.config["toggleRepeaterKeyEnabled"] != false
+            && !crate::settings::truthy(&self.config["repeaterOnlyInCombat"])
+    }
+    fn input_event(self: &Arc<Self>, event: &Event) -> Result<()> {
+        let (actions, repeaters) = {
+            let mut state = self.state.lock().unwrap();
+            if !state.enabled || !state.running {
+                return Ok(());
+            }
+            let definition = state
+                .definition
+                .clone()
+                .context("Missing active macro definition")?;
+            if !state.hook_observes_chat {
+                input::observe_chat_key(&self.chat_open, event);
+            }
+            if event.down && self.toggle_key_active() && definition.toggle.matches(event)
+            {
+                if event.repeat {
+                    return Ok(());
+                }
+                state.repeater_enabled = !state.repeater_enabled;
+                state
+                    .repeater_flag
+                    .store(state.repeater_enabled, Ordering::Release);
+                if !state.repeater_enabled {
+                    state.repeater_gen.fetch_add(1, Ordering::AcqRel);
+                }
+                let cancelled = if !state.repeater_enabled {
+                    state
+                        .physical_repeaters
+                        .drain()
+                        .map(|(_, timer)| timer)
+                        .collect::<Vec<_>>()
+                } else {
+                    vec![]
+                };
+                for timer in &cancelled {
+                    state.timers.remove(timer);
+                }
+                drop(state);
+                for timer in cancelled {
+                    self.runtime.clone().cancel_timer(timer);
+                }
+                return Ok(());
+            }
+            if !event.focused || !event.down {
+                return Ok(());
+            }
+            let actions = definition
+                .bindings
+                .iter()
+                .filter(|(_, binding)| binding.matches(event))
+                .flat_map(|(name, _)| definition.hotkeys.get(name).cloned().unwrap_or_default())
+                .collect::<Vec<_>>();
+            let repeaters = if state.repeater_enabled {
+                definition
+                    .repeaters
+                    .iter()
+                    .filter(|binding| {
+                        binding.matches(event)
+                            && !state
+                                .physical_repeaters
+                                .contains_key(&binding.source_name())
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>()
+            } else {
+                vec![]
+            };
+            (actions, repeaters)
+        };
+        for action in actions {
+            if event.repeat && crate::settings::truthy(&action["stopOnRelease"]) {
+                continue;
+            }
+            self.action(&action, None, Some(event.code))?;
+        }
+        for binding in repeaters {
+            let (input, flag, gen_counter, expected_gen, independent) = {
+                let state = self.state.lock().unwrap();
+                (
+                    state.input.clone(),
+                    state.repeater_flag.clone(),
+                    state.repeater_gen.clone(),
+                    state.repeater_gen.load(Ordering::Acquire),
+                    state.uses_independent_repeat,
+                )
+            };
+            if event.repeat && independent {
+                continue;
+            }
+            if let Some(input) = input {
+                if !event.repeat {
+                    let check_input = input.clone();
+                    let worker_generation = gen_counter.clone();
+                    let key_code = binding.key.code;
+                    let runtime = self.runtime.clone();
+                    if input.start_repeat(input::RepeatRequest {
+                        binding: binding.clone(),
+                        duration: std::time::Duration::from_secs(3600),
+                        interval: std::time::Duration::from_millis(1),
+                        stop_on_cast: None,
+                        pause: Some(self.chat_open.clone()),
+                        keep_alive: Some(Arc::new(move || {
+                            flag.load(Ordering::Acquire)
+                                && worker_generation.load(Ordering::Acquire) == expected_gen
+                                && check_input.physical_down(key_code)
+                                && check_input.focused()
+                        })),
+                        on_error: Arc::new(move |error| {
+                            runtime.record_error(format!("Macro Maker: {error}"))
+                        }),
+                    })? {
+                        self.state.lock().unwrap().uses_independent_repeat = true;
+                        continue;
+                    }
+                }
+            }
+            let key = binding.source_name();
+            let repeated = binding.clone();
+            let name = key.clone();
+            let timer = self.timer(1.0, Some(1), move |engine, _, timer| {
+                let input = engine.state.lock().unwrap().input.clone();
+                let Some(input) = input else {
+                    engine.cancel(timer);
+                    return Ok(());
+                };
+                if gen_counter.load(Ordering::Acquire) != expected_gen
+                    || !engine.state.lock().unwrap().repeater_enabled
+                    || !input.physical_down(repeated.key.code)
+                    || !input.focused()
+                {
+                    engine.cancel(timer);
+                    engine
+                        .state
+                        .lock()
+                        .unwrap()
+                        .physical_repeaters
+                        .remove(&name);
+                    return Ok(());
+                }
+                if !engine.chat_open.load(Ordering::Acquire) {
+                    input.send(&repeated, Gesture::Tap)?;
+                }
+                Ok(())
+            })?;
+            self.state
+                .lock()
+                .unwrap()
+                .physical_repeaters
+                .insert(key, timer);
+            let input = self.state.lock().unwrap().input.clone();
+            if let Some(input) = input.filter(|_| !self.chat_open.load(Ordering::Acquire)) {
+                input.send(&binding, Gesture::Tap)?;
+            }
+        }
+        Ok(())
+    }
+    pub fn poll(self: &Arc<Self>, dispatch: &mut Dispatch) -> Result<()> {
+        let input = self.state.lock().unwrap().input.clone();
+        if let Some(input) = input {
+            let events = input.poll_timed();
+            if events.is_empty() {
+                return Ok(());
+            }
+            let listening = self.runtime.has_listeners(super::skill_keys::EVENT);
+            let focused = listening && input.focused();
+            for (at, event) in events {
+                let key = {
+                    let mut state = self.state.lock().unwrap();
+                    let active = focused && state.running && state.enabled;
+                    let State {
+                        definition,
+                        skill_keys,
+                        ..
+                    } = &mut *state;
+                    skill_keys.observe(definition.as_deref(), &event, at, active)
+                };
+                if let Some(key) = key {
+                    self.runtime
+                        .clone()
+                        .emit(dispatch, super::skill_keys::EVENT, &key);
+                }
+                self.input_event(&event)?;
+            }
+        }
+        Ok(())
+    }
+    pub fn command(self: &Arc<Self>, dispatch: &mut Dispatch, args: &[String]) -> Result<()> {
+        if args
+            .first()
+            .is_some_and(|value| value.eq_ignore_ascii_case("debug"))
+        {
+            let kind = args.get(1);
+            if kind.is_none_or(String::is_empty) {
+                let enabled = {
+                    let mut state = self.state.lock().unwrap();
+                    state.debug = !state.debug;
+                    state.debug
+                };
+                self.message(
+                    dispatch,
+                    &format!(
+                        "Debug mode is now {}abled.",
+                        if enabled { "en" } else { "dis" }
+                    ),
+                )?;
+            } else if kind.is_some_and(|kind| kind.eq_ignore_ascii_case("abnormal")) {
+                let enabled = {
+                    let mut state = self.state.lock().unwrap();
+                    state.abnormal_debug = !state.abnormal_debug;
+                    state.abnormal_debug
+                };
+                self.abnormal_debug_flag.store(enabled, Ordering::Release);
+                self.message(
+                    dispatch,
+                    &format!(
+                        "Abnormal debug is now {}abled.",
+                        if enabled { "en" } else { "dis" }
+                    ),
+                )?;
+            } else {
+                self.message(dispatch, &format!("Unknown debug type {}.", kind.unwrap()))?;
+            }
+        } else {
+            let enabled = {
+                let mut state = self.state.lock().unwrap();
+                state.enabled = !state.enabled;
+                state.enabled
+            };
+            if enabled {
+                if self.state.lock().unwrap().compiled {
+                    self.start_input()?;
+                } else {
+                    self.load(None)?;
+                }
+            } else {
+                self.stop(false);
+            }
+            self.message(
+                dispatch,
+                &format!(
+                    "Macros are now {}abled.",
+                    if enabled { "en" } else { "dis" }
+                ),
+            )?;
+        }
+        Ok(())
+    }
+    pub fn before_reload(&self, dispatch: &mut Dispatch) -> Result<()> {
+        self.state.lock().unwrap().reloading = true;
+        self.message(
+            dispatch,
+            "Reloading and recompiling macros. Please wait until it's finished reloading.",
+        )
+    }
+    pub fn save_state(&self) -> Value {
+        json!({"macroFile":self.state.lock().unwrap().file})
+    }
+    pub fn restore_state(&self, value: Value) {
+        self.state.lock().unwrap().pending_restore = value["macroFile"].as_str().map(str::to_owned);
+    }
+    pub fn after_reload(self: &Arc<Self>, dispatch: &mut Dispatch) -> Result<()> {
+        let file = self.state.lock().unwrap().pending_restore.take();
+        let message = if self.load(file).is_ok() {
+            "Finished reloading."
+        } else {
+            "Failed to compile macro while reloading."
+        };
+        let weak = Arc::downgrade(self);
+        self.runtime
+            .clone()
+            .timer(&self.owner, 0, None, move |_, dispatch, _| {
+                if let Some(engine) = weak.upgrade() {
+                    engine.message(dispatch, message)?;
+                }
+                Ok(())
+            })?;
+        let _ = dispatch;
+        Ok(())
+    }
+    pub fn initial_load(self: &Arc<Self>) -> Result<()> {
+        if self.game.snapshot().state == crate::game::State::Ingame
+            && self.state.lock().unwrap().file.is_none()
+        {
+            self.load(None)?;
+        }
+        Ok(())
+    }
+}

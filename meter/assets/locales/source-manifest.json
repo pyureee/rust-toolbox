@@ -1,0 +1,42 @@
+[
+  {
+    "source_sha256": "bc52a59d90e6d47997f52f7309e90e2fb8230fa4054b50bda972da573f4b3b8c",
+    "locale": "en",
+    "strings": 254
+  },
+  {
+    "source_sha256": "7e986d98ccf6a79780960b9c1bfe6ce7ff39c8b881035cfc7b6b7990fc788214",
+    "locale": "fr",
+    "strings": 180
+  },
+  {
+    "source_sha256": "20fd83284cb4c6a8be6b85c0c9b8f348222288a2d061e3eac5813c4465af5b55",
+    "locale": "ja",
+    "strings": 188
+  },
+  {
+    "source_sha256": "b3384128cf4f59479c51446fc1fd0e7a96eaafe0ca549f74408832a3c342c27a",
+    "locale": "ko",
+    "strings": 140
+  },
+  {
+    "source_sha256": "bf3787d7034f8dc06056bc62e6a61605f177ae4c67cfee2fae0a54c6d4b777de",
+    "locale": "pt",
+    "strings": 39
+  },
+  {
+    "source_sha256": "205601544e0497c28ff8309f05b3528b5b64dde9e2c02c3a5ba554a35630c243",
+    "locale": "ru",
+    "strings": 234
+  },
+  {
+    "source_sha256": "f3c93e7fcdb076571d9d6efd24d967ae856adc54d0f14d737bf5c26330cbe948",
+    "locale": "zh-CN",
+    "strings": 158
+  },
+  {
+    "source_sha256": "5419b08561e03d91608301edb3ba28b9ee1bad66934ef863292f5c2f20f2a74e",
+    "locale": "zh-TW",
+    "strings": 169
+  }
+]

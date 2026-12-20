@@ -1,0 +1,287 @@
+use super::*;
+use crate::{client_data::ClientData, query::Broker, runtime::Scope};
+use std::{
+    sync::atomic::{AtomicU64, Ordering},
+    time::Instant,
+};
+use toolbox_core::{PaddingTable, ProtocolCatalog};
+
+struct Sandbox {
+    dispatch: Dispatch,
+    actor: Arc<Ngsp>,
+    time: Arc<AtomicU64>,
+    _directory: tempfile::TempDir,
+}
+
+impl Sandbox {
+    fn new() -> Option<Self> {
+        let folder = tempfile::tempdir().unwrap();
+        let profile = crate::test_env::release_dir()?;
+        let catalog = ProtocolCatalog::load(&profile.join("data"), "pc", 100).unwrap();
+        let mut dispatch = Dispatch::new(
+            Arc::new(catalog),
+            Arc::new(PaddingTable::default()),
+            376012,
+            100,
+            2,
+            "pc",
+            false,
+        );
+        let mut runtime = Runtime::default();
+        let time = Arc::new(AtomicU64::new(1000));
+        let wall = time.clone();
+        let clock: Millis = Arc::new(move || wall.load(Ordering::Relaxed));
+        runtime.set_clock(clock.clone());
+        let core = runtime.load("ngsp-test-core", Scope::Network(1)).unwrap();
+        let owner = runtime.load("ngsp_100", Scope::Network(1)).unwrap();
+        let game =
+            GameState::install(&mut runtime, &core, &mut dispatch, Arc::new(Instant::now)).unwrap();
+        let library = Library::install(&mut runtime, &core, &mut dispatch, clock.clone()).unwrap();
+        let request = Arc::new(Mutex::new(Value::Null));
+        let sent = request.clone();
+        let broker = Broker::new(
+            Arc::new(move |_, _, payload| {
+                *sent.lock().unwrap() = payload;
+                Ok(())
+            }),
+            clock.clone(),
+        );
+        let data = ClientData::start(1, 100, broker.clone()).unwrap();
+        for rows in [
+            json!([
+                {"attributes":{"id":10101,"class":"warrior","race":"human","gender":"male"}},
+                {"attributes":{"id":10102,"class":"lancer","race":"human","gender":"male"}}
+            ]),
+            json!([]),
+            json!([]),
+            json!([]),
+            json!([]),
+            json!([]),
+            json!([]),
+        ] {
+            let id = request.lock().unwrap()["id"].clone();
+            broker
+                .receive(1, json!({"id":id,"success":true,"data":rows}))
+                .unwrap();
+            data.poll().unwrap();
+        }
+        let model =
+            Model::install(data, &mut runtime, &core, &mut dispatch, clock.clone()).unwrap();
+        for feature in ["me.abnormalities", "inventory", "glyphs", "talents"] {
+            model.initialize(&mut dispatch, feature).unwrap();
+        }
+        let ping = crate::ping::Ping::prediction_fixture(
+            library.clone(),
+            runtime.clone(),
+            core,
+            clock.clone(),
+            50.0,
+            10.0,
+        );
+        let chat = Chat::install(
+            &mut runtime,
+            &mut dispatch,
+            Settings::load(&folder.path().join("command.json"), "command").unwrap(),
+            "eme",
+            "live",
+        )
+        .unwrap();
+        let actor = Arc::new(Ngsp {
+            rules: Rules::load().unwrap(),
+            game,
+            library,
+            model,
+            ping,
+            settings: Settings::load(&folder.path().join("ngsp.json"), "ngsp_100").unwrap(),
+            session: Mutex::new(Session::default()),
+            owner,
+            runtime: runtime.clone(),
+            clock,
+        });
+        actor
+            .install_hooks(&mut runtime, &mut dispatch, chat)
+            .unwrap();
+        let mut sandbox = Self {
+            dispatch,
+            actor,
+            time,
+            _directory: folder,
+        };
+        sandbox.packet(
+            "S_LOGIN",
+            14,
+            json!({"gameId":111, "templateId":10101,"alive":true,"name":"Fixture"}),
+            false,
+        );
+        sandbox.packet(
+            "S_SPAWN_ME",
+            3,
+            json!({"gameId":111,"alive":true,"loc":{"x":500,"y":600,"z":700}}),
+            false,
+        );
+        sandbox.actor.library.seed_guide_reference(
+            json!({
+                "gameId":111,"templateId":10101,"job":0,"alive":true,
+                "inven":{"weapon":true},"attackSpeed":120,"attackSpeedBonus":30,"stamina":100
+            }),
+            json!({"gameId":222}),
+        );
+        sandbox.dispatch.emitted_packets.clear();
+        Some(sandbox)
+    }
+
+    fn packet(
+        &mut self,
+        name: &str,
+        version: u32,
+        data: Value,
+        fake: bool,
+    ) -> (Vec<u8>, Option<Vec<u8>>) {
+        let event = crate::packet::event(&mut self.dispatch, name, version, &data).unwrap();
+        let input = self
+            .dispatch
+            .write_packet_bytes(name, Some(version), &event)
+            .unwrap();
+        let output = self
+            .dispatch
+            .handle(input.clone(), name.starts_with("S_"), fake)
+            .unwrap();
+        assert!(
+            self.actor.runtime.errors().is_empty(),
+            "{:?}",
+            self.actor.runtime.errors()
+        );
+        assert!(
+            self.dispatch.hook_errors.is_empty(),
+            "{:?}",
+            self.dispatch.hook_errors
+        );
+        (input, output)
+    }
+
+    fn start(&mut self, fake: bool) {
+        let (sent, forwarded) = self.packet(
+            "C_START_SKILL",
+            7,
+            json!({
+                "skill":10100, "loc":{"x":500,"y":600,"z":700}, "w":0
+            }),
+            fake,
+        );
+        assert_eq!(forwarded, Some(sent));
+    }
+
+    fn received(&mut self, name: &str, version: u32) -> Packet {
+        let packets = std::mem::take(&mut self.dispatch.emitted_packets);
+        assert!(packets.iter().all(|packet| !packet.outgoing));
+        let opcode = self.dispatch.opcode_for_name(name).unwrap();
+        let mut matching = packets.into_iter().filter(|packet| packet.opcode == opcode);
+        let emitted = matching.next().expect("Expected NGSP client packet");
+        assert!(matching.next().is_none());
+        self.dispatch
+            .parse_packet(name, Some(version), &emitted.data)
+            .unwrap()
+    }
+
+    fn stage(&mut self, id: u32, stage: u32, skill: u32) -> (Vec<u8>, Option<Vec<u8>>) {
+        self.packet(
+            STAGE.0,
+            STAGE.1,
+            json!({
+                "skill":skill, "gameId":111, "templateId":10101, "id":id, "stage":stage,
+                "loc":{"x":500,"y":600,"z":700}, "dest":{"x":0,"y":0,"z":0}, "w":0,
+                "speed":1.25, "projectileSpeed":1.25, "effectScale":1.0, "animSeq":[]
+            }),
+            false,
+        )
+    }
+}
+
+#[test]
+fn authoritative_stage_is_paired_and_its_end_reason_and_position_are_preserved() {
+    let Some(mut sandbox) = Sandbox::new() else { return; };
+    sandbox.start(true);
+    assert!(sandbox.dispatch.emitted_packets.is_empty());
+    sandbox.start(false);
+    let predicted = sandbox.received(STAGE.0, STAGE.1);
+    assert_eq!(integer(&predicted, "id"), Some(u64::from(FIRST_LOCAL_ID)));
+    assert_eq!(integer(&predicted, "stage"), Some(0));
+    assert_eq!(predicted["speed"], F::Float(1.25));
+
+    assert!(sandbox.stage(42, 0, 10100).1.is_none());
+    let (_, next_stage) = sandbox.stage(42, 1, 10100);
+    let forwarded = sandbox
+        .dispatch
+        .parse_packet(STAGE.0, Some(STAGE.1), &next_stage.unwrap())
+        .unwrap();
+    assert_eq!(integer(&forwarded, "id"), Some(u64::from(FIRST_LOCAL_ID)));
+    assert_eq!(integer(&forwarded, "stage"), Some(1));
+    sandbox.start(false);
+    assert!(sandbox.dispatch.emitted_packets.is_empty());
+
+    let end = json!({"id":42,"gameId":111,"templateId":10101,"type":29,"skill":10100,
+        "loc":{"x":550,"y":650,"z":750},"w":0});
+    let (_, bytes) = sandbox.packet(END.0, END.1, end, false);
+    let forwarded = sandbox
+        .dispatch
+        .parse_packet(END.0, Some(END.1), &bytes.unwrap())
+        .unwrap();
+    assert_eq!(integer(&forwarded, "id"), Some(u64::from(FIRST_LOCAL_ID)));
+    assert_eq!(integer(&forwarded, "type"), Some(29));
+    assert_eq!(forwarded["loc"], F::Vec3(Vec3::new(550.0, 650.0, 750.0)));
+    assert!(sandbox.actor.session.lock().unwrap().pending.is_none());
+}
+
+#[test]
+fn mismatched_and_rejected_predictions_end_locally_and_their_server_packets_pass() {
+    let Some(mut sandbox) = Sandbox::new() else { return; };
+    sandbox.start(false);
+    sandbox.received(STAGE.0, STAGE.1);
+    let (packet, output) = sandbox.packet(
+        "S_CANNOT_START_SKILL",
+        4,
+        json!({
+            "skill":{"type":0,"id":10100}
+        }),
+        false,
+    );
+    assert_eq!(output, Some(packet));
+    assert_eq!(integer(&sandbox.received(END.0, END.1), "type"), Some(6));
+    sandbox.start(false);
+    sandbox.received(STAGE.0, STAGE.1);
+    let (packet, output) = sandbox.stage(43, 0, 10101);
+    assert_eq!(output, Some(packet));
+    assert_eq!(integer(&sandbox.received(END.0, END.1), "type"), Some(6));
+}
+
+#[test]
+fn cooldown_display_and_timeout_keep_the_server_cooldown_as_the_prediction_gate() {
+    let Some(mut sandbox) = Sandbox::new() else { return; };
+    let (_, packet) = sandbox.packet(
+        "S_START_COOLTIME_SKILL",
+        3,
+        json!({"skill":10100,"cooldown":100}),
+        false,
+    );
+    let packet = sandbox
+        .dispatch
+        .parse_packet("S_START_COOLTIME_SKILL", Some(3), &packet.unwrap())
+        .unwrap();
+    assert_eq!(integer(&packet, "cooldown"), Some(50));
+    sandbox.time.store(1060, Ordering::Relaxed);
+    sandbox.start(false);
+    assert!(sandbox.dispatch.emitted_packets.is_empty());
+    sandbox.time.store(1100, Ordering::Relaxed);
+    sandbox.start(false);
+    sandbox.received(STAGE.0, STAGE.1);
+    sandbox.time.store(1500, Ordering::Relaxed);
+    sandbox
+        .actor
+        .runtime
+        .clone()
+        .advance(&mut sandbox.dispatch, 1500)
+        .unwrap();
+    assert_eq!(integer(&sandbox.received(END.0, END.1), "type"), Some(6));
+    let (packet, output) = sandbox.stage(50, 0, 10100);
+    assert_eq!(output, Some(packet));
+}

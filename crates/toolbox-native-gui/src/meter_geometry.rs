@@ -1,0 +1,221 @@
+//! One atomic move/resize outside render, on a monitor chosen only at startup
+//! or after a user move. All coordinates here are physical desktop pixels.
+use crate::overlay_geometry::{Anchor, Rect};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use windows_sys::Win32::{
+    Foundation::{HWND, RECT},
+    Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST},
+    UI::WindowsAndMessaging::*,
+};
+#[derive(Default)]
+pub struct Geometry {
+    anchor: Option<Anchor>,
+    monitor: isize,
+    moving: bool,
+    queued: Option<Rect>,
+    save_user_position: bool,
+}
+pub struct Update {
+    pub user_moved: bool,
+    pub changed: bool,
+    pub moving: bool,
+}
+fn handle(window: &gpui::Window) -> Option<HWND> {
+    let RawWindowHandle::Win32(raw) = HasWindowHandle::window_handle(window).ok()?.as_raw() else {
+        return None;
+    };
+    Some(raw.hwnd.get() as _)
+}
+pub fn is_moving(window: &gpui::Window) -> bool {
+    let Some(hwnd) = handle(window) else {
+        return false;
+    };
+    let mut info: GUITHREADINFO = unsafe { std::mem::zeroed() };
+    info.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
+    unsafe {
+        let thread = GetWindowThreadProcessId(hwnd, std::ptr::null_mut());
+        thread != 0 && GetGUIThreadInfo(thread, &mut info) != 0 && info.hwndMoveSize == hwnd
+    }
+}
+fn read_rect(rect: RECT) -> Rect {
+    Rect {
+        x: rect.left,
+        y: rect.top,
+        width: rect.right - rect.left,
+        height: rect.bottom - rect.top,
+    }
+}
+fn queue_rect(hwnd: HWND, rect: Rect, executor: &gpui::ForegroundExecutor) {
+    let hwnd = hwnd as isize;
+    // Windows sends WM_SIZE synchronously. Queue this outside the borrowed GPUI
+    // view/app so its resize callback can update the viewport before painting.
+    executor
+        .spawn(async move {
+            unsafe {
+                let hwnd = hwnd as HWND;
+                let mut process = 0;
+                GetWindowThreadProcessId(hwnd, &mut process);
+                if IsWindow(hwnd) != 0
+                    && process == windows_sys::Win32::System::Threading::GetCurrentProcessId()
+                {
+                    SetWindowPos(
+                        hwnd,
+                        std::ptr::null_mut(),
+                        rect.x,
+                        rect.y,
+                        rect.width,
+                        rect.height,
+                        SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER,
+                    );
+                }
+            }
+        })
+        .detach();
+}
+impl Geometry {
+    #[cfg(feature = "ui-verify")]
+    pub fn review_at_edge(
+        &mut self,
+        window: &gpui::Window,
+        desired: (f32, f32),
+        executor: &gpui::ForegroundExecutor,
+    ) -> anyhow::Result<()> {
+        let hwnd = handle(window).ok_or_else(|| anyhow::anyhow!("Missing review window"))?;
+        unsafe {
+            let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            let mut info: MONITORINFO = std::mem::zeroed();
+            info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            anyhow::ensure!(
+                GetMonitorInfoW(monitor, &mut info) != 0,
+                "Missing review monitor"
+            );
+            let w = (desired.0 * window.scale_factor()).round() as i32;
+            let h = (desired.1 * window.scale_factor()).round() as i32;
+            queue_rect(
+                hwnd,
+                Rect {
+                    x: info.rcWork.right - w - 8,
+                    y: info.rcWork.bottom - h - 8,
+                    width: w,
+                    height: h,
+                },
+                executor,
+            );
+        }
+        *self = Self::default();
+        Ok(())
+    }
+    #[cfg(feature = "ui-verify")]
+    pub fn review_bounds(&self, window: &gpui::Window) -> anyhow::Result<(Rect, Rect)> {
+        let hwnd = handle(window).ok_or_else(|| anyhow::anyhow!("Missing review window"))?;
+        let mut rect: RECT = unsafe { std::mem::zeroed() };
+        anyhow::ensure!(
+            unsafe { GetWindowRect(hwnd, &mut rect) } != 0,
+            "Reading review bounds failed"
+        );
+        let mut client: RECT = unsafe { std::mem::zeroed() };
+        anyhow::ensure!(
+            unsafe { GetClientRect(hwnd, &mut client) } != 0,
+            "Reading review client bounds failed"
+        );
+        let viewport = window.viewport_size();
+        let dpi = window.scale_factor();
+        anyhow::ensure!(
+            (f32::from(viewport.width) * dpi - (client.right - client.left) as f32).abs() < 1.1
+                && (f32::from(viewport.height) * dpi - (client.bottom - client.top) as f32).abs()
+                    < 1.1,
+            "Native window and GPUI viewport are out of sync"
+        );
+        Ok((
+            read_rect(rect),
+            self.anchor
+                .ok_or_else(|| anyhow::anyhow!("Unplaced overlay"))?
+                .work,
+        ))
+    }
+    pub fn note_move(&mut self) {
+        self.moving = true;
+    }
+    pub fn tick(
+        &mut self,
+        window: &gpui::Window,
+        desired: (f32, f32),
+        snap: bool,
+        scale: f32,
+        executor: &gpui::ForegroundExecutor,
+    ) -> Update {
+        let mut update = Update {
+            user_moved: false,
+            changed: false,
+            moving: false,
+        };
+        let Some(hwnd) = handle(window) else {
+            return update;
+        };
+        if is_moving(window) {
+            self.moving = true;
+            update.moving = true;
+            return update;
+        }
+        if desired.0 <= 0. || desired.1 <= 0. {
+            return update;
+        }
+        unsafe {
+            let mut outer: RECT = std::mem::zeroed();
+            let mut client: RECT = std::mem::zeroed();
+            if GetWindowRect(hwnd, &mut outer) == 0 || GetClientRect(hwnd, &mut client) == 0 {
+                return update;
+            }
+            let actual = read_rect(outer);
+            let user_moved = self.moving;
+            if user_moved {
+                self.save_user_position = true;
+            }
+            if self.anchor.is_none() || user_moved {
+                self.monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) as isize;
+            }
+            let mut info: MONITORINFO = std::mem::zeroed();
+            info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            if GetMonitorInfoW(self.monitor as _, &mut info) == 0 {
+                self.monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) as isize;
+                if GetMonitorInfoW(self.monitor as _, &mut info) == 0 {
+                    return update;
+                }
+                self.anchor = None;
+            }
+            let work = read_rect(info.rcWork);
+            let dpi = window.scale_factor();
+            if self.anchor.is_none() || user_moved {
+                self.anchor = Some(Anchor::new(
+                    actual,
+                    work,
+                    if snap {
+                        (40. * scale.max(0.5) * dpi).round() as i32
+                    } else {
+                        0
+                    },
+                ));
+            }
+            let anchor = self.anchor.as_mut().unwrap();
+            anchor.work = work;
+            let margin_x = actual.width - (client.right - client.left);
+            let margin_y = actual.height - (client.bottom - client.top);
+            let target = anchor.fit(
+                (desired.0 * dpi).round() as i32 + margin_x,
+                (desired.1 * dpi).round() as i32 + margin_y,
+            );
+            if target != actual {
+                if self.queued != Some(target) {
+                    queue_rect(hwnd, target, executor);
+                    self.queued = Some(target);
+                    update.changed = true;
+                }
+            } else {
+                self.queued = None;
+                update.user_moved = std::mem::take(&mut self.save_user_position);
+            }
+            self.moving = false;
+        }
+        update
+    }
+}

@@ -1,0 +1,2375 @@
+mod support;
+use serde_json::{json, Value};
+use std::{
+    collections::BTreeMap,
+    fs,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
+};
+use toolbox_core::{FieldValue, PaddingTable, ProtocolCatalog, ProxyConnection};
+use toolbox_native::{
+    camera::CameraStore,
+    profile::{Module, Profile},
+    session::ModSession,
+    transport::ConnectionHandler,
+};
+
+fn decode_hex(text: &str) -> Vec<u8> {
+    (0..text.len())
+        .step_by(2)
+        .map(|index| u8::from_str_radix(&text[index..index + 2], 16).unwrap())
+        .collect()
+}
+fn hex(data: &[u8]) -> String {
+    data.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+fn module(id: &str) -> Module {
+    Module {
+        id: id.into(),
+        enabled: true,
+        implementation: "native-fixture".into(),
+        source_hash: String::new(),
+        settings_hash: String::new(),
+        dependencies: vec![],
+        conflicts: vec![],
+        reason: "Fixture".into(),
+        command_prefix: String::new(),
+        reloadable: matches!(id, "afker" | "macro-maker" | "auto-wine"),
+    }
+}
+fn session(root: &std::path::Path, id: &str, time: Arc<AtomicU64>) -> Option<ModSession> {
+    session_input(root, id, time, None)
+}
+fn session_input(
+    root: &std::path::Path,
+    id: &str,
+    time: Arc<AtomicU64>,
+    input: Option<Arc<dyn toolbox_native::input::Factory>>,
+) -> Option<ModSession> {
+    session_input_settings(root, id, time, input, None)
+}
+fn session_input_settings(
+    root: &std::path::Path,
+    id: &str,
+    time: Arc<AtomicU64>,
+    input: Option<Arc<dyn toolbox_native::input::Factory>>,
+    bank: Option<Arc<toolbox_native::settings::Bank>>,
+) -> Option<ModSession> {
+    fs::create_dir_all(root.join("modules/command")).unwrap();
+    fs::write(root.join("modules/command/config.json"),serde_json::to_vec(&json!({"version":3,"data":{"silent_mode":false,"login_message":false,"private_channel_name":"Toolbox","public_enable":true,"hide_module_names":false}})).unwrap()).unwrap();
+    fs::create_dir_all(root.join(format!("modules/{id}"))).unwrap();
+    let (filename, settings) = match id {
+        "macro-maker" => (
+            "config.json",
+            json!({"enabled":true,"repeaterStartSuspended":true,"repeaterOnlyInCombat":false}),
+        ),
+        "fps-utils" => (
+            "config.json",
+            json!({"version":19,"data":toolbox_native::fps::settings::defaults()}),
+        ),
+        "translate-chat" => (
+            "config.json",
+            json!({"version":2,"data":{"enabled":true,"sourceLang":"auto","targetLang":"de","sendMode":false,"sendLang":"de"}}),
+        ),
+        "dynamic-day" => (
+            "settings.json",
+            json!({"version":3,"data":{"timeType":"static","staticTime":"day","updateTryDelay":1800000,"delayAtSpawn":3000,"transitionTime":5}}),
+        ),
+        "afker" => (
+            "config.json",
+            json!({"version":81.3,"data":{"enabled":true,"logs":false}}),
+        ),
+        "tera-guide" => ("config.json",json!({"version":1.19,"data":{"enabled":true,"language":"en","stream":false,"lNotice":false,"gNotice":false,"spawnObject":true,"speech":{"enabled":false,"rate":2,"volume":100,"gender":"female"},"cc":["</font><font color=\"#ffff00\">"],"debug":{"all":false,"chat":false},"dungeons":{"2105":{"name":"Draakon Arena","verbose":true,"spawnObject":true}}}})),
+        "auto-pet" => (
+            "config.json",
+            json!({"version":2,"data":{"enabled":true,"petFood":[{"id":100,"name":"Food","cd":2}],"feedWhenBelow":90,"servantsList":{"1_10":{"id":"123","dbid":"456","name":"Pet"}},"characters":{}}}),
+        ),
+        "auto-vanguard" => (
+            "config.json",
+            json!({"version":4,"data":{"enabled":true,"exclude":{}}}),
+        ),
+        "auto-banker" => (
+            "config.json",
+            json!({"version":3,"data":{"enabled":true,"blacklist":{},"delay":150}}),
+        ),
+        "instant-everything" => (
+            "config.json",
+            json!({"version":1,"data":{"enchant":true,"upgrade":true,"soulbind":true,"merge":true,"dismantle":true}}),
+        ),
+        "justspamf" => ("config.json", json!({"version":4,"data":{"enabled":true}})),
+        "no-more-motes" => (
+            "settings.json",
+            json!({"version":1,"data":{"enabled":true,"mysticMode":false}}),
+        ),
+        "auto-cutscene" => ("config.json", json!({"enable":true})),
+        "salt-remover" => ("config.json", json!({"enabled":true})),
+        "lotus-cycle" => (
+            "config.json",
+            serde_json::from_str(include_str!("../assets/lotus-cycle/default-config.json")).unwrap(),
+        ),
+        _ => ("config.json", json!({})),
+    };
+    let path = root.join(format!("modules/{id}/{filename}"));
+    if !matches!(id, "macro-maker" | "dynamic-day") || !path.is_file() {
+        fs::write(path, serde_json::to_vec(&settings).unwrap()).unwrap();
+    }
+    let source = toolbox_native::test_env::reference_dir()?;
+    if id == "macro-maker" {
+        let data = toolbox_native::test_env::docs_json("native-macro-reference.json")?;
+        fs::create_dir_all(root.join("modules/macro-maker/macros")).unwrap();
+        fs::write(
+            root.join("modules/macro-maker/macros/Warrior.json"),
+            serde_json::to_vec(&data["definition"]).unwrap(),
+        )
+        .unwrap();
+    }
+    if id == "battle-notify" {
+        let data = toolbox_native::test_env::docs_json("native-battle-reference.json")?;
+        fs::create_dir_all(root.join("modules/battle-notify/config")).unwrap();
+        for (name, value) in data["configs"].as_object().unwrap() {
+            fs::write(
+                root.join("modules/battle-notify/config")
+                    .join(format!("{name}.json")),
+                serde_json::to_vec(value).unwrap(),
+            )
+            .unwrap();
+        }
+    }
+    if id == "fps-utils" {
+        let directory = root.join("modules/fps-utils/lib/data");
+        fs::create_dir_all(&directory).unwrap();
+        for file in fs::read_dir(source.join("mods/fps-utils-master/lib/data")).unwrap() {
+            let file = file.unwrap();
+            if file
+                .path()
+                .extension()
+                .is_some_and(|extension| extension == "json")
+            {
+                fs::copy(file.path(), directory.join(file.file_name())).unwrap();
+            }
+        }
+    }
+    if id == "translate-chat" {
+        let data = root.join("modules/translate-chat/lib/language-detector/data");
+        fs::create_dir_all(&data).unwrap();
+        for name in ["lang.json", "unicode_blocks.json"] {
+            fs::copy(
+                source
+                    .join("mods/translate-chat/lib/language-detector/data")
+                    .join(name),
+                data.join(name),
+            )
+            .unwrap();
+        }
+    }
+    if id == "ping" {
+        fs::copy(
+            source.join("mods/ping/config.json"),
+            root.join("modules/ping/config.json"),
+        )
+        .unwrap();
+    }
+    if id == "dynamic-day" {
+        fs::create_dir_all(root.join("modules/dynamic-day/data")).unwrap();
+        fs::copy(
+            source.join("mods/dynamic-day/data/aero.json"),
+            root.join("modules/dynamic-day/data/aero.json"),
+        )
+        .unwrap();
+    }
+    if id == "auto-loot" {
+        let text = fs::read_to_string(source.join("mods/auto-loot/config.js")).unwrap();
+        let data = toolbox_native::const_data::object(&text).unwrap();
+        fs::write(
+            root.join("modules/auto-loot/config.json"),
+            serde_json::to_vec(&data).unwrap(),
+        )
+        .unwrap();
+    }
+    if id == "auto-banker" {
+        fs::create_dir_all(root.join("modules/auto-banker/defs")).unwrap();
+        for name in ["C_PUT_WARE_ITEM.3.def", "S_VIEW_WARE_EX.2.def"] {
+            fs::copy(
+                source.join("mods/auto-banker-master/defs").join(name),
+                root.join("modules/auto-banker/defs").join(name),
+            )
+            .unwrap();
+        }
+    }
+    if id == "auto-pot" {
+        for name in ["config.json", "hp.json", "mp.json"] {
+            fs::copy(
+                source.join("mods/auto-pot").join(name),
+                root.join("modules/auto-pot").join(name),
+            )
+            .unwrap();
+        }
+    }
+    if id == "auto-pet" {
+        fs::create_dir_all(root.join("modules/auto-pet/defs")).unwrap();
+        for name in [
+            "C_REQUEST_SPAWN_SERVANT.1.def",
+            "C_REQUEST_SPAWN_SERVANT.2.def",
+            "C_START_SERVANT_ACTIVE_SKILL.1.def",
+            "C_START_SERVANT_ACTIVE_SKILL.2.def",
+            "S_START_COOLTIME_SERVANT_SKILL.1.def",
+            "S_UPDATE_SERVANT_INFO.1.def",
+        ] {
+            fs::copy(
+                source.join("mods/auto-pet/defs").join(name),
+                root.join("modules/auto-pet/defs").join(name),
+            )
+            .unwrap();
+        }
+    }
+    if id == "friendlist-fix" {
+        for name in ["S_FRIEND_LIST.99.def", "S_UPDATE_FRIEND_INFO.99.def"] {
+            fs::copy(
+                source.join("mods/friendlist-fix-main").join(name),
+                root.join("modules/friendlist-fix").join(name),
+            )
+            .unwrap();
+        }
+    }
+    let catalog = Arc::new(ProtocolCatalog::load(&source.join("data"), "pc", 100).unwrap());
+    let padding = Arc::new(
+        PaddingTable::load_from_file(
+            &source
+                .join("node_modules/tera-network-proxy/lib/connection/integrity/data/padding.json"),
+        )
+        .unwrap(),
+    );
+    let mut connection = ProxyConnection::new(catalog, padding, 376012, 100, 2, "pc", true);
+    connection.dispatch.set_sysmsg_map(BTreeMap::from([
+        ("SMT_ITEM_USED".into(), 123),
+        ("SMT_OTHER".into(), 124),
+    ]));
+    connection.state = 2;
+    let camera = CameraStore::load(&root.join("camera-control.json")).unwrap();
+    let needs_model = matches!(
+        id,
+        "translate-chat"
+            | "battle-notify"
+            | "macro-maker"
+            | "bugfix"
+            | "dynamic-day"
+            | "backstabs-manager"
+            | "nomoreinventorylag-master"
+            | "no-more-delayed-buffs"
+            | "barsetrum.js"
+            | "auto-vanguard"
+            | "auto-loot"
+            | "auto-banker"
+            | "instant-everything"
+            | "auto-pot"
+            | "auto-wine"
+            | "lotus-cycle"
+            | "card-fusion"
+            | "tera-guide"
+            | "generic-box-opener-item-user"
+            | "auto-pet"
+            | "auto-negotiate"
+            | "yarm"
+    );
+    let mut modules = vec![module("command"), module(id)];
+    if id == "dynamic-day" && bank.is_some() {
+        modules[1].enabled = false;
+    }
+    if id=="tera-guide" {
+        modules[1].dependencies=vec!["tera-guide-core".into()];
+        let mut core=module("tera-guide-core");core.dependencies=vec!["library".into()];
+        modules.push(core);modules.push(module("library"));
+    }
+    if matches!(id, "ping" | "macro-maker") {
+        modules.push(module("library"));
+    }
+    let services = if needs_model {
+        modules.push(module("tera-game-state"));
+        let requests = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let sent = requests.clone();
+        let holder: Arc<std::sync::Mutex<Option<std::sync::Weak<toolbox_native::query::Broker>>>> =
+            Arc::new(std::sync::Mutex::new(None));
+        let weak = holder.clone();
+        let broker = toolbox_native::query::Broker::new(
+            Arc::new(move |client, _, payload| {
+                if payload["query"]
+                    .as_str()
+                    .is_some_and(|query| query.starts_with("/SkillData/"))
+                {
+                    if let Some(broker) = weak
+                        .lock()
+                        .unwrap()
+                        .as_ref()
+                        .and_then(std::sync::Weak::upgrade)
+                    {
+                        broker.receive(client,json!({"id":payload["id"],"success":true,"data":[{"attributes":{"id":123,"type":"CatchBack"}},{"attributes":{"id":320100,"type":"catchback"}},{"attributes":{"id":124,"type":"other"}}]}))?;
+                    }
+                } else {
+                    sent.lock().unwrap().push(payload);
+                }
+                Ok(())
+            }),
+            Arc::new(|| 0),
+        );
+        *holder.lock().unwrap() = Some(Arc::downgrade(&broker));
+        let data = toolbox_native::client_data::ClientData::start(1, 100, broker.clone()).unwrap();
+        let class = if id == "barsetrum.js" {
+            "assassin"
+        } else {
+            "warrior"
+        };
+        let mut users = vec![json!({"attributes":{"id":10101,"class":class,"race":"human","gender":"male"}}),json!({"attributes":{"id":10102,"class":"berserker","race":"human","gender":"male"}})];
+        if id == "auto-wine" {
+            for (index, class) in ["warrior","berserker","glaiver","lancer","archer","slayer","fighter","sorcerer","soulless","engineer","assassin","elementalist","priest","unknown"].into_iter().enumerate() {
+                users.push(json!({"attributes":{"id":12000+index,"class":class,"race":"human","gender":"male"}}));
+            }
+        }
+        let answers = [
+            json!(users),
+            json!([]),
+            json!([{"attributes":{"id":13,"channelType":"dungeon"}},{"attributes":{"id":90,"channelType":"battleField"}}]),
+            if id=="card-fusion" { json!([301001,301002,301003,301004,341034,301005,301006].map(|id|json!({"attributes":{"id":id,"combatItemType":"COLLECTION_CARD","rareGrade":if id==301005{0}else{2}}}))) } else { json!([]) },
+            json!([]),
+            json!([{"attributes":{"id":300,"name":"Test Buff","time":100},"children":[]}]),
+            json!([]),
+        ];
+        for (index, answer) in answers.into_iter().enumerate() {
+            let query = requests.lock().unwrap()[index].clone();
+            broker
+                .receive(1, json!({"id":query["id"],"success":true,"data":answer}))
+                .unwrap();
+            data.poll().unwrap();
+        }
+        Some(toolbox_native::session::ClientServices {
+            logger: None,
+            game_pid: 0,
+            input,
+            translation: Some(Arc::new(support::TranslationFactory)),
+            external: None,
+            client_id: 1,
+            server_id: json!(1),
+            server_name: "Tera Europe MT".into(),
+            language: "eur".into(),
+            queries: broker.clone(),
+            data: Some(data),
+            settings: bank.unwrap_or_else(|| toolbox_native::settings::Bank::new(root)),
+            random: Arc::new(|| 0.5),
+        })
+    } else {
+        None
+    };
+    let config = Profile {
+        format_version: 2,
+        interface_listen: "127.0.0.1:0".parse().unwrap(),
+        protocol_version: 376012,
+        major_patch_version: 100,
+        minor_patch_version: 2,
+        platform: "pc".into(),
+        camera_enabled: false,
+        modules,
+        camera_settings: "camera-control.json".into(),
+        check_integrity: true,
+    };
+    let elapsed = time.clone();
+    let wall_time = time.clone();
+    let clock: toolbox_native::ports::Millis = Arc::new(move || elapsed.load(Ordering::Acquire));
+    let wall: toolbox_native::ports::Millis =
+        Arc::new(move || 1700000000000 + wall_time.load(Ordering::Acquire));
+    if let Some(services) = services {
+        Some(ModSession::with_clock_services(
+            root,
+            &config,
+            connection,
+            camera,
+            Arc::new(|_| Ok(())),
+            "eme",
+            "live",
+            clock,
+            wall,
+            services,
+        )
+        .unwrap())
+    } else {
+        Some(ModSession::with_clock(
+            root,
+            &config,
+            connection,
+            camera,
+            Arc::new(|_| Ok(())),
+            "eme",
+            "live",
+            clock,
+            wall,
+        )
+        .unwrap())
+    }
+}
+#[test]
+fn logger_network_scope_drives_capture_commands_requests_and_releases_every_old_generation() {
+    let directory = tempfile::tempdir().unwrap();
+    let time = Arc::new(AtomicU64::new(0));
+    let Some(mut session) = session(directory.path(), "packet-logger", time.clone()) else { return; };
+    let registry = session.logger.clone();
+    let views = registry.snapshot();
+    assert_eq!(views.len(), 1);
+    let id = views[0].id;
+    let dispatch = &mut session.connection().dispatch;
+    let raw = dispatch
+        .write_packet_bytes("S_PING", Some(1), &BTreeMap::new())
+        .unwrap();
+    dispatch.handle(raw, true, false).unwrap();
+    time.store(100, Ordering::Release);
+    session.tick().unwrap();
+    assert_eq!(registry.snapshot()[0].state.packets, ["S_PING"]);
+    assert!(session.execute("logger").unwrap());
+    assert!(registry.snapshot()[0].state.open_requested);
+    let (wake, ready) = std::sync::mpsc::channel();
+    session.set_waker(Arc::new(move || {
+        let _ = wake.send(());
+    }));
+    ready
+        .recv_timeout(std::time::Duration::from_secs(1))
+        .unwrap();
+    let endpoint = registry.clone();
+    let request = std::thread::spawn(move || endpoint.request(id, "pause", Value::Null));
+    ready
+        .recv_timeout(std::time::Duration::from_secs(1))
+        .unwrap();
+    session.before_packet().unwrap();
+    assert_eq!(request.join().unwrap().unwrap(), json!({}));
+    assert!(registry.snapshot()[0].state.paused);
+    let endpoint = registry.clone();
+    let request = std::thread::spawn(move || endpoint.request(id, "pause", Value::Null));
+    ready
+        .recv_timeout(std::time::Duration::from_secs(1))
+        .unwrap();
+    session.execute("toolbox unload packet-logger").unwrap();
+    assert!(request.join().unwrap().is_err());
+    assert!(registry.snapshot().is_empty());
+    assert!(!session.execute("logger").unwrap());
+    session.execute("toolbox load packet-logger").unwrap();
+    let reloaded = registry.snapshot();
+    assert_eq!(reloaded.len(), 1);
+    assert_ne!(reloaded[0].id, id);
+    assert!(!reloaded[0].state.paused);
+    assert!(reloaded[0].state.packets.is_empty());
+    assert!(session.runtime_errors().is_empty());
+    drop(session);
+    assert!(registry.snapshot().is_empty());
+}
+#[test]
+fn battle_notifications_match_source_conditions_targets_and_exact_message_packets() {
+    let Some(reference) =
+        toolbox_native::test_env::docs_json("native-battle-reference.json")
+    else {
+        return;
+    };
+    assert_eq!(reference["runtime"]["electron"], "16.0.2");
+    let temporary = tempfile::tempdir().unwrap();
+    let time = Arc::new(AtomicU64::new(0));
+    let Some(mut session) = session(temporary.path(), "battle-notify", time.clone()) else { return; };
+    let mut logged = 0;
+    for (index, case) in reference["cases"].as_array().unwrap().iter().enumerate() {
+        let forwarded = if let Some(name) = case["name"].as_str() {
+            session
+                .connection()
+                .dispatch
+                .handle(
+                    decode_hex(case["input"].as_str().unwrap()),
+                    name.starts_with('S'),
+                    case["fake"].as_bool().unwrap(),
+                )
+                .unwrap()
+                .map(|packet| json!(hex(&packet)))
+                .unwrap_or(Value::Null)
+        } else {
+            time.store(case["time"].as_u64().unwrap(), Ordering::Release);
+            Value::Null
+        };
+        session.tick().unwrap();
+        assert!(
+            session.runtime_errors().is_empty(),
+            "Battle case {index}: {:?}",
+            session.runtime_errors()
+        );
+        assert!(
+            session.connection().dispatch.hook_errors.is_empty(),
+            "Battle hooks at {index}: {:?}",
+            session.connection().dispatch.hook_errors
+        );
+        // This oracle instantiates Battle Notify and game state only. Command's
+        // private-channel startup packet is covered by the shared-mod oracle.
+        let join = session
+            .connection()
+            .dispatch
+            .opcode_for_name("S_JOIN_PRIVATE_CHANNEL")
+            .unwrap();
+        let sent: Vec<_> = session
+            .connection()
+            .dispatch
+            .emitted_packets
+            .drain(..)
+            .filter(|packet| packet.opcode != join)
+            .map(|packet| {
+                assert!(!packet.outgoing);
+                hex(&packet.data)
+            })
+            .collect();
+        assert_eq!(forwarded, case["forwarded"], "Battle forwarding at {index}");
+        assert_eq!(
+            json!(sent),
+            case["sent"],
+            "Battle notifications at {index}: {case}"
+        );
+        let logs = session.logs();
+        let expected: Vec<_> = case["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| {
+                value
+                    .as_str()
+                    .unwrap()
+                    .strip_prefix("Error: ")
+                    .unwrap_or(value.as_str().unwrap())
+            })
+            .collect();
+        assert_eq!(logs[logged..], expected, "Battle warnings at {index}");
+        logged = logs.len();
+    }
+}
+#[test]
+fn macro_focus_repeaters_selection_reload_and_teardown_own_all_input_callbacks() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path();
+    fs::create_dir_all(root.join("modules/macro-maker")).unwrap();
+    fs::write(
+        root.join("modules/macro-maker/config.json"),
+        serde_json::to_vec(
+            &json!({"enabled":true,"repeaterStartSuspended":true,"repeaterOnlyInCombat":true}),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let recorder = Arc::new(support::InputRecorder::default());
+    let bank = toolbox_native::settings::Bank::new(root);
+    let Some(mut session) = session_input_settings(
+        root,
+        "macro-maker",
+        recorder.time.clone(),
+        Some(recorder.clone()),
+        Some(bank.clone()),
+    ) else { return; };
+    fn packet(session: &mut ModSession, name: &str, version: u32, value: Value) {
+        let dispatch = &mut session.connection().dispatch;
+        let event = toolbox_native::packet::event(dispatch, name, version, &value).unwrap();
+        let raw = dispatch
+            .write_packet_bytes(name, Some(version), &event)
+            .unwrap();
+        dispatch.handle(raw, name.starts_with('S'), false).unwrap();
+        session.tick().unwrap();
+    }
+    let definition = |key: &str| json!({"enabled":true,"toggleRepeaterKey":"down","hotkeys":{"q":{"enabled":true,"repeater":true,"onPress":{"action":"keyTap","key":key,"holdDuration":20}}},"skills":{}});
+    for (file, key) in [
+        ("Hero-1.json", "1"),
+        ("Hero.json", "2"),
+        ("Warrior.json", "3"),
+    ] {
+        fs::write(
+            root.join("modules/macro-maker/macros").join(file),
+            serde_json::to_vec(&definition(key)).unwrap(),
+        )
+        .unwrap();
+    }
+    packet(
+        &mut session,
+        "S_LOGIN",
+        14,
+        json!({"gameId":111,"templateId":10101,"name":"Hero","alive":true}),
+    );
+    let first = recorder.latest();
+    // With repeaterOnlyInCombat enabled, the manual toggle key cannot turn repeaters on out of combat.
+    first.event("down", true);
+    first.event("down", false);
+    session.tick().unwrap();
+    first.event("q", true);
+    session.tick().unwrap();
+    recorder.time.store(1, Ordering::Release);
+    session.tick().unwrap();
+    assert_eq!(
+        recorder.take(),
+        vec![json!({"time":1,"key":"1","gesture":"down"})],
+        "Suspended repeater still runs normal hotkey actions"
+    );
+    first.event("q", false);
+    session.tick().unwrap();
+    packet(
+        &mut session,
+        "S_USER_STATUS",
+        3,
+        json!({"gameId":111,"status":1}),
+    );
+    // Manual toggle key cannot disable repeaters during combat either.
+    first.event("down", true);
+    first.event("down", false);
+    session.tick().unwrap();
+    first.event("q", true);
+    session.tick().unwrap();
+    assert_eq!(
+        recorder.take(),
+        vec![json!({"time":1,"key":"q","gesture":"tap"})]
+    );
+    recorder.time.store(2, Ordering::Release);
+    session.tick().unwrap();
+    let events = recorder.take();
+    assert!(events.iter().any(|e| e["key"] == "q"));
+    assert!(events.iter().any(|e| e["key"] == "1"));
+    first.focused.store(false, Ordering::Release);
+    recorder.time.store(3, Ordering::Release);
+    session.tick().unwrap();
+    assert!(recorder.take().is_empty());
+    first.event("q", false);
+    session.tick().unwrap();
+    first.focused.store(true, Ordering::Release);
+    // Leave combat before testing a reload out of combat.
+    packet(
+        &mut session,
+        "S_USER_STATUS",
+        3,
+        json!({"gameId":111,"status":0}),
+    );
+    // Saving and waiting does not reload until the settings-close notification.
+    let config_file = root.join("modules/macro-maker/config.json");
+    let mut changed: Value = serde_json::from_slice(&fs::read(&config_file).unwrap()).unwrap();
+    changed["repeaterStartSuspended"] = json!(false);
+    fs::write(&config_file, serde_json::to_vec(&changed).unwrap()).unwrap();
+    session.tick().unwrap();
+    assert!(!first.closed.load(Ordering::Acquire));
+    // Owned delayed key-ups and repeater callbacks are revoked before replacement.
+    bank.request_macro_config_reload();
+    bank.request_macro_config_reload();
+    session.tick().unwrap();
+    assert!(first.closed.load(Ordering::Acquire));
+    let second = recorder.latest();
+    assert!(!Arc::ptr_eq(&first, &second));
+    recorder.time.store(100, Ordering::Release);
+    session.tick().unwrap();
+    assert!(
+        recorder.take().is_empty(),
+        "Old hold/repeater timers survived reload"
+    );
+    second.event("q", true);
+    session.tick().unwrap();
+    recorder.time.store(101, Ordering::Release);
+    session.tick().unwrap();
+    assert_eq!(
+        recorder.take(),
+        vec![json!({"time":101,"key":"1","gesture":"down"})]
+    );
+    session.execute("macro").unwrap();
+    assert!(second.closed.load(Ordering::Acquire));
+    recorder.time.store(200, Ordering::Release);
+    session.tick().unwrap();
+    assert!(recorder.take().is_empty());
+    session.execute("macro").unwrap();
+    assert!(!recorder.latest().closed.load(Ordering::Acquire));
+    packet(&mut session, "S_RETURN_TO_LOBBY", 1, json!({}));
+    assert!(recorder.latest().closed.load(Ordering::Acquire));
+    fs::remove_file(root.join("modules/macro-maker/macros/Hero-1.json")).unwrap();
+    packet(
+        &mut session,
+        "S_LOGIN",
+        14,
+        json!({"gameId":112,"templateId":10101,"name":"Hero","alive":true}),
+    );
+    recorder.latest().event("q", true);
+    session.tick().unwrap();
+    recorder.time.store(201, Ordering::Release);
+    session.tick().unwrap();
+    assert_eq!(
+        recorder.take(),
+        vec![json!({"time":201,"key":"2","gesture":"down"})]
+    );
+    packet(&mut session, "S_RETURN_TO_LOBBY", 1, json!({}));
+    fs::remove_file(root.join("modules/macro-maker/macros/Hero.json")).unwrap();
+    packet(
+        &mut session,
+        "S_LOGIN",
+        14,
+        json!({"gameId":113,"templateId":10101,"name":"Hero","alive":true}),
+    );
+    recorder.latest().event("q", true);
+    session.tick().unwrap();
+    recorder.time.store(202, Ordering::Release);
+    session.tick().unwrap();
+    assert_eq!(
+        recorder.take(),
+        vec![json!({"time":202,"key":"3","gesture":"down"})]
+    );
+    assert!(
+        session.runtime_errors().is_empty(),
+        "{:?}",
+        session.runtime_errors()
+    );
+    assert!(session.connection().dispatch.hook_errors.is_empty());
+    drop(session);
+    assert!(recorder
+        .clients
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|client| client.closed.load(Ordering::Acquire)));
+}
+
+#[test]
+fn macro_windows_toggle_works_during_text_focus_once_per_press_and_stops_held_repeaters() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path();
+    let recorder = Arc::new(support::InputRecorder::default());
+    let Some(mut session) = session_input(
+        root,
+        "macro-maker",
+        recorder.time.clone(),
+        Some(recorder.clone()),
+    ) else { return; };
+    fs::write(root.join("modules/macro-maker/macros/Warrior.json"),serde_json::to_vec(&json!({
+        "enabled":true,"toggleRepeaterKey":"down",
+        "hotkeys":{"q":{"enabled":true,"repeater":true,"onPress":{"action":"keyTap","key":"1"}}},"skills":{}
+    })).unwrap()).unwrap();
+    {
+        let dispatch = &mut session.connection().dispatch;
+        let event = toolbox_native::packet::event(
+            dispatch,
+            "S_LOGIN",
+            14,
+            &json!({"gameId":111,"templateId":10101,"name":"Hero","alive":true}),
+        )
+        .unwrap();
+        let raw = dispatch
+            .write_packet_bytes("S_LOGIN", Some(14), &event)
+            .unwrap();
+        dispatch.handle(raw, true, false).unwrap();
+    }
+    session.tick().unwrap();
+    let input = recorder.latest();
+    assert_eq!(
+        input
+            .global_control
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .key
+            .code,
+        40
+    );
+    // Windows detects the control even if chat/another foreground window
+    // makes the ordinary game-focus guard false. Holding it is only one toggle.
+    input.event("enter", true);
+    input.event("enter", false);
+    input.focused.store(false, Ordering::Release);
+    input.event("down", true);
+    session.tick().unwrap();
+    input.event("down", true);
+    session.tick().unwrap();
+    input.event("down", false);
+    session.tick().unwrap();
+    input.event("q", true);
+    session.tick().unwrap();
+    assert!(
+        recorder.take().is_empty(),
+        "Ordinary macros must not play outside the game"
+    );
+    input.event("q", false);
+    session.tick().unwrap();
+    input.focused.store(true, Ordering::Release);
+    input.event("escape", true);
+    input.event("escape", false);
+    input.event("q", true);
+    session.tick().unwrap();
+    assert!(
+        recorder.take().iter().any(|e| e["key"] == "q"),
+        "Global toggle did not enable the repeater"
+    );
+    // Turn off while q is still physically held. It must stop immediately,
+    // including when the toggle itself begins Windows key autorepeat.
+    input.event("down", true);
+    session.tick().unwrap();
+    input.event("down", true);
+    session.tick().unwrap();
+    recorder.time.store(5, Ordering::Release);
+    session.tick().unwrap();
+    assert!(
+        !recorder.take().iter().any(|e| e["key"] == "q"),
+        "A held repeater survived toggle-off"
+    );
+    input.event("down", false);
+    input.event("q", false);
+    session.tick().unwrap();
+    input.event("q", true);
+    session.tick().unwrap();
+    recorder.time.store(6, Ordering::Release);
+    session.tick().unwrap();
+    let ordinary = recorder.take();
+    assert!(
+        ordinary.iter().any(|e| e["key"] == "1"),
+        "Toggle-off changed normal hotkey actions"
+    );
+    assert!(!ordinary.iter().any(|e| e["key"] == "q"));
+    input.event("q", false);
+    session.tick().unwrap();
+    // Check both control directions from text focus, not just enabling.
+    for expected in [true, false] {
+        input.focused.store(false, Ordering::Release);
+        input.event("down", true);
+        session.tick().unwrap();
+        input.event("down", false);
+        session.tick().unwrap();
+        input.focused.store(true, Ordering::Release);
+        input.event("q", true);
+        session.tick().unwrap();
+        let repeats = recorder.take().iter().any(|e| e["key"] == "q");
+        assert_eq!(
+            repeats, expected,
+            "Control state was lost across text/game focus"
+        );
+        input.event("q", false);
+        session.tick().unwrap();
+    }
+}
+#[test]
+fn macro_actions_match_original_source_without_any_os_input() {
+    let Some(reference) =
+        toolbox_native::test_env::docs_json("native-macro-reference.json")
+    else {
+        return;
+    };
+    assert_eq!(reference["runtime"]["electron"], "16.0.2");
+    let temporary = tempfile::tempdir().unwrap();
+    let recorder = Arc::new(support::InputRecorder::default());
+    let Some(mut session) = session_input(
+        temporary.path(),
+        "macro-maker",
+        recorder.time.clone(),
+        Some(recorder.clone()),
+    ) else { return; };
+    for (index, case) in reference["cases"].as_array().unwrap().iter().enumerate() {
+        let forwarded = match case["kind"].as_str().unwrap() {
+            "packet" => session
+                .connection()
+                .dispatch
+                .handle(
+                    decode_hex(case["input"].as_str().unwrap()),
+                    case["name"].as_str().unwrap().starts_with("S_"),
+                    case["fake"].as_bool().unwrap(),
+                )
+                .unwrap()
+                .map(|packet| json!(hex(&packet)))
+                .unwrap_or(Value::Null),
+            "advance" => {
+                recorder
+                    .time
+                    .store(case["time"].as_u64().unwrap(), Ordering::Release);
+                Value::Null
+            }
+            "hotkey" => {
+                recorder.latest().event(case["key"].as_str().unwrap(), true);
+                Value::Null
+            }
+            kind => panic!("Unknown macro fixture operation {kind}"),
+        };
+        session.tick().unwrap();
+        let sent: Vec<_> = session
+            .connection()
+            .dispatch
+            .emitted_packets
+            .drain(..)
+            .map(|packet| json!({"incoming":!packet.outgoing,"hex":hex(&packet.data)}))
+            .collect();
+        assert!(
+            session.runtime_errors().is_empty(),
+            "Macro case {index}: {:?}",
+            session.runtime_errors()
+        );
+        assert!(
+            session.connection().dispatch.hook_errors.is_empty(),
+            "Macro hooks at {index}: {:?}",
+            session.connection().dispatch.hook_errors
+        );
+        assert_eq!(forwarded, case["forwarded"], "Macro forwarding at {index}");
+        assert_eq!(json!(sent), case["sent"], "Macro messages at {index}");
+        assert_eq!(
+            json!(recorder.take()),
+            case["inputEvents"],
+            "Macro input at {index}: {case}"
+        );
+    }
+    assert_eq!(reference["cases"].as_array().unwrap().last().unwrap()["errors"].as_array().unwrap().len(),1,"Known source delayed callback after disable; native cancels it instead of dereferencing a dead helper");
+    drop(session);
+    assert!(recorder
+        .clients
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|client| client.closed.load(Ordering::Acquire)));
+}
+
+#[test]
+fn berserker_slot_one_repeat_uses_independent_delivery_and_skill_37_cancels_it() {
+    let temporary = tempfile::tempdir().unwrap();
+    let recorder = Arc::new(support::InputRecorder::default());
+    recorder.independent_repeats.store(true, Ordering::Release);
+    let Some(mut session) = session_input(
+        temporary.path(),
+        "macro-maker",
+        recorder.time.clone(),
+        Some(recorder.clone()),
+    ) else { return; };
+    let definition = json!({"enabled":true,"toggleRepeaterKey":"down","hotkeys":{},"skills":{
+        "36":{"enabled":true,"onCast":[{"action":"keyRepeat","key":"1","duration":500,"interval":1,"delay":1,"stopOnNextCast":true}]},
+        "37":{"enabled":true,"onCast":[{"action":"keyRepeat","key":"f12","duration":500,"interval":1,"delay":1,"stopOnNextCast":true}]}
+    }});
+    fs::write(
+        temporary
+            .path()
+            .join("modules/macro-maker/macros/Berserker.json"),
+        serde_json::to_vec(&definition).unwrap(),
+    )
+    .unwrap();
+    fn packet(session: &mut ModSession, name: &str, version: u32, value: Value) {
+        let dispatch = &mut session.connection().dispatch;
+        let event = toolbox_native::packet::event(dispatch, name, version, &value).unwrap();
+        let raw = dispatch
+            .write_packet_bytes(name, Some(version), &event)
+            .unwrap();
+        dispatch.handle(raw, true, false).unwrap();
+        session.tick().unwrap();
+    }
+    packet(
+        &mut session,
+        "S_LOGIN",
+        14,
+        json!({"gameId":111,"templateId":10102,"name":"Hero","alive":true}),
+    );
+    packet(
+        &mut session,
+        "S_ACTION_STAGE",
+        9,
+        json!({"gameId":111,"skill":{"id":360100},"stage":0,"speed":2.6111112}),
+    );
+    recorder.time.store(1, Ordering::Release);
+    session.tick().unwrap();
+    let input = recorder.latest();
+    {
+        let repeats = input.repeats.lock().unwrap();
+        assert_eq!(repeats.len(), 1);
+        assert_eq!(repeats[0].binding.name, "1");
+        assert_eq!(repeats[0].duration, std::time::Duration::from_millis(500));
+        assert_eq!(repeats[0].interval, std::time::Duration::from_millis(1));
+        let (expected, last) = repeats[0].stop_on_cast.as_ref().unwrap();
+        assert_eq!((*expected, last.load(Ordering::Acquire)), (36, 36));
+    }
+    packet(
+        &mut session,
+        "S_ACTION_STAGE",
+        9,
+        json!({"gameId":111,"skill":{"id":370100},"stage":0,"speed":2.6111112}),
+    );
+    recorder.time.store(2, Ordering::Release);
+    session.tick().unwrap();
+    {
+        let repeats = input.repeats.lock().unwrap();
+        assert_eq!(repeats.len(), 2);
+        assert_eq!(
+            repeats[0]
+                .stop_on_cast
+                .as_ref()
+                .unwrap()
+                .1
+                .load(Ordering::Acquire),
+            37
+        );
+        assert_eq!(repeats[1].binding.name, "f12");
+    }
+    assert!(session.runtime_errors().is_empty());
+    drop(session);
+    assert!(input.closed.load(Ordering::Acquire));
+}
+#[test]
+fn berserker_rampage_stop_on_release_spams_only_while_held_during_unleash() {
+    let temporary = tempfile::tempdir().unwrap();
+    let recorder = Arc::new(support::InputRecorder::default());
+    recorder.independent_repeats.store(true, Ordering::Release);
+    let Some(mut session) = session_input(
+        temporary.path(),
+        "macro-maker",
+        recorder.time.clone(),
+        Some(recorder.clone()),
+    ) else { return; };
+    let definition = json!({
+        "enabled": true,
+        "toggleRepeaterKey": "down",
+        "hotkeys": {},
+        "skills": {
+            "3": { "enabled": true, "key": "1", "repeater": false, "onCast": [] },
+            "36": {
+                "enabled": true,
+                "key": "1",
+                "repeater": false,
+                "onPress": [
+                    {
+                        "action": "keyRepeat",
+                        "key": "1",
+                        "duration": 20000,
+                        "interval": 1,
+                        "fixedDelay": true,
+                        "enableIfAbnormality": 401705,
+                        "stopOnRelease": true
+                    }
+                ],
+                "onCast": []
+            }
+        }
+    });
+    fs::write(
+        temporary
+            .path()
+            .join("modules/macro-maker/macros/Berserker.json"),
+        serde_json::to_vec(&definition).unwrap(),
+    )
+    .unwrap();
+    fn packet(session: &mut ModSession, name: &str, version: u32, value: Value) {
+        let dispatch = &mut session.connection().dispatch;
+        let event = toolbox_native::packet::event(dispatch, name, version, &value).unwrap();
+        let raw = dispatch
+            .write_packet_bytes(name, Some(version), &event)
+            .unwrap();
+        dispatch.handle(raw, true, false).unwrap();
+        session.tick().unwrap();
+    }
+    packet(
+        &mut session,
+        "S_LOGIN",
+        14,
+        json!({"gameId": 111, "templateId": 10102, "name": "Hero", "alive": true}),
+    );
+    let input = recorder.latest();
+    // Outside Unleash, holding 1 (Thunderstrike) must not start a repeat job.
+    input.event("1", true);
+    session.tick().unwrap();
+    assert!(input.repeats.lock().unwrap().is_empty());
+    input.event("1", false);
+    session.tick().unwrap();
+
+    // Activate Unleash (401705): pressing 1 starts repeating immediately; OS autorepeat is ignored.
+    packet(
+        &mut session,
+        "S_ABNORMALITY_BEGIN",
+        4,
+        json!({"target": 111, "source": 111, "id": 401705, "duration": 18000, "stacks": 1}),
+    );
+    input.event("1", true);
+    session.tick().unwrap();
+    input.event("1", true);
+    session.tick().unwrap();
+    {
+        let repeats = input.repeats.lock().unwrap();
+        assert_eq!(repeats.len(), 1);
+        assert_eq!(repeats[0].binding.name, "1");
+        assert_eq!(repeats[0].interval, std::time::Duration::from_millis(1));
+        assert!(repeats[0].keep_alive.as_ref().unwrap()());
+    }
+    // Releasing 1 stops the repeat immediately.
+    input.event("1", false);
+    assert!(!input.repeats.lock().unwrap()[0].keep_alive.as_ref().unwrap()());
+    session.tick().unwrap();
+
+    // Pressing 1 again resumes; losing focus or Unleash ending stops it even while held.
+    input.event("1", true);
+    session.tick().unwrap();
+    {
+        let repeats = input.repeats.lock().unwrap();
+        assert_eq!(repeats.len(), 2);
+        assert!(repeats[1].keep_alive.as_ref().unwrap()());
+        input.focused.store(false, Ordering::Release);
+        assert!(!repeats[1].keep_alive.as_ref().unwrap()());
+        input.focused.store(true, Ordering::Release);
+        assert!(repeats[1].keep_alive.as_ref().unwrap()());
+    }
+    packet(
+        &mut session,
+        "S_ABNORMALITY_END",
+        1,
+        json!({"target": 111, "id": 401705}),
+    );
+    assert!(!input.repeats.lock().unwrap()[1].keep_alive.as_ref().unwrap()());
+    input.event("1", false);
+    assert!(session.runtime_errors().is_empty());
+    drop(session);
+    assert!(input.closed.load(Ordering::Acquire));
+}
+#[test]
+fn physical_repeater_uses_independent_worker_and_stops_on_release_or_toggle() {
+    let temporary = tempfile::tempdir().unwrap();
+    let recorder = Arc::new(support::InputRecorder::default());
+    recorder.independent_repeats.store(true, Ordering::Release);
+    let Some(mut session) = session_input(
+        temporary.path(),
+        "macro-maker",
+        recorder.time.clone(),
+        Some(recorder.clone()),
+    ) else { return; };
+    let definition = json!({
+        "enabled": true,
+        "toggleRepeaterKey": "down",
+        "hotkeys": {},
+        "skills": {
+            "34": { "enabled": true, "key": "v", "repeater": true }
+        }
+    });
+    fs::write(
+        temporary
+            .path()
+            .join("modules/macro-maker/macros/Berserker.json"),
+        serde_json::to_vec(&definition).unwrap(),
+    )
+    .unwrap();
+    fn packet(session: &mut ModSession, name: &str, version: u32, value: Value) {
+        let dispatch = &mut session.connection().dispatch;
+        let event = toolbox_native::packet::event(dispatch, name, version, &value).unwrap();
+        let raw = dispatch
+            .write_packet_bytes(name, Some(version), &event)
+            .unwrap();
+        dispatch.handle(raw, true, false).unwrap();
+        session.tick().unwrap();
+    }
+    packet(
+        &mut session,
+        "S_LOGIN",
+        14,
+        json!({"gameId": 111, "templateId": 10102, "name": "Hero", "alive": true}),
+    );
+    let input = recorder.latest();
+    // Repeater starts suspended; pressing v does not start an independent repeat job.
+    input.event("v", true);
+    session.tick().unwrap();
+    assert!(input.repeats.lock().unwrap().is_empty());
+    input.event("v", false);
+    session.tick().unwrap();
+
+    // Toggle repeater ON via down arrow.
+    input.event("down", true);
+    input.event("down", false);
+    session.tick().unwrap();
+
+    // Holding v starts one independent 1ms repeat job; OS autorepeat does not duplicate it.
+    input.event("v", true);
+    session.tick().unwrap();
+    input.event("v", true);
+    session.tick().unwrap();
+    {
+        let repeats = input.repeats.lock().unwrap();
+        assert_eq!(repeats.len(), 1);
+        assert_eq!(repeats[0].binding.name, "v");
+        assert_eq!(repeats[0].interval, std::time::Duration::from_millis(1));
+        assert!(repeats[0].keep_alive.as_ref().unwrap()());
+    }
+    // Releasing v stops it immediately.
+    input.event("v", false);
+    assert!(!input.repeats.lock().unwrap()[0].keep_alive.as_ref().unwrap()());
+    session.tick().unwrap();
+
+    // Toggling repeater OFF while holding v stops it immediately too.
+    input.event("v", true);
+    session.tick().unwrap();
+    assert_eq!(input.repeats.lock().unwrap().len(), 2);
+    assert!(input.repeats.lock().unwrap()[1].keep_alive.as_ref().unwrap()());
+    input.event("down", true);
+    input.event("down", false);
+    session.tick().unwrap();
+    assert!(!input.repeats.lock().unwrap()[1].keep_alive.as_ref().unwrap()());
+    input.event("v", false);
+    assert!(session.runtime_errors().is_empty());
+    drop(session);
+    assert!(input.closed.load(Ordering::Acquire));
+}
+mod dynamic_day {
+    use super::*;
+    use std::time::Duration;
+
+    #[derive(Debug, PartialEq)]
+    enum Output {
+        Aero(bool, f32, String),
+        Chat(String),
+        JoinedChannel,
+    }
+
+    struct Fixture {
+        session: ModSession,
+        time: Arc<AtomicU64>,
+        directory: tempfile::TempDir,
+        bank: Option<Arc<toolbox_native::settings::Bank>>,
+    }
+
+    impl Fixture {
+        fn new(interval: u64, blend: Value) -> Option<Self> {
+            Self::with_desktop_settings(interval, blend, false)
+        }
+        fn with_desktop_settings(interval: u64, blend: Value, desktop: bool) -> Option<Self> {
+            let directory = tempfile::tempdir().unwrap();
+            let settings = directory.path().join("modules/dynamic-day");
+            fs::create_dir_all(&settings).unwrap();
+            let mut initial = json!({"version": 3, "data": {
+                "timeType": "static", "staticTime": "day", "updateTryDelay": interval,
+                "delayAtSpawn": 3000, "transitionTime": blend,
+            }});
+            if !desktop {
+                initial["data"]["enabled"] = json!(true);
+            }
+            fs::write(settings.join("settings.json"), initial.to_string()).unwrap();
+            let time = Arc::new(AtomicU64::new(0));
+            let bank = desktop.then(|| toolbox_native::settings::Bank::new(directory.path()));
+            let session = session_input_settings(directory.path(), "dynamic-day", time.clone(), None, bank.clone())?;
+            assert!(session
+                .active_modules()
+                .iter()
+                .any(|id| id == "dynamic-day"));
+            Some(Self {
+                session,
+                time,
+                directory,
+                bank,
+            })
+        }
+
+        fn desktop_update(&self, value: Value) {
+            self.bank.as_ref().unwrap().update_dynamic_day(value.as_object().unwrap().clone()).unwrap();
+        }
+
+        fn packet(&mut self, name: &str, version: u32, data: Value, fake: bool) {
+            let dispatch = &mut self.session.connection().dispatch;
+            let fields = toolbox_native::packet::event(dispatch, name, version, &data).unwrap();
+            let raw = dispatch
+                .write_packet_bytes(name, Some(version), &fields)
+                .unwrap();
+            let forwarded = dispatch
+                .handle(raw.clone(), name.starts_with("S_"), fake)
+                .unwrap();
+            assert_eq!(forwarded, (name != "C_CHAT").then_some(raw), "{name}");
+            self.session.tick().unwrap();
+        }
+
+        fn login(&mut self) {
+            self.packet(
+                "S_LOGIN",
+                14,
+                json!({"gameId":111,"templateId":10101,"name":"Hero","alive":true}),
+                false,
+            );
+            assert!(self.take().is_empty());
+        }
+
+        fn spawn(&mut self) {
+            self.packet("S_SPAWN_ME", 3, json!({}), false);
+            // The command module joins its chat channel on the first spawn.
+            assert!(self
+                .take()
+                .iter()
+                .all(|packet| *packet == Output::JoinedChannel));
+        }
+
+        fn topo(&mut self, quick: bool) {
+            self.packet("S_LOAD_TOPO", 3, json!({"quick":quick}), false);
+            assert!(self.take().is_empty());
+        }
+
+        fn finish_topo(&mut self) {
+            self.packet("C_LOAD_TOPO_FIN", 1, json!({}), false);
+            assert!(self.take().is_empty());
+        }
+
+        fn server_aero(&mut self, enabled: bool, blend: f32, aero: &str) {
+            self.packet(
+                "S_AERO",
+                1,
+                json!({"enabled":enabled,"blendTime":blend,"aeroSet":aero}),
+                false,
+            );
+            assert!(self.take().is_empty());
+        }
+
+        fn command(&mut self, message: &str) -> Vec<Output> {
+            self.packet("C_CHAT", 1, json!({"channel":18,"message":message}), false);
+            self.take()
+        }
+
+        fn advance(&mut self, now: u64) {
+            self.time.store(now, Ordering::Release);
+            self.session.tick().unwrap();
+        }
+
+        fn take(&mut self) -> Vec<Output> {
+            assert!(
+                self.session.runtime_errors().is_empty(),
+                "{:?}",
+                self.session.runtime_errors()
+            );
+            let dispatch = &mut self.session.connection().dispatch;
+            assert!(
+                dispatch.hook_errors.is_empty(),
+                "{:?}",
+                dispatch.hook_errors
+            );
+            std::mem::take(&mut dispatch.emitted_packets)
+                .into_iter()
+                .map(|packet| {
+                    assert!(!packet.outgoing && packet.fake);
+                    match dispatch.name_for_opcode(packet.opcode).unwrap() {
+                        "S_AERO" => {
+                            let fields = dispatch
+                                .parse_packet("S_AERO", Some(1), &packet.data)
+                                .unwrap();
+                            let (
+                                FieldValue::Bool(enabled),
+                                FieldValue::Float(blend),
+                                FieldValue::String(aero),
+                            ) = (&fields["enabled"], &fields["blendTime"], &fields["aeroSet"])
+                            else {
+                                panic!("Unexpected aero fields {fields:?}");
+                            };
+                            Output::Aero(*enabled, *blend, aero.clone())
+                        }
+                        "S_PRIVATE_CHAT" => {
+                            let fields = dispatch
+                                .parse_packet("S_PRIVATE_CHAT", Some(1), &packet.data)
+                                .unwrap();
+                            let FieldValue::String(message) = &fields["message"] else {
+                                panic!("Unexpected chat fields {fields:?}");
+                            };
+                            Output::Chat(message.clone())
+                        }
+                        "S_JOIN_PRIVATE_CHANNEL" => Output::JoinedChannel,
+                        name => panic!("Unexpected packet {name}"),
+                    }
+                })
+                .collect()
+        }
+
+        fn take_enable(&mut self, expected_blend: f32) -> String {
+            let outputs = self.take();
+            let [Output::Aero(true, blend, aero)] = outputs.as_slice() else {
+                panic!("Expected one aero enable, got {outputs:?}");
+            };
+            assert_eq!(*blend, expected_blend);
+            assert!(!aero.is_empty());
+            aero.clone()
+        }
+    }
+
+    #[test]
+    fn desktop_config_updates_and_default_off_apply_on_next_tick() {
+        let Some(mut game) = Fixture::with_desktop_settings(1_800_000, json!(5), true) else { return; };
+        game.login();
+        game.desktop_update(json!({"timeType":"static","staticTime":"night"}));
+        game.advance(1);
+        assert!(game.take().is_empty(), "no appearance updates before spawn");
+        game.spawn();
+        game.advance(3001);
+        assert!(game.take().is_empty(), "fresh Dynamic Day must be off");
+        game.desktop_update(json!({"enabled":true}));
+        game.advance(3002);
+        let initial = game.take_enable(5.0);
+        game.desktop_update(json!({"staticTime":"morning","transitionTime":0.5}));
+        game.advance(3003);
+        let changed = game.take();
+        let [Output::Aero(false, 0.5, old), Output::Aero(true, 0.5, next)] = changed.as_slice()
+        else { panic!("Expected a live look change: {changed:?}") };
+        assert_eq!(*old, initial);
+        assert_ne!(old, next);
+        game.desktop_update(json!({"enabled":false}));
+        game.advance(3004);
+        assert_eq!(game.take(), [Output::Aero(false, 0.5, next.clone())]);
+        assert_eq!(game.session.module_settings("dynamic-day").unwrap()["staticTime"], "morning");
+        game.advance(4000);
+        assert!(game.take().is_empty());
+        game.desktop_update(json!({"enabled":true}));
+        game.advance(4001);
+        assert_eq!(game.take_enable(0.5), *next);
+        let persisted = toolbox_native::settings::Bank::new(game.directory.path());
+        assert_eq!(persisted.get("dynamic-day").unwrap().data()["enabled"], true);
+        game.desktop_update(json!({"enabled":false}));
+        let persisted = toolbox_native::settings::Bank::new(game.directory.path());
+        assert_eq!(persisted.get("dynamic-day").unwrap().data()["enabled"], false);
+    }
+
+    #[test]
+    fn random_button_rolls_once_and_leaves_fixed_preferences_unchanged() {
+        let Some(mut game) = Fixture::with_desktop_settings(1000, json!(5), true) else { return; };
+        assert!(game.bank.as_ref().unwrap().request_dynamic_day_roll().is_err());
+        game.desktop_update(json!({"enabled":true,"timeType":"static","staticTime":"day"}));
+        game.spawn();
+        game.advance(3000);
+        let initial_static = game.take_enable(5.0);
+        let mut current = initial_static.clone();
+        for tick in [3001, 3002] {
+            game.bank.as_ref().unwrap().request_dynamic_day_roll().unwrap();
+            game.advance(tick);
+            let outputs = game.take();
+            let [Output::Aero(false, _, previous), Output::Aero(true, _, next)] = outputs.as_slice()
+            else { panic!("Expected exactly one new look: {outputs:?}") };
+            assert_eq!(*previous, current);
+            assert_ne!(previous, next);
+            current = next.clone();
+        }
+        game.advance(36_000_000);
+        assert!(game.take().is_empty(), "Fixed must not automatically reroll");
+        let bank = toolbox_native::settings::Bank::new(game.directory.path());
+        let saved = bank.get("dynamic-day").unwrap().data();
+        assert_eq!(saved["timeType"], "static");
+        assert_eq!(saved["staticTime"], "day");
+        assert!(game.bank.as_ref().unwrap().dynamic_day_random_active());
+        assert!(!bank.dynamic_day_random_active(), "a new Toolbox session restores saved mode");
+        game.desktop_update(json!({"timeType":"static"}));
+        assert!(!game.bank.as_ref().unwrap().dynamic_day_random_active());
+        game.advance(36_000_001);
+        assert_eq!(game.take(), [Output::Aero(false, 5.0, current), Output::Aero(true, 5.0, initial_static)]);
+    }
+    #[test]
+    fn first_spawn_sends_only_aero_and_same_map_spawns_leave_it_active() {
+        let Some(mut game) = Fixture::new(1_800_000, json!(5)) else { return; };
+        game.login();
+        game.spawn();
+        game.advance(2999);
+        assert!(game.take().is_empty());
+        game.advance(3000);
+        game.take_enable(5.0);
+
+        game.spawn();
+        game.advance(6000);
+        assert!(game.take().is_empty());
+        game.topo(true);
+        game.spawn();
+        game.advance(9000);
+        assert!(game.take().is_empty());
+    }
+
+    #[test]
+    fn full_load_waits_for_both_spawn_and_topology_finish_in_either_order() {
+        for spawn_first in [true, false] {
+            let Some(mut game) = Fixture::new(1000, json!(5)) else { return; };
+            game.login();
+            game.topo(false);
+            if spawn_first {
+                game.spawn();
+                game.topo(true);
+            } else {
+                game.finish_topo();
+            }
+            game.advance(4000);
+            assert!(game.take().is_empty(), "spawn_first = {spawn_first}");
+            if spawn_first {
+                game.finish_topo();
+            } else {
+                game.spawn();
+            }
+            game.advance(6999);
+            assert!(game.take().is_empty());
+            game.advance(7000);
+            let aero = game.take_enable(5.0);
+
+            game.topo(false);
+            game.spawn();
+            game.finish_topo();
+            game.advance(10000);
+            assert_eq!(game.take_enable(1.0), aero);
+        }
+    }
+
+    #[test]
+    fn rapid_spawns_debounce_and_topology_or_lobby_cancels_pending_work() {
+        let Some(mut game) = Fixture::new(1_800_000, json!(5)) else { return; };
+        game.login();
+        game.spawn();
+        game.advance(1000);
+        game.spawn();
+        game.advance(3000);
+        assert!(game.take().is_empty());
+        game.advance(4000);
+        game.take_enable(5.0);
+
+        game.spawn();
+        game.topo(false);
+        game.advance(8000);
+        assert!(game.take().is_empty());
+        game.spawn();
+        game.topo(false);
+        game.finish_topo();
+        game.advance(12000);
+        assert!(game.take().is_empty());
+
+        game.spawn();
+        game.topo(false);
+        game.spawn();
+        game.packet("S_RETURN_TO_LOBBY", 1, json!({}), false);
+        game.finish_topo();
+        game.advance(16000);
+        assert!(game.take().is_empty());
+    }
+
+    #[test]
+    fn relog_replaces_timers_and_lobby_or_exit_cancels_both() {
+        for (leave, version) in [("S_RETURN_TO_LOBBY", 1), ("S_EXIT", 3)] {
+            let Some(mut game) = Fixture::new(1000, json!(5)) else { return; };
+            game.login();
+            game.spawn();
+            game.advance(20);
+            game.login();
+            game.advance(980);
+            // The first interval would be due in 20 ms if it survived the relog.
+            assert_eq!(game.session.wait_duration(), Duration::from_millis(40));
+            game.advance(1020);
+            game.take_enable(5.0);
+            // The old spawn timer would now be the next deadline after the interval.
+            game.advance(2020);
+            game.advance(2950);
+            assert_eq!(game.session.wait_duration(), Duration::from_millis(70));
+            game.spawn();
+            game.packet(leave, version, json!({}), false);
+            game.advance(3000);
+            assert_eq!(game.session.wait_duration(), Duration::from_millis(100));
+            game.advance(5920);
+            assert_eq!(game.session.wait_duration(), Duration::from_millis(100));
+            game.advance(6000);
+            assert!(game.take().is_empty());
+        }
+    }
+
+    #[test]
+    fn real_server_aeros_hold_off_spawns_and_intervals_until_clear_settles() {
+        let Some(mut game) = Fixture::new(1000, json!(5)) else { return; };
+        game.login();
+        game.spawn();
+        game.advance(3000);
+        let day = game.take_enable(5.0);
+
+        game.topo(false);
+        game.finish_topo();
+        game.spawn();
+        game.server_aero(true, 1.0, "first-server-aero");
+        game.server_aero(true, 1.0, "second-server-aero");
+        game.advance(4000);
+        game.server_aero(false, 1.0, "first-server-aero");
+        game.advance(5950);
+        assert_eq!(game.session.wait_duration(), Duration::from_millis(100));
+        game.advance(7000);
+        assert!(game.take().is_empty());
+
+        game.server_aero(false, 2.25, "");
+        game.advance(8000);
+        game.advance(9499);
+        assert!(game.take().is_empty());
+        game.advance(9500);
+        assert_eq!(game.take_enable(1.0), day);
+
+        game.server_aero(false, 0.0, "");
+        game.advance(9600);
+        game.server_aero(true, 1.0, "third-server-aero");
+        game.advance(10000);
+        assert!(game.take().is_empty());
+        game.server_aero(false, 0.0, "");
+        game.packet(
+            "S_AERO",
+            1,
+            json!({"enabled":true,"blendTime":0,"aeroSet":"fake-aero"}),
+            true,
+        );
+        game.advance(10499);
+        assert!(game.take().is_empty());
+        game.advance(10500);
+        assert_eq!(game.take_enable(1.0), day);
+
+        game.server_aero(false, 1.0, &day);
+        game.advance(11500);
+        assert!(game.take().is_empty());
+        game.advance(11749);
+        assert!(game.take().is_empty());
+        game.advance(11750);
+        assert_eq!(game.take_enable(1.0), day);
+        game.server_aero(false, 2.0, "");
+        game.topo(false);
+        game.advance(14000);
+        assert!(game.take().is_empty());
+    }
+
+    #[test]
+    fn named_server_aeros_restore_only_when_dynamic_day_is_inactive() {
+        let Some(mut game) = Fixture::new(1_800_000, json!(5)) else { return; };
+        game.login();
+        game.spawn();
+        game.server_aero(true, 1.0, "intro");
+        game.advance(3000);
+        assert!(game.take().is_empty());
+        game.server_aero(false, 1.0, "intro");
+        game.advance(4249);
+        assert!(game.take().is_empty());
+        game.advance(4250);
+        let day = game.take_enable(5.0);
+
+        game.server_aero(true, 1.0, "boss");
+        game.server_aero(false, 1.0, "boss");
+        game.advance(5499);
+        assert_eq!(game.session.wait_duration(), Duration::from_millis(100));
+        game.advance(5500);
+        assert!(game.take().is_empty());
+
+        game.topo(false);
+        game.finish_topo();
+        game.spawn();
+        game.server_aero(true, 1.0, "intro");
+        game.advance(8500);
+        assert!(game.take().is_empty());
+        game.server_aero(false, 1.0, "intro");
+        game.advance(9749);
+        assert!(game.take().is_empty());
+        game.advance(9750);
+        assert_eq!(game.take_enable(1.0), day);
+    }
+
+    #[test]
+    fn day_and_roll_switch_in_order_and_roll_avoids_the_current_choice() {
+        let Some(mut game) = Fixture::new(1_800_000, json!(5)) else { return; };
+        game.spawn();
+        game.advance(3000);
+        let day = game.take_enable(5.0);
+        let output = game.command("DN DAY night");
+        let [Output::Aero(false, 5.0, previous), Output::Aero(true, 5.0, night)] =
+            output.as_slice()
+        else {
+            panic!("Unexpected day switch {output:?}");
+        };
+        assert_eq!(previous, &day);
+        assert_ne!(night, &day);
+        let mut active = night.clone();
+        for _ in 0..8 {
+            let output = game.command("dN rOlL");
+            let [Output::Chat(message), Output::Aero(false, 5.0, previous), Output::Aero(true, 5.0, next)] =
+                output.as_slice()
+            else {
+                panic!("Unexpected roll {output:?}");
+            };
+            assert_eq!(message, "[DD] Applying different aero based on day time");
+            assert_eq!(previous, &active);
+            assert_ne!(next, &active);
+            active = next.clone();
+        }
+        game.topo(false);
+        assert_eq!(
+            game.command("dn roll"),
+            [Output::Chat(
+                "[DD] Applying different aero based on day time".into()
+            )],
+        );
+        game.spawn();
+        game.finish_topo();
+        game.advance(6000);
+        assert_ne!(game.take_enable(1.0), active);
+    }
+
+    #[test]
+    fn invalid_transition_times_never_reach_the_wire() {
+        for (value, expected) in [
+            (json!(-1), 5.0),
+            (json!("NaN"), 5.0),
+            (json!("Infinity"), 5.0),
+            (json!("invalid"), 5.0),
+            (Value::Null, 5.0),
+            (json!(100), 60.0),
+            (json!(0), 0.0),
+        ] {
+            let Some(mut game) = Fixture::new(1_800_000, value) else { return; };
+            game.spawn();
+            game.advance(3000);
+            game.take_enable(expected);
+        }
+    }
+
+    #[test]
+    fn commands_keep_their_chat_messages_and_settings_behavior() {
+        let Some(mut game) = Fixture::new(1_800_000, json!(5)) else { return; };
+        game.spawn();
+        game.advance(3000);
+        game.take_enable(5.0);
+        let path = game
+            .directory
+            .path()
+            .join("modules/dynamic-day/settings.json");
+        let original = fs::read(&path).unwrap();
+        let mut expected = game.session.module_settings("dynamic-day").unwrap();
+        for (command, message, setting) in [
+            ("dn", " Invalid command!", None),
+            ("dn unknown", " Invalid command!", None),
+            ("dn type", "[DD] Invalid time type parameter!", None),
+            ("dn type STATIC", "[DD] Invalid time type parameter!", None),
+            ("dn day bogus", "[DD] Invalid day type parameter!", None),
+            ("dn day", "[DD] Invalid day type parameter!", None),
+            (
+                "DN TYPE local",
+                "[DD] Time type changed to \"local\"",
+                Some(("timeType", json!("local"))),
+            ),
+            (
+                "dn day night",
+                "[DD] You can't manually change current status - time type is not static",
+                None,
+            ),
+            (
+                "dn type server",
+                "[DD] Time type changed to \"server\"",
+                Some(("timeType", json!("server"))),
+            ),
+            (
+                "dn type static",
+                "[DD] Time type changed to \"static\"",
+                Some(("timeType", json!("static"))),
+            ),
+            (
+                "dn WeAtHeR",
+                "[DD] Apply weather: true",
+                Some(("useWeather", json!(true))),
+            ),
+            (
+                "dn weather",
+                "[DD] Apply weather: false",
+                Some(("useWeather", json!(false))),
+            ),
+        ] {
+            assert_eq!(
+                game.command(command),
+                [Output::Chat(message.into())],
+                "{command}"
+            );
+            if let Some((key, value)) = setting {
+                expected[key] = value;
+            }
+            assert_eq!(
+                game.session.module_settings("dynamic-day").unwrap(),
+                expected
+            );
+            assert_eq!(fs::read(&path).unwrap(), original);
+        }
+        let packets = game.command("dn DAY morning-weather");
+        assert!(matches!(
+            packets.as_slice(),
+            [Output::Aero(false, 5.0, _), Output::Aero(true, 5.0, _)]
+        ));
+        expected["staticTime"] = json!("morning-weather");
+        assert_eq!(
+            game.session.module_settings("dynamic-day").unwrap(),
+            expected
+        );
+        assert_eq!(fs::read(&path).unwrap(), original);
+    }
+}
+
+#[test]
+fn compact_ports_match_original_electron_packet_bytes_and_command_effects() {
+    let Some(reference) =
+        toolbox_native::test_env::docs_json("native-mod-batch-reference.json")
+    else {
+        return;
+    };
+    assert_eq!(reference["runtime"]["electron"], "16.0.2");
+    for (id, cases) in reference["fixtures"].as_object().unwrap() {
+        if id == "cards" {
+            // The historical Electron fixture also records the retired changer.
+            continue;
+        }
+        if id == "dynamic-day" {
+            // The historical fixture records the removed NPC spawnScript 105 and despawn.
+            continue;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let time = Arc::new(AtomicU64::new(0));
+        let Some(mut session) = session(temp.path(), id, time.clone()) else { return; };
+        for (index, case) in cases.as_array().unwrap().iter().enumerate() {
+            let forwarded = if case["kind"] == "packet" {
+                let incoming = case["name"].as_str().unwrap().starts_with("S_");
+                session
+                    .connection()
+                    .dispatch
+                    .handle(
+                        decode_hex(case["input"].as_str().unwrap()),
+                        incoming,
+                        case["fake"].as_bool().unwrap_or(false),
+                    )
+                    .unwrap()
+                    .map(|packet| hex(&packet))
+                    .map(Value::String)
+                    .unwrap_or(Value::Null)
+            } else if case["kind"] == "csv" {
+                session
+                    .ping
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .unwrap()
+                    .listener_response(case["data"].as_str().unwrap());
+                Value::Null
+            } else {
+                time.store(case["time"].as_u64().unwrap(), Ordering::Release);
+                Value::Null
+            };
+            session.tick().unwrap();
+            if id == "fps-utils" {
+                assert_eq!(
+                    json!(session.logs()),
+                    case["console"],
+                    "FPS console at {index}"
+                );
+                assert_eq!(
+                    normalize(session.module_settings(id).unwrap()),
+                    normalize(case["settings"].clone()),
+                    "FPS settings at {index}"
+                );
+            }
+            assert!(
+                session.runtime_errors().is_empty(),
+                "{id} case {index}: {:?}",
+                session.runtime_errors()
+            );
+            let sent: Vec<_> = session
+                .connection()
+                .dispatch
+                .emitted_packets
+                .drain(..)
+                .map(|packet| json!({"incoming":!packet.outgoing,"hex":hex(&packet.data)}))
+                .collect();
+            assert_eq!(
+                forwarded, case["forwarded"],
+                "{id} case {index} forward: {}",
+                case["name"]
+            );
+            assert_eq!(
+                json!(sent),
+                case["sent"],
+                "{id} case {index} sent: {}",
+                case["name"]
+            );
+            assert!(
+                session.connection().dispatch.hook_errors.is_empty(),
+                "{id} case {index}: {:?}",
+                session.connection().dispatch.hook_errors
+            );
+            if id == "ping" {
+                let instance = session.ping.lock().unwrap().clone().unwrap();
+                let (ping, jitter) = instance.values();
+                assert_eq!(
+                    ping.is_finite().then_some(ping),
+                    case["pingState"]["ping"].as_f64(),
+                    "Ping at {index}"
+                );
+                assert_eq!(
+                    jitter.is_finite().then_some(jitter),
+                    case["pingState"]["jitter"].as_f64(),
+                    "Jitter at {index}"
+                );
+                assert_eq!(
+                    instance
+                        .samples()
+                        .into_iter()
+                        .map(|v| v.is_finite().then_some(v))
+                        .collect::<Vec<_>>(),
+                    case["pingState"]["samples"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(Value::as_f64)
+                        .collect::<Vec<_>>(),
+                    "Samples at {index}"
+                );
+            }
+            if id == "afker" && case["saved"].as_u64().unwrap() > 0 {
+                let saved: Value = serde_json::from_slice(
+                    &fs::read(temp.path().join("modules/afker/config.json")).unwrap(),
+                )
+                .unwrap();
+                assert_eq!(saved["data"], case["settings"]);
+            }
+        }
+    }
+}
+
+#[test]
+fn chat_commands_execute_synchronously_and_unload_reload_drop_old_callbacks() {
+    let temp = tempfile::tempdir().unwrap();
+    let time = Arc::new(AtomicU64::new(0));
+    let Some(mut session) = session(temp.path(), "auto-cutscene", time.clone()) else { return; };
+    assert_eq!(session.active_modules(), ["auto-cutscene"]);
+    // A registered command unloads its own module through the shared handle;
+    // the next dispatch sees no stale command or packet hook.
+    assert!(session.execute("toolbox unload auto-cutscene").unwrap());
+    assert!(session.active_modules().is_empty());
+    assert!(!session.execute("skip").unwrap());
+    assert!(session.execute("toolbox load auto-cutscene").unwrap());
+    assert!(session.execute("skip").unwrap());
+    let dispatch = &mut session.connection().dispatch;
+    let packet = dispatch
+        .write_packet_bytes(
+            "S_PLAY_MOVIE",
+            Some(1),
+            &BTreeMap::from([("movie".into(), FieldValue::Int32(99))]),
+        )
+        .unwrap();
+    assert!(dispatch
+        .handle(packet.clone(), true, false)
+        .unwrap()
+        .is_some());
+    assert!(session.execute("toolbox reload auto-cutscene").unwrap());
+    assert!(session
+        .connection()
+        .dispatch
+        .handle(packet.clone(), true, false)
+        .unwrap()
+        .is_some());
+    assert!(session.execute("toolbox unload auto-cutscene 1").unwrap());
+    assert!(session.execute("toolbox load auto-cutscene 1").unwrap());
+    assert!(session
+        .connection()
+        .dispatch
+        .handle(packet, true, false)
+        .unwrap()
+        .is_none());
+}
+
+#[test]
+fn auto_wine_matches_original_class_refresh_lifecycle_and_mystic_boss_traces() {
+    fn packet(session: &mut ModSession, name: &str, version: u32, data: Value, fake: bool) {
+        let dispatch = &mut session.connection().dispatch;
+        let event = toolbox_native::packet::event(dispatch,name,version,&data).unwrap();
+        let raw = dispatch.write_packet_bytes(name,Some(version),&event).unwrap();
+        dispatch.handle(raw,name.starts_with('S'),fake).unwrap();
+    }
+    let Some(reference) = toolbox_native::test_env::docs_json("auto-wine-reference-aad3854/parity.json") else { return; };
+    let classes = ["warrior","berserker","glaiver","lancer","archer","slayer","fighter","sorcerer","soulless","engineer","assassin","elementalist","priest","unknown"];
+    for scenario in reference["scenarios"].as_array().unwrap() {
+        let temp = tempfile::tempdir().unwrap();
+        let time = Arc::new(AtomicU64::new(0));
+        let Some(mut session) = session(temp.path(),"auto-wine",time.clone()) else { return; };
+        session.connection().dispatch.emitted_packets.clear();
+        for (index,step) in scenario["steps"].as_array().unwrap().iter().enumerate() {
+            let class_id = ||12000 + classes.iter().position(|class|Some(*class)==step["class"].as_str()).unwrap();
+            match step["kind"].as_str().unwrap() {
+                "tick" => { time.store(step["time"].as_u64().unwrap(),Ordering::Release); }
+                "login" => packet(&mut session,"S_LOGIN",14,json!({"gameId":111,"templateId":class_id(),"name":"Hero","alive":true,"status":0}),false),
+                "spawn" => packet(&mut session,"S_SPAWN_ME",3,json!({"alive":true,"loc":{"x":10,"y":20,"z":30},"w":0}),false),
+                "inventory" => packet(&mut session,"S_ITEMLIST",4,json!({"gameId":111,"container":step["container"],"pocket":step["pocket"],"numPockets":2,"size":40,"first":true,"more":false,"lastInBatch":true,"items":step["items"]}),false),
+                "combat" => packet(&mut session,"S_USER_STATUS",3,json!({"gameId":111,"status":if step["value"]==true {1} else {0}}),false),
+                "life" => packet(&mut session,"S_CREATURE_LIFE",3,json!({"gameId":111,"alive":step["value"]}),false),
+                "mount" => packet(&mut session,"S_MOUNT_VEHICLE",2,json!({"gameId":111,"id":123,"skill":456}),false),
+                "dismount" => packet(&mut session,"S_UNMOUNT_VEHICLE",2,json!({"gameId":111}),false),
+                "loading" => packet(&mut session,"S_LOAD_TOPO",3,json!({"zone":13}),false),
+                "buff" => {
+                    let name=step["name"].as_str().unwrap();
+                    packet(&mut session,name,match name {"S_ABNORMALITY_BEGIN"=>4,"S_ABNORMALITY_REFRESH"=>2,_=>1},json!({"target":step["target"],"id":step["id"],"duration":step["duration"],"stacks":1}),false);
+                }
+                "cooldown" => packet(&mut session,"S_START_COOLTIME_ITEM",1,json!({"item":step["item"],"cooldown":step["seconds"]}),false),
+                "packet" => {
+                    let name=step["name"].as_str().unwrap();
+                    let version=match name {"C_PLAYER_LOCATION"=>5,"S_START_COOLTIME_ITEM"=>1,"S_SPAWN_NPC"=>11,"S_NPC_STATUS"=>2,_=>3};
+                    packet(&mut session,name,version,step["fields"].clone(),step["fake"].as_bool().unwrap_or(false));
+                }
+                "template" => packet(&mut session,"TTB_S_CHANGE_HERO",1,json!({"gameId":111,"templateId":class_id()}),false),
+                "exit" => packet(&mut session,"S_RETURN_TO_LOBBY",1,json!({}),false),
+                "command" => { assert!(session.execute(step["line"].as_str().unwrap()).unwrap()); }
+                "unload" => { assert!(session.execute("toolbox unload auto-wine").unwrap());assert!(!session.execute("wine").unwrap()); }
+                "reload" => { assert!(session.execute("toolbox load auto-wine").unwrap()); }
+                kind => panic!("Unknown fixture step: {kind}"),
+            }
+            session.tick().unwrap();
+            assert!(session.runtime_errors().is_empty(),"{} #{index}: {:?}",scenario["name"],session.runtime_errors());
+            assert_eq!(session.module_settings("auto-wine").unwrap()["enabled"],step["enabled"]);
+            let dispatch = &mut session.connection().dispatch;
+            assert!(dispatch.hook_errors.is_empty(),"{} #{index}: {:?}",scenario["name"],dispatch.hook_errors);
+            let wine_code=dispatch.opcode_for_name("C_USE_ITEM").unwrap();
+            let chat_code=dispatch.opcode_for_name("S_PRIVATE_CHAT").unwrap();
+            let emitted:Vec<_>=dispatch.emitted_packets.drain(..).collect();
+            let actual:Vec<_>=emitted.iter().filter(|p|p.outgoing && u16::from_le_bytes([p.data[2],p.data[3]])==wine_code).map(|p|hex(&p.data)).collect();
+            let expected:Vec<_>=step["expected"].as_array().unwrap().iter().map(|p| {
+                assert_eq!(p["time"],json!(time.load(Ordering::Acquire)));
+                let event=toolbox_native::packet::event(dispatch,"C_USE_ITEM",3,&p["data"]).unwrap();
+                hex(&dispatch.write_packet_bytes("C_USE_ITEM",Some(3),&event).unwrap())
+            }).collect();
+            assert_eq!(actual,expected,"{} #{index}: {}",scenario["name"],step["kind"]);
+            for message in step["messages"].as_array().unwrap() {
+                let text=message.as_str().unwrap();
+                assert!(emitted.iter().any(|p| {
+                    if p.outgoing || u16::from_le_bytes([p.data[2],p.data[3]])!=chat_code {return false;}
+                    let data=dispatch.parse_packet("S_PRIVATE_CHAT",Some(1),&p.data).unwrap();
+                    matches!(data.get("message"),Some(FieldValue::String(message)) if message.contains(text))
+                }),"{} #{index}: missing command feedback {text}",scenario["name"]);
+            }
+        }
+    }
+}
+
+#[test]
+fn guide_starts_off_each_login_and_native_gui_and_dependency_unload_work(){
+    fn packet(session:&mut ModSession,name:&str,version:u32,value:Value){let dispatch=&mut session.connection().dispatch;let fields=toolbox_native::packet::event(dispatch,name,version,&value).unwrap();let raw=dispatch.write_packet_bytes(name,Some(version),&fields).unwrap();let forwarded=dispatch.handle(raw.clone(),name.starts_with('S'),false).unwrap();if name=="S_ACTION_STAGE"{assert_eq!(forwarded,Some(raw),"Guide must pass combat packets unchanged");}session.tick().unwrap();}
+    let temp=tempfile::tempdir().unwrap();let time=Arc::new(AtomicU64::new(0));let Some(mut session)=session(temp.path(),"tera-guide",time.clone()) else { return; };
+    assert_eq!(session.module_settings("tera-guide").unwrap()["enabled"],false,"A saved enabled:true must not auto-start Guide");
+    session.execute("guide").unwrap();assert_eq!(session.module_settings("tera-guide").unwrap()["enabled"],true);
+    packet(&mut session,"S_LOGIN",14,json!({"gameId":111,"templateId":10101,"name":"Hero","alive":true}));
+    assert_eq!(session.module_settings("tera-guide").unwrap()["enabled"],false,"Login overrides a pre-login toggle");
+    packet(&mut session,"S_LOAD_TOPO",3,json!({"zone":2105}));
+    packet(&mut session,"S_SPAWN_ME",3,json!({"alive":true,"loc":{"x":0,"y":0,"z":0},"w":0}));
+    packet(&mut session,"S_SPAWN_NPC",11,json!({"gameId":222,"huntingZoneId":2105,"templateId":1000,"aggressive":true,"relation":12,"visible":true,"loc":{"x":10,"y":20,"z":30},"w":0}));
+    let action=json!({"gameId":222,"stage":0,"skill":{"id":106,"npc":true,"type":1},"loc":{"x":10,"y":20,"z":30},"w":0});
+    session.connection().dispatch.emitted_packets.clear();packet(&mut session,"S_ACTION_STAGE",9,action.clone());assert!(session.connection().dispatch.emitted_packets.is_empty(),"Guide must stay quiet while off");
+    session.execute("guide").unwrap();session.connection().dispatch.emitted_packets.clear();packet(&mut session,"S_ACTION_STAGE",9,action);
+    assert!(!session.connection().dispatch.emitted_packets.is_empty(),"Session enable must activate dungeon messages");
+    session.execute("guide gui").unwrap();let dispatch=&mut session.connection().dispatch;let code=dispatch.opcode_for_name("S_ANNOUNCE_UPDATE_NOTIFICATION").unwrap();assert!(dispatch.emitted_packets.iter().any(|packet|u16::from_le_bytes([packet.data[2],packet.data[3]])==code),"Original in-game settings GUI must open");
+    fn menu(session:&mut ModSession)->String{
+        let dispatch=&mut session.connection().dispatch;
+        let opcode=dispatch.opcode_for_name("S_ANNOUNCE_UPDATE_NOTIFICATION").unwrap();
+        let raw=dispatch.emitted_packets.iter().rev().find(|p|u16::from_le_bytes([p.data[2],p.data[3]])==opcode).unwrap().data.clone();
+        let fields=dispatch.parse_packet("S_ANNOUNCE_UPDATE_NOTIFICATION",Some(1),&raw).unwrap();
+        match &fields["body"] { FieldValue::String(body)=>body.clone(), _=>panic!("Guide menu has no text body") }
+    }
+    assert!(menu(&mut session).contains("guide gui 2;"));
+    packet(&mut session,"C_ADMIN",1,json!({"command":"guide gui 2;"}));
+    let second=menu(&mut session);
+    assert!(second.contains("&lt;2/5&gt;"),"The in-game Next link must open page two");
+    assert!(second.contains("guide gui 1;"));
+    assert!(second.contains("guide spawnObject 3106;guide gui"));
+    packet(&mut session,"C_ADMIN",1,json!({"command":"guide spawnObject 3106;guide gui;"}));
+    assert_eq!(session.module_settings("tera-guide").unwrap()["dungeons"]["3106"]["spawnObject"],false);
+    assert!(menu(&mut session).contains("&lt;2/5&gt;"),"Changing a dungeon setting keeps the current page");
+    packet(&mut session,"S_RETURN_TO_LOBBY",1,json!({}));assert_eq!(session.module_settings("tera-guide").unwrap()["enabled"],false);
+    packet(&mut session,"S_LOGIN",14,json!({"gameId":111,"templateId":10101,"name":"Hero","alive":true}));assert_eq!(session.module_settings("tera-guide").unwrap()["enabled"],false,"Relog must stay off");
+    session.execute("guide").unwrap();session.execute("toolbox unload tera-guide-core").unwrap();assert!(!session.active_modules().contains(&"tera-guide".to_string()));assert!(!session.execute("guide").unwrap());
+    assert!(session.runtime_errors().is_empty(),"{:?}",session.runtime_errors());assert!(session.connection().dispatch.hook_errors.is_empty(),"{:?}",session.connection().dispatch.hook_errors);
+    assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(temp.path().join("modules/tera-guide/config.json")).unwrap()).unwrap()["data"]["enabled"],false);
+}
+
+fn normalize(value: Value) -> Value {
+    match value {
+        Value::Number(number) => number
+            .as_f64()
+            .filter(|value| value.fract() == 0.0 && value.abs() <= 9007199254740991.0)
+            .map(|value| json!(value as i64))
+            .unwrap_or(Value::Number(number)),
+        Value::Array(values) => Value::Array(values.into_iter().map(normalize).collect()),
+        Value::Object(values) => Value::Object(
+            values
+                .into_iter()
+                .map(|(key, value)| (key, normalize(value)))
+                .collect(),
+        ),
+        value => value,
+    }
+}
+
+#[test]
+fn card_fusion_waits_for_owned_contract_matching_results_and_updated_stacks() {
+    const SLOT:&str="CU_ASURA_CARD_FUSION_SLOT";
+    const START:&str="CU_ASURA_CARD_FUSION_START";
+    const ACK:&str="SU_ASURA_CARD_FUSION_SLOT_ACK";
+    const RESULT:&str="SU_ASURA_CARD_FUSION_RESULT";
+    fn packet(session:&mut ModSession,name:&str,v:u32,value:Value)->bool{
+        let d=&mut session.connection().dispatch;
+        let fields=toolbox_native::packet::event(d,name,v,&value).unwrap();
+        let raw=d.write_packet_bytes(name,Some(v),&fields).unwrap();
+        let pass=d.handle(raw,name.starts_with('S'),false).unwrap().is_some();
+        session.tick().unwrap();pass
+    }
+    fn outgoing(session:&mut ModSession)->Vec<(String,Value)>{
+        let d=&mut session.connection().dispatch;
+        let sent=std::mem::take(&mut d.emitted_packets);
+        sent.into_iter().filter(|p|p.outgoing).map(|p|{
+            let name=d.name_for_opcode(p.opcode).unwrap().to_string();
+            let v=if name=="C_USE_ITEM"{3}else{1};
+            let fields=d.parse_packet(&name,Some(v),&p.data).unwrap();
+            (name,Value::Object(toolbox_native::game_model::packet(&fields)))
+        }).collect()
+    }
+    fn one(s:&mut ModSession,name:&str)->Value{
+        let sent=outgoing(s);assert_eq!(sent.len(),1,"expected {name}, got {sent:?}");
+        assert_eq!(sent[0].0,name);sent[0].1.clone()
+    }
+    let temp=tempfile::tempdir().unwrap();
+    let time=Arc::new(AtomicU64::new(0));let Some(mut s)=session(temp.path(),"card-fusion",time.clone()) else { return; };
+    assert!(s.execute("fuse").unwrap());assert!(outgoing(&mut s).is_empty());
+    packet(&mut s,"S_LOGIN",14,json!({"gameId":111,"name":"Hero","templateId":10101,"alive":true}));
+    packet(&mut s,"S_SPAWN_ME",3,json!({"alive":true}));
+    let ids=[301001u32,301002,301003,301004,341034,301005,301006];
+    let stock=|s:&mut ModSession,count:u64|{
+        let items:Vec<_>=ids.iter().enumerate().map(|(slot,id)|json!({"id":id,"dbid":9007199254742000u64+slot as u64,"slot":slot,"amount":if slot>=4{99}else{count}})).collect();
+        packet(s,"S_ITEMLIST",4,json!({"gameId":111,"container":0,"pocket":0,"size":50,"numPockets":1,"first":true,"lastInBatch":true,"items":items}));
+    };
+    let cards:Vec<_>=ids.iter().map(|id|json!({"cardId":id,"cardCount":if *id==301006{19}else{20}})).collect();
+    stock(&mut s,3);packet(&mut s,"S_CARD_DATA",1,json!({"gameId":111,"cards":cards}));
+    outgoing(&mut s);
+    s.execute("cardfusion register").unwrap();let registration=one(&mut s,"C_USE_ITEM");
+    assert_eq!(registration["id"],301006);assert_eq!(registration["amount"],1);
+    packet(&mut s,"S_REGISTER_CARD",1,json!({"cardId":301006,"count":18}));
+    assert!(outgoing(&mut s).is_empty());
+    s.execute("fuse 2").unwrap();assert!(outgoing(&mut s).is_empty());
+    s.execute("fuse").unwrap();let open=one(&mut s,"C_REQUEST_CONTRACT");assert_eq!(open["type"],103);
+    assert!(!packet(&mut s,"S_REPLY_REQUEST_CONTRACT",1,json!({"type":103})));
+    assert!(!packet(&mut s,"S_REQUEST_CONTRACT",1,json!({"type":103,"id":91,"senderId":111,"recipientId":0})));
+    let mut action=one(&mut s,SLOT);assert_eq!(action["operation"],1);
+    for i in 0..4 {
+        let mut wrong=action.clone();wrong["requestId"]=json!(0);
+        packet(&mut s,ACK,1,wrong);assert!(outgoing(&mut s).is_empty());
+        assert!(!packet(&mut s,ACK,1,action));
+        action=one(&mut s,SLOT);
+        assert_eq!(action["slot"],i);assert_eq!(action["cardId"],ids[i as usize]);
+        assert_eq!(action["dbid"],9007199254742000u64+i as u64);
+    }
+    action["remaining"]=json!(1);packet(&mut s,ACK,1,action);
+    let mut request=one(&mut s,START);assert_eq!(request["option"],5);
+    let mut unrelated=request.clone();unrelated["contractId"]=json!(92);
+    assert!(packet(&mut s,RESULT,1,unrelated));assert!(outgoing(&mut s).is_empty());
+    request["remaining"]=json!(0);request["rewardCardId"]=json!(301050);request["rewardAmount"]=json!(1);
+    packet(&mut s,RESULT,1,request);assert_eq!(one(&mut s,"C_CANCEL_CONTRACT")["id"],91);
+    packet(&mut s,"S_CANCEL_CONTRACT",1,json!({"type":103,"id":91}));
+    stock(&mut s,3);assert!(outgoing(&mut s).is_empty());
+    stock(&mut s,2);one(&mut s,"C_REQUEST_CONTRACT");
+    time.store(4100,Ordering::Release);s.tick().unwrap();
+    packet(&mut s,"S_REPLY_REQUEST_CONTRACT",1,json!({"type":103}));
+    packet(&mut s,"S_REQUEST_CONTRACT",1,json!({"type":103,"id":92,"senderId":111,"recipientId":0}));
+    assert_eq!(one(&mut s,"C_CANCEL_CONTRACT")["id"],92);
+    packet(&mut s,"S_CANCEL_CONTRACT",1,json!({"type":103,"id":92}));
+    assert!(outgoing(&mut s).is_empty());
+    assert!(s.runtime_errors().is_empty(),"{:?}",s.runtime_errors());
+}
+
+/// Lotus Cycle 1.0.8: replays the traces recorded from the pinned original JavaScript
+/// (`docs/lotus-cycle-parity-1.0.8/harness.cjs` -> `parity.json`) step by step and
+/// requires identical server packets, identical blocked/hidden client packets, the same
+/// chat feedback, and the same saved state and configuration files.
+#[test]
+fn lotus_cycle_matches_original_traces() {
+    fn version(name: &str) -> u32 {
+        match name {
+            "S_LOGIN" => 14,
+            "S_SKILL_LIST" | "S_PREMIUM_SLOT_DATALIST" | "S_ABNORMALITY_REFRESH" | "S_MOUNT_VEHICLE"
+            | "S_UNMOUNT_VEHICLE" => 2,
+            "S_SPAWN_ME" | "S_LOAD_TOPO" | "S_START_COOLTIME_SKILL" | "C_CANCEL_SKILL" | "S_CREATURE_LIFE" => 3,
+            "S_ABNORMALITY_BEGIN" | "S_CANNOT_START_SKILL" | "C_PRESS_SKILL" => 4,
+            "S_ACTION_END" | "C_PLAYER_LOCATION" => 5,
+            "C_START_SKILL" | "C_START_TARGETED_SKILL" | "C_START_INSTANCE_SKILL" => 7,
+            "S_ACTION_STAGE" => 9,
+            _ => 1,
+        }
+    }
+    fn encode(dispatch: &mut toolbox_core::Dispatch, name: &str, version: u32, data: &Value) -> Vec<u8> {
+        let event = toolbox_native::packet::event(dispatch, name, version, data).unwrap();
+        dispatch.write_packet_bytes(name, Some(version), &event).unwrap()
+    }
+    fn sorted_known(mut state: Value) -> Value {
+        for character in state.as_object_mut().into_iter().flat_map(|map| map.values_mut()) {
+            if let Some(known) = character.get_mut("knownCooldowns").and_then(Value::as_array_mut) {
+                known.sort_by_key(|id| id.as_u64());
+            }
+        }
+        state
+    }
+    let Some(reference) =
+        toolbox_native::test_env::docs_json("lotus-cycle-parity-1.0.8/parity.json")
+    else {
+        return;
+    };
+    let scenarios = reference["scenarios"].as_array().unwrap();
+    assert!(scenarios.len() >= 7);
+    for scenario in scenarios {
+        let name = scenario["name"].as_str().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let time = Arc::new(AtomicU64::new(scenario["start"].as_u64().unwrap()));
+        let Some(mut session) = session(temp.path(), "lotus-cycle", time.clone()) else { return; };
+        assert!(session.runtime_errors().is_empty(), "{name}: {:?}", session.runtime_errors());
+        session.connection().dispatch.emitted_packets.clear();
+        for (index, step) in scenario["steps"].as_array().unwrap().iter().enumerate() {
+            let expected = &step["expected"];
+            let label = format!("{name} #{index} {}", step["kind"]);
+            let mut passed = None;
+            match step["kind"].as_str().unwrap() {
+                "tick" => time.store(step["time"].as_u64().unwrap(), Ordering::Release),
+                "packet" => {
+                    let packet = step["name"].as_str().unwrap();
+                    let dispatch = &mut session.connection().dispatch;
+                    let raw = encode(dispatch, packet, version(packet), &step["data"]);
+                    let fake = step["fake"].as_bool().unwrap_or(false);
+                    passed = Some(dispatch.handle(raw, packet.starts_with('S'), fake).unwrap().is_some());
+                }
+                "command" => assert!(session.execute(step["line"].as_str().unwrap()).unwrap(), "{label}"),
+                kind => panic!("Unknown fixture step: {kind}"),
+            }
+            assert_eq!(time.load(Ordering::Acquire), step["time"].as_u64().unwrap(), "{label}");
+            session.tick().unwrap();
+            assert!(session.runtime_errors().is_empty(), "{label}: {:?}", session.runtime_errors());
+            if !expected["passed"].is_null() {
+                assert_eq!(passed, expected["passed"].as_bool(), "{label}: blocked/passed");
+            }
+            let dispatch = &mut session.connection().dispatch;
+            assert!(dispatch.hook_errors.is_empty(), "{label}: {:?}", dispatch.hook_errors);
+            let chat_code = dispatch.opcode_for_name("S_PRIVATE_CHAT").unwrap();
+            let emitted: Vec<_> = dispatch.emitted_packets.drain(..).collect();
+            let actual: Vec<_> = emitted.iter().filter(|p| p.outgoing).map(|p| hex(&p.data)).collect();
+            let wanted: Vec<_> = expected["emitted"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| {
+                    let packet = p["name"].as_str().unwrap();
+                    hex(&encode(dispatch, packet, p["version"].as_u64().unwrap() as u32, &p["data"]))
+                })
+                .collect();
+            assert_eq!(actual, wanted, "{label}: server packets {}", expected["emitted"]);
+            let chat: Vec<String> = emitted
+                .iter()
+                .filter(|p| !p.outgoing && u16::from_le_bytes([p.data[2], p.data[3]]) == chat_code)
+                .filter_map(|p| {
+                    let data = dispatch.parse_packet("S_PRIVATE_CHAT", Some(1), &p.data).unwrap();
+                    match data.get("message") {
+                        Some(FieldValue::String(message)) => Some(message.clone()),
+                        _ => None,
+                    }
+                })
+                .collect();
+            let texts: Vec<&str> = expected["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|m| m.as_str().unwrap().trim_start_matches("[Lotus Cycle] "))
+                .collect();
+            assert_eq!(chat.len(), texts.len(), "{label}: chat {chat:?} vs {texts:?}");
+            for (message, text) in chat.iter().zip(&texts) {
+                assert!(message.contains(text), "{label}: {message:?} lacks {text:?}");
+            }
+        }
+        let folder = temp.path().join("modules/lotus-cycle");
+        let state = fs::read(folder.join("state.json"))
+            .ok()
+            .map(|raw| serde_json::from_slice::<Value>(&raw).unwrap());
+        // The module keeps wall-clock deadlines (the session wall clock is 1700000000000 + time).
+        let mut wanted_state = sorted_known(scenario["finalState"].clone());
+        for character in wanted_state.as_object_mut().into_iter().flat_map(|map| map.values_mut()) {
+            for field in ["buffs", "cooldowns", "reuse"] {
+                for until in character[field].as_object_mut().into_iter().flat_map(|map| map.values_mut()) {
+                    *until = json!(until.as_u64().unwrap() + 1700000000000);
+                }
+            }
+        }
+        assert_eq!(
+            state.map(sorted_known),
+            Some(wanted_state).filter(|state| !state.is_null()),
+            "{name}: state.json"
+        );
+        let config: Value = serde_json::from_slice(&fs::read(folder.join("config.json")).unwrap()).unwrap();
+        assert_eq!(config, scenario["finalConfig"], "{name}: config.json");
+    }
+}
+
+#[test]
+fn macro_master_off_blocks_held_repeat_and_preserves_actions() {
+    check_macro_controls(true, false, true);
+}
+
+#[test]
+fn macro_toggle_key_off_does_not_register_or_pause_active_repeaters() {
+    check_macro_controls(true, true, false);
+}
+
+#[test]
+fn macro_class_off_keeps_repeaters_without_press_or_cast_scripts() {
+    check_macro_controls(false, true, false);
+    check_macro_controls(false, true, true);
+}
+
+#[test]
+fn macro_class_and_repeater_off_open_no_input() {
+    check_macro_controls(false, false, false);
+}
+
+fn check_macro_controls(macros: bool, master: bool, toggle: bool) {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path();
+    fs::create_dir_all(root.join("modules/macro-maker")).unwrap();
+    fs::write(root.join("modules/macro-maker/config.json"), serde_json::to_vec(&json!({
+        "enabled":true, "repeaterEnabled":master, "toggleRepeaterKeyEnabled":toggle, "repeaterStartSuspended":toggle,
+        "repeaterOnlyInCombat":false
+    })).unwrap()).unwrap();
+    let recorder = Arc::new(support::InputRecorder::default());
+    let Some(mut session) = session_input(
+        root,
+        "macro-maker",
+        recorder.time.clone(),
+        Some(recorder.clone()),
+    ) else { return; };
+    fs::write(root.join("modules/macro-maker/macros/Warrior.json"),serde_json::to_vec(&json!({
+        "enabled":macros,"toggleRepeaterKey":"down",
+        "hotkeys":{"q":{"enabled":true,"repeater":true,"onPress":{"action":"keyTap","key":"1"}}},
+        "skills":{
+            "3":{"enabled":true,"key":"e","repeater":true,
+                 "onPress":{"action":"keyTap","key":"2"},"onCast":{"action":"keyTap","key":"3"}},
+            "4":{"enabled":false,"key":"r","repeaterOnly":true,"repeater":true,
+                 "onPress":{"action":"keyTap","key":"4"}},
+            "5":{"enabled":true,"key":"t","onPress":[
+                {"action":"keyTap","key":"5","delay":5,"fixedDelay":true,"stopOnNextCast":true},
+                {"action":"keyTap","key":"6","delay":5,"fixedDelay":true,"stopOnNextCast":false}]}
+        }
+    })).unwrap()).unwrap();
+    {
+        let dispatch = &mut session.connection().dispatch;
+        let event = toolbox_native::packet::event(
+            dispatch,
+            "S_LOGIN",
+            14,
+            &json!({"gameId":111,"templateId":10101,"name":"Hero","alive":true}),
+        )
+        .unwrap();
+        let raw = dispatch
+            .write_packet_bytes("S_LOGIN", Some(14), &event)
+            .unwrap();
+        dispatch.handle(raw, true, false).unwrap();
+    }
+    session.tick().unwrap();
+    if !macros && !master {
+        assert!(recorder.clients.lock().unwrap().is_empty());
+        return;
+    }
+    let input = recorder.latest();
+    assert_eq!(input.global_control.lock().unwrap().is_some(), master && toggle);
+    input.event("t", true);
+    session.tick().unwrap();
+    input.event("t", false);
+    input.event("down", true);
+    input.event("down", false);
+    session.tick().unwrap();
+    input.event("q", true);
+    input.event("e", true);
+    input.event("r", true);
+    {
+        let dispatch = &mut session.connection().dispatch;
+        let event = toolbox_native::packet::event(dispatch, "S_ACTION_STAGE", 9,
+            &json!({"gameId":111,"skill":{"id":30100},"stage":0,"speed":1.0})).unwrap();
+        let raw = dispatch.write_packet_bytes("S_ACTION_STAGE", Some(9), &event).unwrap();
+        dispatch.handle(raw, true, false).unwrap();
+    }
+    session.tick().unwrap();
+    recorder.time.store(6, Ordering::Release);
+    session.tick().unwrap();
+    let played = recorder.take();
+    for key in ["1", "2", "3"] {
+        assert_eq!(played.iter().any(|e| e["key"] == key), macros, "{key}: {played:?}");
+    }
+    assert!(!played.iter().any(|e| e["key"] == "4"));
+    assert!(!played.iter().any(|e| e["key"] == "5"), "Next cast should cancel the pending tap");
+    assert_eq!(played.iter().any(|e| e["key"] == "6"), macros);
+    for key in ["q", "e", "r"] {
+        assert_eq!(played.iter().any(|e| e["key"] == key), master, "{key}: {played:?}");
+    }
+}

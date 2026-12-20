@@ -1,0 +1,264 @@
+//! Updates from GitHub releases. The app asks GitHub for the newest release,
+//! downloads its signed package in the background and stages it under
+//! `update/` in the install folder. The launcher (`Rust Toolbox.exe`) installs
+//! it the next time it starts, before the app runs, and puts the old files
+//! back if the new version never finishes starting. Only the files a release
+//! lists are replaced: settings, mod configs and logs are never touched.
+//!
+//! A release offers an automatic update by attaching the three files that
+//! `toolbox-native update-package` makes ([`PACKAGE_ARCHIVE`],
+//! [`PACKAGE_MANIFEST`], [`PACKAGE_SIGNATURE`]). The file list is signed with
+//! the private half of [`UPDATE_PUBLIC_KEY`]; nothing unsigned is installed.
+use anyhow::{bail, Context, Result};
+use std::{cmp::Ordering, time::Duration};
+
+mod install;
+mod manifest;
+mod stage;
+
+pub use install::{
+    apply_staged, confirm_started, has_pending_install, install_dir_of, lock_launcher, rollback,
+    skipped_version, staged_version, take_result, tidy, InstallResult, APP_FILE, LAUNCHER_FILE,
+};
+pub use manifest::{
+    generate_key, make_package, public_key_of, PackageSummary, PACKAGE_ARCHIVE, PACKAGE_MANIFEST,
+    PACKAGE_SIGNATURE,
+};
+pub use stage::download_and_stage;
+
+/// Where Rust Toolbox releases are published: the GitHub repository's page,
+/// for example `https://github.com/OWNER/REPO`. Put it in the last quotes.
+///
+/// Empty until that repository exists. While it is empty, Check for updates
+/// says updates aren't set up yet and contacts nothing.
+pub const RELEASES_REPOSITORY: &str =
+    build_setting(option_env!("RUST_TOOLBOX_RELEASES_REPOSITORY"), "https://github.com/pyureee/rust-toolbox");
+
+/// The public half of the release signing key, in base64, as printed by
+/// `toolbox-native update-keygen`. Put it in the last quotes. Empty until a
+/// key exists: releases can still be found, but this copy won't install them.
+pub const UPDATE_PUBLIC_KEY: &str =
+    build_setting(option_env!("RUST_TOOLBOX_UPDATE_PUBLIC_KEY"), "Bwf8+7UEC68lwdhhvLWdzeZlhcW1gxT+yvGHPEHJHZM=");
+
+const GITHUB_API: &str = build_setting(option_env!("RUST_TOOLBOX_GITHUB_API"), "https://api.github.com");
+
+/// The value written here, unless the build sets its environment variable
+/// (release automation and local end-to-end tests do).
+const fn build_setting(from_build: Option<&'static str>, written: &'static str) -> &'static str {
+    match from_build {
+        Some(value) => value,
+        None => written,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UpdateCheck {
+    /// This build has no releases repository set.
+    NotConfigured,
+    /// The running version is the newest release, or newer than it.
+    UpToDate { latest: String },
+    /// A newer release is published.
+    Available(Release),
+}
+
+/// A newer release, as GitHub describes it. Nothing here is trusted for
+/// installing: the package's own signature is checked when it downloads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Release {
+    pub latest: String,
+    /// Its GitHub release page.
+    pub page: String,
+    package: Option<PackageLinks>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PackageLinks {
+    manifest: String,
+    signature: String,
+    archive: String,
+}
+
+impl Release {
+    /// Whether the release attached an automatic-update package.
+    pub fn has_package(&self) -> bool {
+        self.package.is_some()
+    }
+}
+
+/// Whether this build can install updates by itself: it knows where releases
+/// are and has the key that checks them.
+pub fn installs_updates() -> bool {
+    !RELEASES_REPOSITORY.trim().is_empty() && !UPDATE_PUBLIC_KEY.trim().is_empty()
+}
+
+/// Checks [`RELEASES_REPOSITORY`] for a release newer than `current`.
+/// Blocks for up to about 15 seconds, so call it off the UI thread.
+pub fn check(current: &str) -> Result<UpdateCheck> {
+    check_repository(current, RELEASES_REPOSITORY, GITHUB_API)
+}
+
+/// [`check`] against any repository and GitHub API address (tests use a
+/// loopback server).
+pub fn check_repository(current: &str, repository: &str, api: &str) -> Result<UpdateCheck> {
+    if repository.trim().is_empty() {
+        return Ok(UpdateCheck::NotConfigured);
+    }
+    let (owner, name) = repository_path(repository)?;
+    let api = api.trim_end_matches('/');
+    let url = format!("{api}/repos/{owner}/{name}/releases/latest");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let (status, body) = runtime.block_on(async {
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(15))
+            .build()?;
+        let response = client
+            .get(&url)
+            // GitHub rejects API requests without a user agent.
+            .header(reqwest::header::USER_AGENT, format!("Rust-Toolbox/{current}"))
+            .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .send()
+            .await
+            .context("Couldn't reach GitHub")?;
+        let status = response.status().as_u16();
+        let body = response.text().await.context("GitHub's answer was cut off")?;
+        anyhow::Ok((status, body))
+    })?;
+    match status {
+        200 => {}
+        // GitHub answers 404 both for a repository without releases and for
+        // one that doesn't exist or isn't public.
+        404 => bail!("No published release was found at github.com/{owner}/{name}"),
+        403 | 429 => bail!("GitHub is limiting update checks right now. Try again later"),
+        code => bail!("GitHub answered with HTTP {code}"),
+    }
+    let page = format!("https://github.com/{owner}/{name}/releases/latest");
+    interpret(current, &body, &page, &["https://github.com/", api])
+}
+
+/// Reads GitHub's release answer. Download links are only taken from
+/// `trusted` addresses.
+fn interpret(current: &str, body: &str, fallback_page: &str, trusted: &[&str]) -> Result<UpdateCheck> {
+    #[derive(serde::Deserialize)]
+    struct Asset {
+        name: String,
+        browser_download_url: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct GitHubRelease {
+        tag_name: String,
+        #[serde(default)]
+        html_url: String,
+        #[serde(default)]
+        assets: Vec<Asset>,
+    }
+    let release: GitHubRelease =
+        serde_json::from_str(body).context("GitHub's answer wasn't a release")?;
+    let tag = release.tag_name.trim();
+    let newer = is_newer(tag, current)
+        .with_context(|| format!("Can't read the version of release {tag:?}"))?;
+    let latest = strip_v(tag).to_owned();
+    if !newer {
+        return Ok(UpdateCheck::UpToDate { latest });
+    }
+    // Only ever open a GitHub page from the button, whatever the answer says.
+    let page = if release.html_url.starts_with("https://github.com/") {
+        release.html_url
+    } else {
+        fallback_page.to_owned()
+    };
+    let link = |name: &str| {
+        release
+            .assets
+            .iter()
+            .find(|asset| asset.name == name)
+            .map(|asset| asset.browser_download_url.clone())
+            .filter(|url| trusted.iter().any(|prefix| url.starts_with(prefix)))
+    };
+    let package = match (link(PACKAGE_MANIFEST), link(PACKAGE_SIGNATURE), link(PACKAGE_ARCHIVE)) {
+        (Some(manifest), Some(signature), Some(archive)) => Some(PackageLinks {
+            manifest,
+            signature,
+            archive,
+        }),
+        _ => None,
+    };
+    Ok(UpdateCheck::Available(Release { latest, page, package }))
+}
+
+/// Accepts `https://github.com/OWNER/REPO`, with or without a trailing
+/// `/releases`, `.git` or slash, or just `OWNER/REPO`.
+fn repository_path(link: &str) -> Result<(String, String)> {
+    let mut rest = link.trim().trim_end_matches('/');
+    for prefix in ["https://github.com/", "http://github.com/", "github.com/"] {
+        if let Some(stripped) = rest.strip_prefix(prefix) {
+            rest = stripped;
+            break;
+        }
+    }
+    for suffix in ["/releases/latest", "/releases", ".git"] {
+        rest = rest.strip_suffix(suffix).unwrap_or(rest);
+    }
+    let valid = |part: &str| {
+        !part.is_empty()
+            && part != "."
+            && part != ".."
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    let mut parts = rest.split('/');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(owner), Some(name), None) if valid(owner) && valid(name) => {
+            Ok((owner.to_owned(), name.to_owned()))
+        }
+        _ => bail!("The releases repository should look like https://github.com/OWNER/REPO, not {link:?}"),
+    }
+}
+
+fn strip_v(version: &str) -> &str {
+    version.strip_prefix(['v', 'V']).unwrap_or(version)
+}
+
+/// Whether release tag `latest` is a newer version than `current`, or `None`
+/// if either isn't a dotted version number such as `v1.2.3`.
+pub fn is_newer(latest: &str, current: &str) -> Option<bool> {
+    Some(compare(&parse_version(latest)?, &parse_version(current)?) == Ordering::Greater)
+}
+
+struct Version {
+    numbers: Vec<u64>,
+    prerelease: bool,
+}
+
+fn parse_version(text: &str) -> Option<Version> {
+    let text = strip_v(text.trim());
+    let text = text.split('+').next().unwrap_or(text);
+    let (core, prerelease) = match text.split_once('-') {
+        Some((core, label)) => (core, !label.is_empty()),
+        None => (text, false),
+    };
+    let numbers = core
+        .split('.')
+        .map(|part| part.parse::<u64>().ok())
+        .collect::<Option<Vec<_>>>()?;
+    Some(Version { numbers, prerelease })
+}
+
+fn compare(a: &Version, b: &Version) -> Ordering {
+    let len = a.numbers.len().max(b.numbers.len());
+    for at in 0..len {
+        let order = a.numbers.get(at).unwrap_or(&0).cmp(b.numbers.get(at).unwrap_or(&0));
+        if order != Ordering::Equal {
+            return order;
+        }
+    }
+    // 1.2.0-beta comes before 1.2.0.
+    b.prerelease.cmp(&a.prerelease)
+}
+
+#[cfg(test)]
+mod tests;

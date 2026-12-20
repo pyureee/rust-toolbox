@@ -1,0 +1,7 @@
+{
+    "enabled":  true,
+    "repeaterEnabled":  false,
+    "repeaterOnlyInCombat":  false,
+    "toggleRepeaterKeyEnabled":  false,
+    "repeaterStartSuspended":  false
+}

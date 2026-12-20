@@ -1,0 +1,81 @@
+[
+  {
+    "type": "added",
+    "target": "MyBoss",
+    "abnormalities": 60010,
+    "message": "Hurricane {duration}"
+  },
+  {
+    "type": "expiring",
+    "target": "Self",
+    "abnormalities": [
+      690036
+    ],
+    "message": "{icon} {duration}",
+    "time_remaining": [
+      6,
+      5,
+      4,
+      3,
+      2,
+      1
+    ]
+  },
+  {
+    "type": "Added",
+    "target": "PartyIncludingSelf",
+    "abnormalities": 90442502,
+    "message": "{name} has {icon}"
+  },
+  {
+    "type": "Added",
+    "target": "PartyIncludingSelf",
+    "abnormalities": 30209101,
+    "message": "{name} has {icon}"
+  },
+  {
+    "type": "Added",
+    "target": "PartyIncludingSelf",
+    "abnormalities": 30209102,
+    "message": "{name} has {icon}"
+  },
+  {
+    "type": "Added",
+    "target": "Self",
+    "abnormalities": [
+      31040003,
+      32040003
+    ],
+    "message": "{icon} {duration}"
+  },
+  {
+    "type": "Added",
+    "target": "PartyIncludingSelf",
+    "abnormalities": 32040007,
+    "message": "{icon} {name}"
+  },
+  {
+    "type": "Added",
+    "target": "PartyIncludingSelf",
+    "abnormalities": 32060024,
+    "message": "{icon} {name}"
+  },
+  {
+    "type": "Added",
+    "target": "MyBoss",
+    "abnormalities": 31083063,
+    "message": "{icon} 1!"
+  },
+  {
+    "type": "AddedorRefreshed",
+    "target": "MyBoss",
+    "abnormalities": 31083063,
+    "message": "{icon} {stacks}!"
+  },
+  {
+    "type": "Removed",
+    "target": "MyBoss",
+    "abnormalities": 31083063,
+    "message": "{icon} 4!!!!!!"
+  }
+]

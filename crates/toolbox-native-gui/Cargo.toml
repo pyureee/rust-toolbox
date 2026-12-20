@@ -1,0 +1,64 @@
+[package]
+name = "toolbox-native-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+default-run = "toolbox-native-gui"
+
+[features]
+ui-verify = ["gpui/test-support", "gpui_platform/test-support"]
+shinra-preview = ["toolbox-native/shinra-preview", "dep:windows"]
+memory-profile = ["toolbox-native/memory-profile"]
+compact-pr-records = ["toolbox-native/compact-pr-records"]
+
+[dependencies]
+anyhow = "1.0"
+async-channel = "2.5"
+gpui = { git = "https://github.com/zed-industries/zed", rev = "4ce4b7b567acbe9a9f86a027458f8122c626d8a7" }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "4ce4b7b567acbe9a9f86a027458f8122c626d8a7" }
+# Same crate GPUI decodes images with; used to hold the gear's stopped frame.
+image = { version = "0.25", default-features = false }
+serde_json = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+unicode-segmentation = "1"
+raw-window-handle = { version = "0.6.2" }
+windows = { version = "=0.62.2", optional=true, features=["Win32_Media_Speech","Win32_System_Com","Win32_Globalization"] }
+toolbox-native = { path = "../../native" }
+windows-sys = { version = "0.59", features = ["Win32_UI_Controls_Dialogs", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_Shell", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_Media_Multimedia", "Win32_System_Diagnostics_Debug", "Win32_System_Pipes"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Pipes"] }
+
+[[bin]]
+name = "toolbox-native-gui"
+path = "src/main.rs"
+
+# Shipped as "Rust Toolbox.exe": installs downloaded updates, then starts the app.
+[[bin]]
+name = "rust-toolbox-launcher"
+path = "src/launcher_main.rs"
+
+[[bin]]
+name = "toolbox-memory-candidate"
+path = "src/main.rs"
+required-features = ["memory-profile"]
+
+[[example]]
+name = "phase2-owner-bench"
+path = "examples/phase2-owner-bench.rs"
+required-features = ["memory-profile"]
+
+[[example]]
+name = "phase2-pr-bench"
+path = "examples/phase2-pr-bench.rs"
+required-features = ["memory-profile"]
+
+[[example]]
+name = "phase2-gpui-floor"
+path = "examples/phase2-gpui-floor.rs"
+required-features = ["memory-profile", "ui-verify"]
+
+[[example]]
+name = "memory-cache-bench"
+path = "examples/memory-cache-bench.rs"
+required-features = ["memory-profile"]

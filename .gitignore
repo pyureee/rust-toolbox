@@ -1,0 +1,8 @@
+target/
+dist/
+*.key
+update/
+logs/
+*.log
+*.lock
+!Cargo.lock
