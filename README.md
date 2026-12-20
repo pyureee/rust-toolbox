@@ -21,9 +21,6 @@ Fresh installs start with conservative defaults:
 - **Macro Maker:** `repeaterEnabled`, `repeaterOnlyInCombat`,
   `toggleRepeaterKeyEnabled`, and `repeaterStartSuspended` are all `false`, and
   all 13 class macro files start disabled with empty `skills`.
-- **Ping Remover (`ping-remover-legacy`):** optional plugins (`easy_ohs`,
-  `lancer_auto_block`, `zerk_auto_block`, `lancer_entry_precast`, `usingVPN`,
-  `bpr`, `predictAttack`, `fakePing`, `debug`) are all `false`.
 - **Shinra Meter (`shinra-meter-asura`):** upload credentials are blank and
   server uploads are disabled.
 
