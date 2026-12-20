@@ -48,6 +48,7 @@ pub(super) fn stage_with(
         .build()?;
     let (bytes, signature, manifest) = runtime.block_on(async {
         let client = reqwest::Client::builder()
+            .no_hickory_dns()
             .connect_timeout(Duration::from_secs(10))
             .read_timeout(Duration::from_secs(30))
             .build()?;

@@ -6,6 +6,8 @@
     "minorPatchVersion":  2,
     "platform":  "pc",
     "cameraEnabled":  true,
+    "cameraSettings":  "camera-control.json",
+    "checkIntegrity":  true,
     "modules":  [
                     {
                         "id":  "afker",

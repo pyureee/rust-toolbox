@@ -60,6 +60,9 @@ Copy-Item -Path (Join-Path $root 'release\modules\*') -Destination (Join-Path $o
 
 # Ensure empty directories exist for fileless modules declared in profile.json
 $profile = Get-Content -Raw -LiteralPath (Join-Path $out 'profile.json') | ConvertFrom-Json
+if ($profile.checkIntegrity -ne $true) {
+    throw 'profile.json must set checkIntegrity=true for patch 100 padded client packets.'
+}
 foreach ($m in $profile.modules) {
     $modDir = Join-Path (Join-Path $out 'modules') $m.id
     if (!(Test-Path -LiteralPath $modDir)) {

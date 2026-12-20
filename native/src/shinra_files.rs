@@ -87,6 +87,7 @@ impl GlyphUploadTask {
                 "Glyph URL must use HTTP or HTTPS"
             );
             let client = reqwest::Client::builder()
+                .no_hickory_dns()
                 .timeout(std::time::Duration::from_secs(40))
                 .build()?;
             let mut request = client
@@ -116,6 +117,7 @@ impl UploadTask {
                 "Upload URL must use HTTP or HTTPS"
             );
             let client = reqwest::Client::builder()
+                .no_hickory_dns()
                 .timeout(std::time::Duration::from_secs(40))
                 .build()?;
             if !self.server.allowed_area_url.trim().is_empty() {

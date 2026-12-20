@@ -111,8 +111,9 @@ pub fn check_repository(current: &str, repository: &str, api: &str) -> Result<Up
         .build()?;
     let (status, body) = runtime.block_on(async {
         let client = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(15))
+            .no_hickory_dns()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(20))
             .build()?;
         let response = client
             .get(&url)
