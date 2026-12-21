@@ -5699,7 +5699,7 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "toolbox-core"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5757,7 +5757,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-native-gui"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "anyhow",
  "async-channel",
