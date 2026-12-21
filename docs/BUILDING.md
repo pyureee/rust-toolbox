@@ -46,7 +46,8 @@ optionally `-GameCookedPc` / `-SkillSnapshot`).
 Supply a folder containing `bin\tera-client-interface-64.dll` (matching the
 SHA-256 in `release\defaults\game-client.json`) and any optional runtime asset
 directories (`modules\ping-remover-legacy\skills`,
-`modules\shinra-meter-asura\resources\{data,icons,img,sound}`):
+`modules\shinra-meter-asura\resources\{data,icons,img,sound}`, and the 5 base
+files in `modules\ninja-skill-effects\data\`):
 
 ```powershell
 .\scripts\assemble-release.ps1 -ReleaseInputs <inputs-folder> -OutputDirectory dist\release

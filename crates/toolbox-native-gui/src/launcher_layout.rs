@@ -1708,19 +1708,7 @@ impl Launcher {
                         }),
                 )
             })
-            .child(state)
-            .child(
-                icon_button(SharedString::from(format!("more-{id}")), "more", p)
-                    .tooltip(crate::meter_tooltip::text("More actions"))
-                    .when(expanded, |b| b.bg(tint_alpha(p.accent(), 0.13)))
-                    .on_click(cx.listener({
-                        let id = id.clone();
-                        move |view, _, _, cx| {
-                            view.toggle_mod(&id);
-                            cx.notify();
-                        }
-                    })),
-            );
+            .child(state);
         let mut row = div()
             .id(SharedString::from(format!("mod-{id}")))
             .w_full()
@@ -1743,7 +1731,7 @@ impl Launcher {
                 div()
                     .h(px(42.))
                     .pl(px(14.))
-                    .pr(px(8.))
+                    .pr(px(12.))
                     .flex()
                     .items_center()
                     .gap(px(8.))

@@ -55,7 +55,7 @@ only retrieves release information.
 1. Raise `version` in `[workspace.package]` of `Cargo.toml`.
 2. Run:
    ```powershell
-   .\scripts\make-update-package.ps1 -KeyFile <private-key-path> -OutputDirectory dist\update-<version>
+   .\scripts\make-update-package.ps1 -KeyFile <private-key-path> -ReleaseInputs <inputs-folder> -OutputDirectory dist\update-<version>
    ```
 3. Attach `rust-toolbox-update.zip`, `rust-toolbox-update.json`, and
    `rust-toolbox-update.json.sig` (plus the installer and portable zip) to a

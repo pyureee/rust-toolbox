@@ -293,6 +293,11 @@ pub struct SettingsWindow {
     retry: Option<(String, Value)>,
     error: Option<(String, String)>,
     saved: Option<String>,
+    ninja_apply_color: String,
+    color_picker_open: bool,
+    boss_cards_collections: Vec<toolbox_native::auto_boss_cards::CollectionOption>,
+    boss_cards_menu: Option<boss_cards::BossCardsSlot>,
+    boss_cards_bounds: [gpui::Bounds<gpui::Pixels>; 2],
     colors: Colors,
     focus: BTreeMap<String, FocusHandle>,
     discard_focus: FocusHandle,
@@ -319,6 +324,11 @@ impl SettingsWindow {
         } else {
             Vec::new()
         };
+        let boss_cards_collections = if id == "auto-boss-cards" {
+            controller.lock().unwrap().read_boss_cards_collections()
+        } else {
+            Vec::new()
+        };
         Ok(cx.new(move |cx: &mut Context<Self>| {
             let input = cx.new(|cx| TextField::new("Enter a value", cx));
             cx.subscribe(&input, |view, _, event, cx| {
@@ -327,11 +337,21 @@ impl SettingsWindow {
                         if let Some(key) = &view.editing {
                             // Ignore deferred notifications from a previously active field.
                             if view.error.is_some() && view.input.read(cx).text == *text {
-                                view.error = view.field(key).and_then(|old| {
-                                    parse_value(old, text)
+                                if ninja::is_ninja_key(key) {
+                                    view.error = ninja::validate_edit(key, text)
                                         .err()
-                                        .map(|error| (key.clone(), error))
-                                });
+                                        .map(|error| (key.clone(), error));
+                                } else if boss_cards::is_mresist_key(key) {
+                                    view.error = boss_cards::validate_mresist(text)
+                                        .err()
+                                        .map(|error| (key.clone(), error));
+                                } else {
+                                    view.error = view.field(key).and_then(|old| {
+                                        parse_value(old, text)
+                                            .err()
+                                            .map(|error| (key.clone(), error))
+                                    });
+                                }
                                 cx.notify();
                             }
                         }
@@ -369,6 +389,11 @@ impl SettingsWindow {
                 retry: None,
                 error: None,
                 saved: None,
+                ninja_apply_color: "#FF4400".into(),
+                color_picker_open: false,
+                boss_cards_collections,
+                boss_cards_menu: None,
+                boss_cards_bounds: Default::default(),
                 colors: Colors {
                     ink: 0xf4f6f9,
                     muted: 0xced5df,
@@ -461,6 +486,26 @@ impl SettingsWindow {
     /// Re-read the actual input entity and complete the write before allowing the tab to close.
     pub fn finish_edit(&mut self, cx: &mut Context<Self>) -> bool {
         if let Some(key) = self.editing.clone() {
+            if ninja::is_ninja_key(&key) {
+                let raw = self.input.read(cx).text.clone();
+                if !self.ninja_commit_edit(&key, &raw, cx) {
+                    return false;
+                }
+                self.editing = None;
+                self.error = None;
+                cx.notify();
+                return true;
+            }
+            if boss_cards::is_mresist_key(&key) {
+                let raw = self.input.read(cx).text.clone();
+                if !self.boss_cards_commit_mresist(&raw, cx) {
+                    return false;
+                }
+                self.editing = None;
+                self.error = None;
+                cx.notify();
+                return true;
+            }
             let Some(old) = self.field(&key) else {
                 self.error = Some((key, "This setting is no longer available.".into()));
                 cx.notify();
@@ -861,7 +906,9 @@ impl SettingsWindow {
     }
 }
 mod actions;
+mod boss_cards;
 mod classes;
+mod ninja;
 mod scrollbar;
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -922,6 +969,8 @@ impl Render for SettingsWindow {
             (c.snapshot().engine.is_some(), c.can_reload_module(&self.id))
         };
         let is_macro = self.id == "macro-maker";
+        let is_ninja = self.id == "ninja-skill-effects";
+        let is_boss_cards = self.id == "auto-boss-cards";
         let status = if self.error.as_ref().is_some_and(|(key, _)| key == "reload") {
             "Reload failed".into()
         } else if self.error.is_some() {
@@ -1056,6 +1105,8 @@ impl Render for SettingsWindow {
             .child(div().text_xs().text_color(rgb(p.muted)).child(
                 if is_macro {
                     "Turn on a skill to assign its key. Use Save Macro to apply skill actions."
+                } else if is_boss_cards {
+                    "Changes save automatically and apply live while connected. In-game: bcards mresist <value> · bcards refresh."
                 } else if Controller::mod_settings_apply_on_game_start(&self.id) {
                     "Changes save automatically. They apply the next time TERA starts, once every TERA client is closed."
                 } else {
@@ -1064,7 +1115,7 @@ impl Render for SettingsWindow {
             ));
         let mut list = div()
             .id("mod-settings-scroll")
-            .when(is_macro || self.id == "ping-remover-legacy", |list| {
+            .when(is_macro || is_ninja || self.id == "ping-remover-legacy", |list| {
                 list.track_scroll(&self.scroll).min_w_0()
             })
             .when(self.picker_open, |list| {
@@ -1078,11 +1129,24 @@ impl Render for SettingsWindow {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap(px(if is_macro { 7. } else { 15. }));
+            .gap(px(if is_macro || is_ninja { 7. } else { 15. }));
         let mut index = 0;
         let mut class_section = 0;
         let is_pr = self.id == "ping-remover-legacy";
-        for section in if is_pr { Section::PR } else { Section::ALL } {
+        if is_ninja {
+            list = list.children(self.ninja_section(cx));
+            index = 1;
+        } else if is_boss_cards {
+            list = list.children(self.boss_cards_section(cx));
+            index = 1;
+        }
+        for &section in if is_ninja || is_boss_cards {
+            &[][..]
+        } else if is_pr {
+            &Section::PR[..]
+        } else {
+            &Section::ALL[..]
+        } {
             let switches = match section {
                 Section::Switches if is_pr => Some(PR_SETTINGS),
                 Section::Plugins => Some(PR_PLUGINS),
@@ -1186,11 +1250,12 @@ impl Render for SettingsWindow {
             .flex_col()
             .gap(px(17.))
             .p_5()
-            .when(is_macro, |page| page.py_3().gap(px(8.)))
+            .when(is_macro || is_ninja, |page| page.py_3().gap(px(8.)))
+            .when(is_boss_cards, |page| page.py_3().gap(px(14.)))
             .font_family("Segoe UI")
             .text_color(rgb(p.ink))
             .child(header)
-            .child(if is_macro || is_pr {
+            .child(if is_macro || is_ninja || is_pr {
                 self.scrollable_macros(list, cx).into_any_element()
             } else {
                 list.into_any_element()

@@ -104,6 +104,38 @@ foreach ($relFile in $optionalFiles) {
     }
 }
 
+# Ninja Skill Effects base runtime data (never copy user config.json, launch.log, or generated selected.gpk)
+$ninjaBaseFiles = @(
+    'modules\ninja-skill-effects\data\routes.json',
+    'modules\ninja-skill-effects\data\palette.json',
+    'modules\ninja-skill-effects\data\extra.bin',
+    'modules\ninja-skill-effects\data\NinjaSkillColors.gpk',
+    'modules\ninja-skill-effects\data\S1UI_CardComposeWindow.gpk'
+)
+$ninjaAnchorSha256 = '812ce57e62351d84159bab36c44376bc3b78714f37f0dff8d03dfe2df5f21839'
+$ninjaPresent = @($ninjaBaseFiles | Where-Object { Test-Path -LiteralPath (Join-Path $inputs $_) -PathType Leaf })
+if ($ninjaPresent.Count -gt 0) {
+    if ($ninjaPresent.Count -ne $ninjaBaseFiles.Count) {
+        $missing = @($ninjaBaseFiles | Where-Object { $_ -notin $ninjaPresent })
+        throw "Incomplete Ninja Skill Effects data in ${inputs}: missing $($missing -join ', ')"
+    }
+    $routesSpec = Get-Content -Raw -LiteralPath (Join-Path $inputs 'modules\ninja-skill-effects\data\routes.json') | ConvertFrom-Json
+    $pkgHash = (Get-FileHash -LiteralPath (Join-Path $inputs 'modules\ninja-skill-effects\data\NinjaSkillColors.gpk') -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($pkgHash -ne $routesSpec.package.sha256.ToLowerInvariant()) {
+        throw "SHA-256 mismatch for NinjaSkillColors.gpk: got $pkgHash, expected $($routesSpec.package.sha256)"
+    }
+    $anchorHash = (Get-FileHash -LiteralPath (Join-Path $inputs 'modules\ninja-skill-effects\data\S1UI_CardComposeWindow.gpk') -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($anchorHash -ne $ninjaAnchorSha256) {
+        throw "SHA-256 mismatch for S1UI_CardComposeWindow.gpk: got $anchorHash, expected $ninjaAnchorSha256"
+    }
+    foreach ($relFile in $ninjaBaseFiles) {
+        $srcFile = Join-Path $inputs $relFile
+        $dstFile = Join-Path $out $relFile
+        $null = New-Item -ItemType Directory -Path (Split-Path -Parent $dstFile) -Force
+        Copy-Item -LiteralPath $srcFile -Destination $dstFile -Force
+    }
+}
+
 # 5. Layout check via Rust Toolbox.exe --check-layout
 & (Join-Path $out 'Rust Toolbox.exe') --check-layout
 if ($LASTEXITCODE -ne 0) { throw 'Launcher --check-layout failed.' }
@@ -119,10 +151,20 @@ if ($inspect.ready_to_start -ne $true -or $inspect.native_game_bridge -ne $true 
     throw "Profile inspection failed: $inspectRaw"
 }
 
-# 7. Reject disallowed extensions inside the assembled folder
+# 7. Reject disallowed extensions inside the assembled folder (only verified Ninja base GPKs are allowlisted)
+$allowedGpks = @(
+    'modules/ninja-skill-effects/data/ninjaskillcolors.gpk',
+    'modules/ninja-skill-effects/data/s1ui_cardcomposewindow.gpk'
+)
 $badExts = @('.pdb', '.js', '.cjs', '.mjs', '.node', '.ahk', '.key', '.gpk')
 $badFiles = @(Get-ChildItem -LiteralPath $out -Recurse -File | Where-Object {
-    $_.Extension.ToLowerInvariant() -in $badExts
+    $ext = $_.Extension.ToLowerInvariant()
+    if ($ext -notin $badExts) { return $false }
+    if ($ext -eq '.gpk') {
+        $rel = $_.FullName.Substring($out.TrimEnd('\').Length + 1).Replace('\', '/').ToLowerInvariant()
+        return $rel -notin $allowedGpks
+    }
+    $true
 })
 if ($badFiles.Count) {
     throw "Disallowed files in assembled release: $($badFiles.FullName -join ', ')"

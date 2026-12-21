@@ -62,7 +62,9 @@ pub(crate) fn install(
         return crate::ping::install(root, runtime, owner, dispatch, chat, _clock, services);
     }
     if id == "auto-boss-cards" {
-        return crate::auto_boss_cards::install(runtime, owner, dispatch, chat, _clock, services);
+        return crate::auto_boss_cards::install(
+            root, runtime, owner, dispatch, chat, _clock, services,
+        );
     }
     if id == "resistance-tracker" {
         return crate::resistance_tracker::install(runtime, owner, dispatch, chat, _clock, services);

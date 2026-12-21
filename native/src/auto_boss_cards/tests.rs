@@ -160,15 +160,11 @@ fn spreadsheet_scores_and_complete_sets_match_source_oracle() {
         duplicates: 1,
         combinations: 1,
     };
-    for (job, damage, species, deck, effect, score) in [
-        (0, true, 8, vec![3, 4], 70, Some(11.999070857521113)),
-        (0, true, 4, vec![3], 70, Some(11.214084363849514)),
-        (6, false, 8, vec![5], 71, None),
-        (0, false, 8, vec![2], 70, None),
+    for (job, species, deck, effect, score) in [
+        (0, 8, vec![3, 4], 70, Some(11.999070857521113)),
+        (0, 4, vec![3], 70, Some(11.214084363849514)),
     ] {
-        let mode = Config::read(&json!({"optimizePower":damage}))
-            .mode(job)
-            .unwrap();
+        let mode = Config::read(&json!({})).mode(job).unwrap();
         let plan = planner::plan(planner::Input {
             catalog: &catalog,
             owned: &BTreeMap::from([(1, 2), (2, 2), (3, 2), (4, 2), (5, 2), (6, 1)]),
@@ -183,7 +179,7 @@ fn spreadsheet_scores_and_complete_sets_match_source_oracle() {
             species: true,
             manage_cards: true,
             manage: true,
-            model: damage.then_some(&model),
+            model: Some(&model),
         })
         .unwrap();
         assert_eq!(plan.cards, Some(deck));
@@ -192,6 +188,27 @@ fn spreadsheet_scores_and_complete_sets_match_source_oracle() {
             assert!(((plan.damage_gain.unwrap() + 1.) * base - score).abs() < 1e-8);
         }
     }
+    // Healer (job 6) keeps Magical Defense priority when model is absent; non-healer falls back to Power.
+    let healer_mode = Config::read(&json!({})).mode(6).unwrap();
+    let healer_plan = planner::plan(planner::Input {
+        catalog: &catalog,
+        owned: &BTreeMap::from([(1, 2), (2, 2), (3, 2), (4, 2), (5, 2), (6, 1)]),
+        equipped: &BTreeSet::from([1]),
+        active: &BTreeSet::new(),
+        limits,
+        mode: &healer_mode,
+        npc: &Npc {
+            species: 8,
+            size: "all".into(),
+        },
+        species: true,
+        manage_cards: true,
+        manage: true,
+        model: None,
+    })
+    .unwrap();
+    assert_eq!(healer_plan.cards, Some(vec![5]));
+    assert_eq!(healer_plan.collections, Some(vec![71]));
 }
 
 #[test]
@@ -316,14 +333,17 @@ fn bcards_mresist_persists_across_restarts_and_never_inspects_party() {
         "live",
     )
     .unwrap();
-    let port = install(&mut runtime, &owner, &mut d, chat, clock, &services).unwrap();
+    let port = install(root.path(), &mut runtime, &owner, &mut d, chat, clock, &services).unwrap();
 
-    // Missing keys from existing config.json are backfilled to their defaults.
+    // Missing keys from existing config.json are backfilled to the minimal schema defaults.
     let loaded = settings.get("auto-boss-cards").unwrap().data();
     assert_eq!(loaded["healerMagicResist"], json!(0));
-    assert_eq!(loaded["manageCards"], json!(false));
-    assert_eq!(Config::read(&loaded).healer_mresist, 0.0);
-    assert!(!Config::read(&loaded).manage_cards);
+    assert_eq!(loaded["fixedCollectionEffect"], json!(0));
+    assert_eq!(loaded["secondaryCollectionEffect"], json!(0));
+    let cfg0 = Config::read(&loaded);
+    assert_eq!(cfg0.healer_mresist, 0.0);
+    assert_eq!(cfg0.fixed_collection_effect, None);
+    assert_eq!(cfg0.secondary_collection_effect, None);
 
     let packet = |d: &mut Dispatch, name: &str, data: Value| {
         let (v, _) = d.get_compiled_definition(name, None).unwrap();
@@ -368,9 +388,17 @@ fn bcards_mresist_persists_across_restarts_and_never_inspects_party() {
     runtime
         .execute(&mut d, &["bcards".into(), "mresist".into()])
         .unwrap();
+    // Removed subcommands fall through without modifying state, and `refresh` re-requests snapshots.
     runtime
         .execute(&mut d, &["bosscards".into(), "healer".into()])
         .unwrap();
+    runtime
+        .execute(&mut d, &["bcards".into(), "refresh".into()])
+        .unwrap();
+    let card_req = d
+        .opcode_for_name("C_REQUEST_OTHERS_CARD_DATA_WITH_GAMEID")
+        .unwrap();
+    assert!(d.emitted_packets.iter().any(|p| p.opcode == card_req));
 
     // Reload from disk (simulating next Rust Toolbox startup): value persists until changed.
     let fresh_bank = crate::settings::Bank::new(root.path());
@@ -669,13 +697,14 @@ fn oracle_plan(input: &planner::Input) -> planner::Plan {
             a.total_cmp(&b)
         }
     }
-    fn mcmp(a: &damage::Values, b: &damage::Values, metrics: &[Option<Stat>; 2]) -> Ordering {
-        metrics
-            .iter()
-            .flatten()
-            .map(|&s| scmp(a[s as usize], b[s as usize]))
-            .find(|&c| c != Ordering::Equal)
-            .unwrap_or(Ordering::Equal)
+    fn tie_priority_cmp(a: &damage::Values, b: &damage::Values, magical: bool) -> Ordering {
+        for stat in planner::tie_priority_order(magical) {
+            let c = scmp(a[stat as usize], b[stat as usize]);
+            if c != Ordering::Equal {
+                return c;
+            }
+        }
+        Ordering::Equal
     }
     fn tie_cmp(
         a: &(Vec<Id>, Id, usize),
@@ -896,17 +925,41 @@ fn oracle_plan(input: &planner::Input) -> planner::Plan {
             input,
             &mut legal_cols,
         );
-        if input.mode.separate_collections {
-            let best_vals = legal_cols
-                .iter()
-                .map(|c| eff_vals(&c.3))
-                .max_by(|a, b| mcmp(a, b, &input.mode.collection_metrics))
-                .unwrap_or([0.; damage::STATS.len()]);
-            legal_cols.retain(|c| {
-                mcmp(&eff_vals(&c.3), &best_vals, &input.mode.collection_metrics)
-                    == Ordering::Equal
-            });
-        }
+        let is_pinned = |id: Id| {
+            input.mode.fixed_collection_effect == Some(id)
+                || input.mode.secondary_collection_effect == Some(id)
+        };
+        let is_species_match = |id: Id, ps: &[Id]| {
+            !is_pinned(id)
+                && input.species
+                && input.npc.species != 0
+                && ps.iter().any(|pid| {
+                    input.catalog.passives.get(pid).is_some_and(|p| {
+                        p.species == input.npc.species
+                            && matches(input.npc, input.species, p.species, &p.size)
+                    })
+                })
+        };
+        let pinned_ids: BTreeSet<Id> = opts
+            .iter()
+            .filter(|(id, _)| is_pinned(*id))
+            .map(|(id, _)| *id)
+            .collect();
+        let match_ids: BTreeSet<Id> = opts
+            .iter()
+            .filter(|(id, ps)| is_species_match(*id, ps))
+            .map(|(id, _)| *id)
+            .collect();
+        let req_pinned = pinned_ids.len().min(input.limits.combinations);
+        let auto_slots = 2usize
+            .saturating_sub(pinned_ids.len())
+            .min(input.limits.combinations.saturating_sub(req_pinned));
+        let req_matches = match_ids.len().min(auto_slots);
+        legal_cols.retain(|c| {
+            let p = c.0.iter().filter(|id| pinned_ids.contains(id)).count();
+            let m = c.0.iter().filter(|id| match_ids.contains(id)).count();
+            p == req_pinned && m >= req_matches
+        });
     }
 
     let mut best: Option<(
@@ -916,6 +969,7 @@ fn oracle_plan(input: &planner::Input) -> planner::Plan {
         damage::Values,
         f64,
     )> = None;
+    let primary = input.mode.primary_fallback;
     for d in &legal_decks {
         for c in &legal_cols {
             let combined = merge_eff(&d.3, &c.3);
@@ -929,7 +983,14 @@ fn oracle_plan(input: &planner::Input) -> planner::Plan {
                     Ordering::Equal
                 })
                 .then_with(|| scmp(score, *oscore))
-                .then_with(|| mcmp(&vals, ovals, &input.mode.metrics))
+                .then_with(|| {
+                    if input.model.is_none() {
+                        scmp(vals[primary as usize], ovals[primary as usize])
+                    } else {
+                        Ordering::Equal
+                    }
+                })
+                .then_with(|| tie_priority_cmp(&vals, ovals, input.mode.magical))
                 .then_with(|| (d.2 + c.2).cmp(&(od.2 + oc.2)))
                 .then_with(|| (od.0.len() + oc.0.len()).cmp(&(d.0.len() + c.0.len())))
                 .then_with(|| od.1.cmp(&d.1))
@@ -943,7 +1004,6 @@ fn oracle_plan(input: &planner::Input) -> planner::Plan {
         }
     }
     let (d, c, combined, vals, score) = best.unwrap();
-    let primary = input.mode.metrics[0].unwrap();
     planner::Plan {
         cards: input.manage_cards.then(|| d.0.clone()),
         collections: input.manage.then(|| c.0.clone()),
@@ -995,52 +1055,14 @@ fn randomized_planner_matches_brute_force_oracle() {
             5 => 7,         // healer (Mystic)
             _ => 8,         // hybrid / magical
         };
-        let (priority_str, secondary_str, col_prio, col_sec) = if matches!(job, 6 | 7) {
-            if case % 14 < 7 {
-                (
-                    "magicalDefense",
-                    if rng.bool(1, 2) { "power" } else { "none" },
-                    "class",
-                    "auto",
-                )
-            } else {
-                ("magicalCritPower", "power", "class", "auto")
-            }
-        } else if !optimize && case % 5 == 0 {
-            let p = if job == 0 {
-                "physicalCritPower"
-            } else {
-                "magicalCritPower"
-            };
-            let cp = if rng.bool(1, 2) {
-                "power"
-            } else {
-                "physicalAttack"
-            };
-            let cs = match rng.usize(3) {
-                0 => "auto",
-                1 => "none",
-                _ => "critFactor",
-            };
-            (p, "none", cp, cs)
-        } else {
-            (
-                "class",
-                if rng.bool(1, 3) { "power" } else { "none" },
-                "cards",
-                "auto",
-            )
-        };
-        let cfg = Config::read(&json!({
-            "optimizePower": optimize,
-            "priority": priority_str,
-            "secondary": secondary_str,
-            "collectionPriority": col_prio,
-            "collectionSecondary": col_sec,
-            "useSpecies": use_species,
-            "manageCombines": manage,
-        }));
-        let mode = cfg.mode(job).unwrap();
+        let mut rng_mode = Config::read(&json!({})).mode(job).unwrap();
+        if case % 5 == 0 {
+            rng_mode.fixed_collection_effect = Some(2);
+        }
+        if case % 7 == 0 {
+            rng_mode.secondary_collection_effect = Some(4);
+        }
+        let mode = rng_mode;
 
         let npc_species = 10 + rng.usize(3) as u32;
         let npc_size = ["small", "medium", "large"][rng.usize(3)];
@@ -1242,7 +1264,7 @@ fn randomized_planner_matches_brute_force_oracle() {
             },
         };
 
-        let mut model = if mode.damage {
+        let mut model = if optimize {
             let stats = Stats {
                 values: [
                     if case % 11 == 0 { -20. } else { 250. },
@@ -1341,8 +1363,16 @@ fn randomized_planner_matches_brute_force_oracle() {
                     actual.cards, oracle.cards,
                     "case {case} manage_cards={manage_cards} cards mismatch"
                 );
+                let sorted = |c: &Option<Vec<Id>>| {
+                    c.as_ref().map(|ids| {
+                        let mut v = ids.clone();
+                        v.sort_unstable();
+                        v
+                    })
+                };
                 assert_eq!(
-                    actual.collections, oracle.collections,
+                    sorted(&actual.collections),
+                    sorted(&oracle.collections),
                     "case {case} manage_cards={manage_cards} collections mismatch"
                 );
                 assert_eq!(actual.primary, oracle.primary);
@@ -1714,14 +1744,14 @@ fn endgame_stress_test_completes_within_limits() {
 }
 
 #[test]
-fn fixed_collection_uses_a_species_match_or_at_last_united() {
+fn main_and_secondary_collection_dropdowns_follow_auto_species_then_math() {
     let mut catalog = Catalog::default();
     for (id, passive, stat, method, amount, species) in [
         (35, 35003302, 1006, 2, 0.0369, 1), // Lie Like a Rug
-        (23, 35002201, 1102, 2, 2000., 1), // Immense
-        (25, 35002401, 1102, 2, 2000., 3), // Nyah, Nyah!
-        (17, 35100007, 1, 3, 1.01, 0),    // At Last United
-        (8, 42, 1002, 2, 10_000., 0),     // Higher-scoring, non-species alternative
+        (23, 35002201, 1102, 2, 2000., 1),  // Immense (Giant)
+        (25, 35002401, 1102, 2, 2000., 3),  // Nyah, Nyah! (Dragon)
+        (17, 35100007, 1, 3, 1.01, 0),      // At Last United
+        (8, 42, 1002, 2, 10_000., 0),       // Highest-math non-species option
     ] {
         catalog.cards.insert(
             id,
@@ -1756,8 +1786,6 @@ fn fixed_collection_uses_a_species_match_or_at_last_united() {
             },
         );
     }
-    let cfg = Config::read(&json!({"fixedCollectionEffect": 35, "noSpeciesCollectionEffect": 17}));
-    let mode = cfg.mode(11).unwrap();
     let model = Model::profile(
         Stats {
             values: [
@@ -1776,7 +1804,12 @@ fn fixed_collection_uses_a_species_match_or_at_last_united() {
         &BTreeMap::from([(1, 1)]),
     )
     .unwrap();
-    let plan = |boss, slots, locked, active, manage| {
+    let plan = |main, secondary, boss, slots, locked, active, manage| {
+        let cfg = Config::read(&json!({
+            "fixedCollectionEffect": main,
+            "secondaryCollectionEffect": secondary
+        }));
+        let mode = cfg.mode(11).unwrap();
         planner::plan(planner::Input {
             catalog: &catalog,
             owned: &[8, 17, 23, 25, 35]
@@ -1797,29 +1830,238 @@ fn fixed_collection_uses_a_species_match_or_at_last_united() {
                 species: boss,
                 size: "large".into(),
             },
-            species: cfg.species,
-            manage_cards: cfg.manage_cards,
+            species: true,
+            manage_cards: false,
             manage,
             model: Some(&model),
         })
         .unwrap()
     };
 
-    let giant = plan(1, 2, None, 25, true);
-    assert_eq!(giant.collections, Some(vec![35, 23]));
-    assert_eq!(giant.primary_gain, 0.);
-    assert_eq!(giant.cards, None);
-    let dragon = plan(3, 2, None, 23, true);
-    assert_eq!(dragon.collections, Some(vec![35, 25]));
-    assert_eq!(dragon.primary_gain, 0.);
-    assert_eq!(plan(3, 3, None, 23, true).collections, Some(vec![35, 25, 8]));
-    assert_eq!(plan(0, 2, None, 25, true).collections, Some(vec![35, 17]));
-    assert_eq!(plan(0, 1, None, 25, true).collections, Some(vec![35]));
-    assert_eq!(plan(3, 0, None, 25, true).collections, Some(vec![]));
-    assert_eq!(plan(3, 2, Some(35), 35, true).collections, Some(vec![25, 8]));
-    assert_eq!(plan(3, 2, Some(25), 23, true).collections, Some(vec![35]));
-    assert_eq!(plan(0, 2, Some(17), 25, true).collections, Some(vec![35]));
-    assert_eq!(plan(3, 2, None, 25, false).collections, None);
+    // Main pinned, Secondary = Auto: species match fills slot 2; no-species falls back to best math (8).
+    assert_eq!(plan(35, 0, 1, 2, None, 25, true).collections, Some(vec![35, 23]));
+    assert_eq!(plan(35, 0, 3, 2, None, 23, true).collections, Some(vec![35, 25]));
+    assert_eq!(plan(35, 0, 3, 3, None, 23, true).collections, Some(vec![35, 25, 8]));
+    assert_eq!(plan(35, 0, 0, 2, None, 25, true).collections, Some(vec![35, 8]));
+    assert_eq!(plan(35, 0, 0, 1, None, 25, true).collections, Some(vec![35]));
+    assert_eq!(plan(35, 0, 3, 0, None, 25, true).collections, Some(vec![]));
+    // Missing pinned or missing species match fills remaining slots by math instead of leaving them empty.
+    assert_eq!(plan(35, 0, 3, 2, Some(35), 35, true).collections, Some(vec![25, 8]));
+    assert_eq!(plan(35, 0, 3, 2, Some(25), 23, true).collections, Some(vec![35, 8]));
+    // Auto / Auto: uses boss species matches first, else best by math.
+    assert_eq!(plan(0, 0, 3, 2, None, 17, true).collections, Some(vec![25, 8]));
+    assert_eq!(plan(0, 0, 1, 2, None, 17, true).collections, Some(vec![23, 35]));
+    assert_eq!(plan(0, 0, 0, 2, None, 17, true).collections, Some(vec![8, 17]));
+    // Main = Auto, Secondary pinned; Main & Secondary both pinned.
+    assert_eq!(plan(0, 17, 3, 2, None, 23, true).collections, Some(vec![17, 25]));
+    assert_eq!(plan(35, 17, 3, 2, None, 25, true).collections, Some(vec![35, 17]));
+    assert_eq!(plan(35, 17, 3, 3, None, 25, true).collections, Some(vec![35, 17, 8]));
+    // Duplicate ID in Secondary is ignored (treated as Auto).
+    assert_eq!(plan(35, 35, 3, 2, None, 23, true).collections, Some(vec![35, 25]));
+    assert_eq!(plan(35, 0, 3, 2, None, 25, false).collections, None);
+}
+
+#[test]
+fn equal_damage_ties_break_by_power_amp_crit_piercing_ignore() {
+    let model = Model::profile(
+        Stats {
+            values: [
+                300., 50_000., 0., 1.8, 1.0, 40_000., 0., 5_000., 0., 0., 0., 0., 0.,
+            ],
+            generic_crit: 2.,
+        },
+        &[Skill {
+            id: 10100,
+            physical_factor: 1.0,
+            magical_factor: 0.0,
+            weight: 100.,
+            magical: false,
+        }],
+        false,
+        &BTreeMap::from([(1, 1)]),
+    )
+    .unwrap();
+    let cfg = Config::read(&json!({}));
+    let mode = cfg.mode(0).unwrap();
+    let make_catalog = |items: &[(Id, u32, f64)]| {
+        let mut catalog = Catalog::default();
+        for &(id, stat, amount) in items {
+            catalog.cards.insert(
+                id,
+                Card {
+                    category: id,
+                    property: id,
+                    level: 1,
+                    cost: 1,
+                    activation: 1,
+                    passives: vec![],
+                },
+            );
+            catalog.combinations.insert(
+                id,
+                Combination {
+                    categories: vec![id],
+                    passives: vec![(id * 100, 0)],
+                },
+            );
+            catalog.passives.insert(
+                id * 100,
+                Passive {
+                    kind: 0,
+                    method: 2,
+                    stat,
+                    amount,
+                    condition: 0,
+                    condition_value: 0.,
+                    species: 0,
+                    size: "all".into(),
+                    probability: 1.,
+                },
+            );
+        }
+        catalog
+    };
+    let run = |items: &[(Id, u32, f64)], active: &[Id]| {
+        let catalog = make_catalog(items);
+        planner::plan(planner::Input {
+            catalog: &catalog,
+            owned: &items.iter().map(|&(id, _, _)| (id, 1)).collect(),
+            equipped: &BTreeSet::new(),
+            active: &active.iter().copied().collect(),
+            limits: Limits {
+                slots: 1,
+                duplicates: 1,
+                cost: 1,
+                combinations: 1,
+            },
+            mode: &mode,
+            npc: &Npc {
+                species: 0,
+                size: "all".into(),
+            },
+            species: true,
+            manage_cards: false,
+            manage: true,
+            model: Some(&model),
+        })
+        .unwrap()
+    };
+    // With PhysicalPiercing capped at 40_000 and Magical* unused, all zero-damage bonuses tie on damage:
+    // Amp (1002) > Crit Power (1006) > Piercing (1007) > Ignore (1010).
+    assert_eq!(run(&[(1, 1006, 0.1), (2, 1002, 500.)], &[1]).collections, Some(vec![2]));
+    assert_eq!(run(&[(1, 1007, 500.), (2, 1006, 0.1)], &[1]).collections, Some(vec![2]));
+    assert_eq!(run(&[(1, 1010, 500.), (2, 1007, 500.)], &[1]).collections, Some(vec![2]));
+    // Real damage ALWAYS beats tie-break order (Ignore +5000 deals more damage than +0-damage Mag Amp).
+    assert_eq!(run(&[(1, 1002, 500.), (2, 1009, 5000.)], &[1]).collections, Some(vec![2]));
+    // Real damage from Power beats Crit Power when it scores higher, and Power beats Amp on equal 0-damage.
+    let zero_model = Model::profile(
+        Stats {
+            values: [
+                300., 0., 0., 0., 0., 40_000., 0., 0., 0., 0., 0., 0., 0.,
+            ],
+            generic_crit: 0.,
+        },
+        &[Skill {
+            id: 10100,
+            physical_factor: 1.0,
+            magical_factor: 0.0,
+            weight: 100.,
+            magical: false,
+        }],
+        false,
+        &BTreeMap::from([(1, 1)]),
+    )
+    .unwrap();
+    let cat = make_catalog(&[(1, 1001, 500.), (2, 3, 10.)]);
+    let tied = planner::plan(planner::Input {
+        catalog: &cat,
+        owned: &BTreeMap::from([(1, 1), (2, 1)]),
+        equipped: &BTreeSet::new(),
+        active: &BTreeSet::from([1]),
+        limits: Limits {
+            slots: 1,
+            duplicates: 1,
+            cost: 1,
+            combinations: 1,
+        },
+        mode: &mode,
+        npc: &Npc {
+            species: 0,
+            size: "all".into(),
+        },
+        species: true,
+        manage_cards: false,
+        manage: true,
+        model: Some(&zero_model),
+    })
+    .unwrap();
+    assert_eq!(tied.collections, Some(vec![2]));
+}
+
+#[test]
+fn collections_cache_round_trips_labels_and_passive_summaries() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut catalog = Catalog::default();
+    catalog.species.insert(1, "Giant".into());
+    catalog.combinations.insert(
+        23,
+        Combination {
+            categories: vec![1],
+            passives: vec![(100, 0)],
+        },
+    );
+    catalog.combinations.insert(
+        99,
+        Combination {
+            categories: vec![2],
+            passives: vec![(101, 0)],
+        },
+    );
+    catalog.passives.insert(
+        100,
+        Passive {
+            kind: 0,
+            method: 2,
+            stat: 1102,
+            amount: 2000.,
+            condition: 25,
+            condition_value: 0.,
+            species: 1,
+            size: "all".into(),
+            probability: 1.,
+        },
+    );
+    catalog.passives.insert(
+        101,
+        Passive {
+            kind: 0,
+            method: 2,
+            stat: 3,
+            amount: 12.,
+            condition: 0,
+            condition_value: 0.,
+            species: 0,
+            size: "all".into(),
+            probability: 1.,
+        },
+    );
+    write_collections_cache(dir.path(), &catalog).unwrap();
+    let items = read_collections(dir.path());
+    assert_eq!(
+        items,
+        vec![
+            CollectionOption {
+                id: 23,
+                label: "Immense".into(),
+                detail: "Giant · Mag. Amp +2000".into(),
+            },
+            CollectionOption {
+                id: 99,
+                label: "Collection #99".into(),
+                detail: "Power +12".into(),
+            },
+        ]
+    );
 }
 
 #[test]
@@ -1869,8 +2111,6 @@ fn collection_only_mode_changes_collections_without_touching_equipped_deck() {
     )
     .unwrap();
     let cfg = Config::read(&defaults());
-    assert!(!cfg.manage_cards);
-    assert!(cfg.collections);
 
     let mut actor = Actor {
         me: Character::default(),
@@ -1888,6 +2128,7 @@ fn collection_only_mode_changes_collections_without_touching_equipped_deck() {
         mobs: IndexMap::new(),
         gone: VecDeque::new(),
         target: None,
+        root: root.path().to_path_buf(),
         settings: settings_bank.get("auto-boss-cards").unwrap(),
         cfg,
         chat,
@@ -1897,7 +2138,6 @@ fn collection_only_mode_changes_collections_without_touching_equipped_deck() {
         plan: None,
         computing: None,
         apply: false,
-        preview: false,
         blocked: false,
         pending: None,
         due: 0,

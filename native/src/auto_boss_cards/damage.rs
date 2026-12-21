@@ -51,9 +51,6 @@ const NAMES: [&str; 13] = [
 ];
 
 impl Stat {
-    pub fn parse(name: &str) -> Option<Self> {
-        STATS[..12].iter().copied().find(|stat| stat.name() == name)
-    }
     pub fn name(self) -> &'static str {
         NAMES[self as usize]
     }
@@ -73,9 +70,6 @@ impl Stat {
             CritFactor => &[6],
             HitDamage => &[152],
         }
-    }
-    pub fn offensive(self) -> bool {
-        (self as usize) < BASE_STATS.len()
     }
     pub fn magical(self) -> bool {
         matches!(

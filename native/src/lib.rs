@@ -8,7 +8,7 @@ pub mod bridge;
 mod broker_watcher;
 mod bugfix;
 pub mod camera;
-mod auto_boss_cards;
+pub mod auto_boss_cards;
 mod card_fusion;
 pub mod chat;
 pub mod client_data;

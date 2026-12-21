@@ -1,38 +1,9 @@
 {
-    "version":  3.0,
-    "data":  {
-                 "enabled":  false,
-                 "optimizePower":  true,
-                 "priority":  "class",
-                 "secondary":  "none",
-                 "collectionPriority":  "cards",
-                 "fixedCollectionEffect":  35,
-                 "noSpeciesCollectionEffect":  17,
-                 "collectionSecondary":  "auto",
-                 "useSpecies":  true,
-                 "detectOnSpawn":  true,
-                 "includeBams":  true,
-                 "detectionRange":  100,
-                 "manageCards":  false,
-                 "manageCombines":  true,
-                 "dryRun":  false,
-                 "notifications":  true,
-                 "debug":  false,
-                 "operationDelay":  120,
-                 "acknowledgementTimeout":  5000,
-                 "job0":  "physicalCritPower",
-                 "job1":  "physicalCritPower",
-                 "job2":  "physicalCritPower",
-                 "job3":  "physicalCritPower",
-                 "job4":  "magicalCritPower",
-                 "job5":  "physicalCritPower",
-                 "job6":  "magicalDefense",
-                 "job7":  "magicalDefense",
-                 "job8":  "magicalCritPower",
-                 "job9":  "magicalCritPower",
-                 "job10":  "physicalCritPower",
-                 "job11":  "magicalCritPower",
-                 "job12":  "physicalCritPower",
-                 "healerMagicResist":  116821
-             }
+  "version": 3.0,
+  "data": {
+    "enabled": false,
+    "healerMagicResist": 116821,
+    "fixedCollectionEffect": 0,
+    "secondaryCollectionEffect": 0
+  }
 }

@@ -24,9 +24,11 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, VecDeque},
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
         mpsc, Arc, Mutex,
@@ -36,6 +38,118 @@ use toolbox_core::{Dispatch, HookFilter, HookOptions};
 
 pub(crate) use config::defaults;
 const NAME: &str = "Auto Boss Cards";
+const COLLECTIONS_CACHE: &str = "modules/auto-boss-cards/collections.json";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CollectionOption {
+    pub id: u32,
+    pub label: String,
+    pub detail: String,
+}
+
+fn known_collection_name(id: Id) -> Option<&'static str> {
+    match id {
+        17 => Some("At Last United"),
+        23 => Some("Immense"),
+        25 => Some("Nyah, Nyah!"),
+        35 => Some("Lie Like a Rug"),
+        _ => None,
+    }
+}
+
+fn passive_stat_label(stat: u32, amount: f64) -> Option<String> {
+    let val = if amount.fract() == 0.0 && amount.abs() < 1e12 {
+        format!("{:+.0}", amount)
+    } else {
+        format!("{:+.4}", amount)
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_string()
+    };
+    Some(match stat {
+        3 => format!("Power {val}"),
+        1001 | 1101 => format!("Phys. Amp {val}"),
+        1002 | 1102 => format!("Mag. Amp {val}"),
+        1005 | 1103 => format!("Phys. Crit Power {val}"),
+        1006 | 1104 => format!("Mag. Crit Power {val}"),
+        1007 => format!("Phys. Piercing {val}"),
+        1008 => format!("Mag. Piercing {val}"),
+        1009 => format!("Phys. Ignore {val}"),
+        1010 => format!("Mag. Ignore {val}"),
+        1003 | 116 => format!("Phys. Defense {val}"),
+        1004 | 117 => format!("Mag. Defense {val}"),
+        6 => format!("Crit Factor {val}"),
+        152 => format!("Damage {:+.2}%", (amount - 1.) * 100.),
+        _ => return None,
+    })
+}
+
+fn summarize_collections(catalog: &Catalog) -> Vec<CollectionOption> {
+    let mut out = Vec::with_capacity(catalog.combinations.len());
+    for (&id, combo) in &catalog.combinations {
+        let mut parts = Vec::new();
+        let mut species_tag = None;
+        for &(passive_id, _) in &combo.passives {
+            let Some(p) = catalog.passives.get(&passive_id) else {
+                continue;
+            };
+            if species_tag.is_none() && p.species != 0 {
+                species_tag = catalog
+                    .species
+                    .get(&p.species)
+                    .cloned()
+                    .or_else(|| Some(format!("Species #{}", p.species)));
+            }
+            if let Some(text) = passive_stat_label(p.stat, p.amount) {
+                if !parts.contains(&text) && parts.len() < 2 {
+                    parts.push(text);
+                }
+            }
+        }
+        let mut detail_parts = Vec::new();
+        if let Some(species) = species_tag {
+            detail_parts.push(species);
+        }
+        detail_parts.extend(parts);
+        let label = known_collection_name(id)
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("Collection #{id}"));
+        out.push(CollectionOption {
+            id,
+            label,
+            detail: detail_parts.join(" · "),
+        });
+    }
+    out
+}
+
+pub fn read_collections(root: &Path) -> Vec<CollectionOption> {
+    let path = root.join(COLLECTIONS_CACHE);
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    serde_json::from_str(raw.trim_start_matches('\u{feff}')).unwrap_or_default()
+}
+
+fn write_collections_cache(root: &Path, catalog: &Catalog) -> Result<()> {
+    let path = root.join(COLLECTIONS_CACHE);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let items = summarize_collections(catalog);
+    let bytes = serde_json::to_vec_pretty(&items)?;
+    if std::fs::read(&path).ok().as_deref() == Some(bytes.as_slice()) {
+        return Ok(());
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(tmp, path)?;
+    Ok(())
+}
+
+pub fn flat_shred(mresist: f64) -> f64 {
+    damage::HealerShred::flat_for(mresist)
+}
 
 fn id(value: &Value) -> Id {
     value
@@ -92,7 +206,7 @@ struct Collection {
     preset: Id,
     level: Id,
 }
-fn format_mresist(value: f64) -> String {
+pub fn format_mresist(value: f64) -> String {
     if value.fract() == 0.0 && value >= 0.0 && value <= (u64::MAX as f64) {
         format!("{}", value as u64)
     } else {
@@ -100,7 +214,7 @@ fn format_mresist(value: f64) -> String {
     }
 }
 
-fn parse_mresist(raw: &str) -> Option<f64> {
+pub fn parse_mresist(raw: &str) -> Option<f64> {
     let cleaned: String = raw
         .trim()
         .chars()
@@ -181,6 +295,7 @@ struct Actor {
     mobs: IndexMap<u64, Mob>,
     gone: VecDeque<u64>,
     target: Option<u64>,
+    root: PathBuf,
     settings: Arc<Settings>,
     cfg: Config,
     chat: Arc<Chat>,
@@ -190,7 +305,6 @@ struct Actor {
     plan: Option<Plan>,
     computing: Option<(u64, mpsc::Receiver<Result<Plan>>)>,
     apply: bool,
-    preview: bool,
     blocked: bool,
     pending: Option<(Operation, u64)>,
     due: u64,
@@ -206,13 +320,12 @@ impl Actor {
         self.revision = self.revision.wrapping_add(1);
         self.plan = None;
         self.apply = false;
-        self.preview = false;
     }
     fn select(&mut self, allow: bool) {
         self.cancel_selection();
         self.blocked = false;
         self.apply = allow && self.target.is_some() && self.me.alive && !self.me.reviving;
-        self.due = (self.clock)().saturating_add(self.cfg.delay);
+        self.due = (self.clock)().saturating_add(config::OPERATION_DELAY_MS);
     }
     fn changing_zone(&mut self) {
         if self.pending.take().is_some() {
@@ -251,9 +364,9 @@ impl Actor {
         })
     }
     fn can_target(&self, mob: &Mob) -> bool {
-        let Some(catalog) = &self.lookup.catalog else {
+        if self.lookup.catalog.is_none() {
             return false;
-        };
+        }
         if !self
             .lookup
             .zones
@@ -262,10 +375,8 @@ impl Actor {
         {
             return false;
         }
-        let boss = mob.gauge || catalog.bosses.contains(&(mob.zone, mob.template));
-        (boss || self.cfg.bams)
-            && (mob.hostile || mob.gauge)
-            && (mob.gauge || self.cfg.detect && self.distance(mob) <= self.cfg.range as f64 * 100.)
+        (mob.hostile || mob.gauge)
+            && (mob.gauge || self.distance(mob) <= config::DETECTION_RANGE as f64 * 100.)
     }
     fn choose_target(&mut self, allow: bool) {
         if self.me.loading {
@@ -560,7 +671,7 @@ impl Actor {
     }
     fn complete(&mut self) {
         self.pending = None;
-        self.due = (self.clock)().saturating_add(self.cfg.delay);
+        self.due = (self.clock)().saturating_add(config::OPERATION_DELAY_MS);
     }
     fn next_operation(&self, plan: &Plan) -> Option<Operation> {
         if let Some(wanted_cards) = plan.cards.as_ref() {
@@ -608,13 +719,7 @@ impl Actor {
             .flat_map(|card| card.passives.iter().copied())
             .chain(baseline.collections.as_ref()?.iter().copied())
             .collect();
-        let fixed = Effects::from_passives(
-            catalog,
-            &equipped,
-            npc,
-            self.cfg.species,
-            mode.healer_support,
-        );
+        let fixed = Effects::from_passives(catalog, &equipped, npc, true, mode.healer_support);
         if baseline
             .buffs
             .iter()
@@ -654,9 +759,7 @@ impl Actor {
         let Some(mode) = self.cfg.mode(job) else {
             return Ok(());
         };
-        if !self.cards.cards_ready
-            || (self.cfg.collections || mode.damage) && !self.cards.combines_ready
-        {
+        if !self.cards.cards_ready || !self.cards.combines_ready {
             return Ok(());
         }
         let Some(limits) = catalog.levels.get(&self.cards.level).copied() else {
@@ -665,34 +768,14 @@ impl Actor {
         let Some(equipped) = self.cards.presets.get(&self.cards.preset) else {
             return Ok(());
         };
-        if self.cfg.manage_cards
-            && equipped.iter().any(|id| {
-                catalog
-                    .cards
-                    .get(id)
-                    .is_none_or(|card| self.cards.owned.get(id) != Some(&card.activation))
-            })
-        {
+        let Some(model) = self.damage_model(&catalog, &mode, npc) else {
             return Ok(());
-        }
-        let model = if mode.damage {
-            let Some(model) = self.damage_model(&catalog, &mode, npc) else {
-                return Ok(());
-            };
-            Some(model)
-        } else {
-            None
         };
         let (owned, equipped, active, npc) = (
             self.cards.owned.clone(),
             equipped.clone(),
             self.cards.active.clone(),
             npc.clone(),
-        );
-        let (species, manage_cards, manage) = (
-            self.cfg.species,
-            self.cfg.manage_cards,
-            self.cfg.collections,
         );
         let (send, recv) = mpsc::sync_channel(1);
         let wake = self.wake.clone();
@@ -707,10 +790,10 @@ impl Actor {
                     limits,
                     mode: &mode,
                     npc: &npc,
-                    species,
-                    manage_cards,
-                    manage,
-                    model: model.as_ref(),
+                    species: true,
+                    manage_cards: false,
+                    manage: true,
+                    model: Some(&model),
                 });
                 if send.send(result).is_ok() {
                     let callback = wake.lock().unwrap().clone();
@@ -778,9 +861,6 @@ impl Actor {
         } else {
             "disabled"
         }];
-        if self.cfg.preview {
-            flags.push("preview mode");
-        }
         if self.lookup.catalog.is_none() {
             flags.push("waiting for client catalog");
         }
@@ -884,15 +964,25 @@ impl Actor {
             && self
                 .cfg
                 .mode((self.me.template % 100).saturating_sub(1) as usize)
-                .is_some_and(|mode| mode.damage))
+                .is_some())
         .then_some(self.me.template);
         let zone = self
             .mobs
             .values()
             .find(|mob| (mob.hostile || mob.gauge) && !self.lookup.zones.contains_key(&mob.zone))
             .map(|mob| mob.zone);
+        let had_catalog = self.lookup.catalog.is_some();
         match self.lookup.poll(template, zone) {
             Ok(true) => {
+                if !had_catalog {
+                    if let Some(catalog) = &self.lookup.catalog {
+                        if let Err(error) = write_collections_cache(&self.root, catalog) {
+                            self.chat.log(&format!(
+                                "[Auto Boss Cards] Could not cache collections: {error:#}"
+                            ));
+                        }
+                    }
+                }
                 self.capture_stat_sources();
                 self.choose_target(true);
             }
@@ -914,25 +1004,18 @@ impl Actor {
                     match result {
                         Ok(plan) => {
                             let message = self.plan_message(&plan);
-                            if self.preview || self.cfg.notify && self.apply {
-                                let tail = if self.me.combat && self.apply && !self.cfg.preview {
+                            if self.apply {
+                                let tail = if self.me.combat {
                                     " | changes after combat"
                                 } else {
                                     ""
                                 };
-                                let prefix = if self.cfg.preview || self.preview {
-                                    "Preview | "
-                                } else {
-                                    ""
-                                };
-                                self.say(d, &format!("{prefix}{message}{tail}"))?;
+                                self.say(d, &format!("{message}{tail}"))?;
                             }
-                            self.preview = false;
                             self.plan = Some(plan);
                         }
                         Err(error) => {
                             self.blocked = true;
-                            self.preview = false;
                             self.say(d, &format!("Selection paused. {error:#}"))?;
                         }
                     }
@@ -957,33 +1040,22 @@ impl Actor {
         if self.me.loading || !self.me.alive || self.blocked || now < self.due {
             return Ok(());
         }
-        if self.plan.is_none()
-            && self.computing.is_none()
-            && (self.preview || self.apply && self.cfg.enabled)
-        {
+        if self.plan.is_none() && self.computing.is_none() && self.apply && self.cfg.enabled {
             self.start_plan()?;
         }
-        if !self.apply || !self.cfg.enabled || self.me.combat && !self.cfg.preview {
+        if !self.apply || !self.cfg.enabled || self.me.combat {
             return Ok(());
         }
         let Some(plan) = self.plan.as_ref() else {
             return Ok(());
         };
-        if self.cfg.preview {
-            self.apply = false;
-            return Ok(());
-        }
         let Some(op) = self.next_operation(plan) else {
             self.apply = false;
             return Ok(());
         };
         let payload = op.payload(self.me.id);
-        if self.cfg.debug {
-            self.chat
-                .log(&format!("[Auto Boss Cards] {}", op.request()));
-        }
         if packet::send(d, op.request(), 1, payload)? {
-            self.pending = Some((op, now.saturating_add(self.cfg.timeout)));
+            self.pending = Some((op, now.saturating_add(config::ACK_TIMEOUT_MS)));
         } else {
             self.blocked = true;
             self.say(d, "Card change was blocked. Use bcards refresh to retry.")?;
@@ -993,6 +1065,7 @@ impl Actor {
 }
 
 pub(crate) fn install(
+    root: &Path,
     runtime: &mut Runtime,
     owner: &Owner,
     dispatch: &mut Dispatch,
@@ -1019,6 +1092,7 @@ pub(crate) fn install(
         mobs: IndexMap::new(),
         gone: VecDeque::new(),
         target: None,
+        root: root.to_path_buf(),
         settings,
         cfg,
         chat,
@@ -1028,7 +1102,6 @@ pub(crate) fn install(
         plan: None,
         computing: None,
         apply: false,
-        preview: false,
         blocked: false,
         pending: None,
         due: 0,
@@ -1246,37 +1319,7 @@ pub(crate) fn install(
         let mut actor = commands.lock().unwrap();
         match args.first().map(|s| s.to_ascii_lowercase()).as_deref() {
             None | Some("ui") => settings_bank.request_window("auto-boss-cards"),
-            Some(value @ ("on" | "off")) => {
-                actor
-                    .settings
-                    .change("enabled", json!(value == "on"), true)?;
-                actor.sync_config();
-                actor.say(d, &actor.status())?;
-            }
-            Some("status") => actor.say(d, &actor.status())?,
             Some("mresist") => actor.handle_mresist(d, &args[1..])?,
-            Some("healer") => actor.say(
-                d,
-                &format!(
-                    "{} (use bcards mresist <value> to change)",
-                    actor.mresist_status()
-                ),
-            )?,
-            Some("preview") => {
-                if actor.target.is_some() {
-                    actor.plan = None;
-                    actor.revision = actor.revision.wrapping_add(1);
-                    actor.preview = true;
-                    actor.blocked = false;
-                    actor.say(d, "Preview requested.")?;
-                } else {
-                    actor.say(d, &actor.status())?;
-                }
-            }
-            Some("apply") => {
-                actor.select(true);
-                actor.say(d, &actor.status())?;
-            }
             Some("refresh") => {
                 actor.lookup.retry();
                 actor.select(true);
@@ -1285,10 +1328,7 @@ pub(crate) fn install(
                 actor.request_snapshots(d, true)?;
                 actor.say(d, &actor.status())?;
             }
-            _ => actor.say(
-                d,
-                "bcards [ui | status | preview | mresist <value> | on | off | refresh | apply]",
-            )?,
+            _ => actor.say(d, "bcards [mresist <value> | refresh]")?,
         }
         Ok(Value::Null)
     })?;

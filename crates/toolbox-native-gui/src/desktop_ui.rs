@@ -1171,7 +1171,11 @@ impl Launcher {
     fn mod_settings_enabled(id: &str) -> bool {
         matches!(
             id,
-            "ping-remover-legacy" | "ninja-skill-effects" | "macro-maker"
+            "ping-remover-legacy"
+                | "ninja-skill-effects"
+                | "macro-maker"
+                | "dynamic-day"
+                | "auto-boss-cards"
         )
     }
     fn mod_settings(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -1387,6 +1391,14 @@ impl Launcher {
             }
             return;
         }
+        #[cfg(feature = "ui-verify")]
+        if matches!(page, "boss-cards-menu" | "boss-cards-secondary") {
+            self.mod_settings("auto-boss-cards", cx);
+            if let Some(editor) = self.mod_settings_tab.as_ref().and_then(|tab| tab.editor.clone()) {
+                editor.update(cx, |v, _| v.preview_boss_cards_menu(page == "boss-cards-menu"));
+            }
+            return;
+        }
         if page == "dynamic-day" {
             self.mod_settings("dynamic-day", cx);
         } else if let Some(id) = page.strip_prefix("mod-settings:") {
@@ -1459,14 +1471,18 @@ mod mod_index_tests {
 
     #[test]
     fn only_allowed_mods_expose_settings_pages() {
-        for id in ["ping-remover-legacy", "ninja-skill-effects", "macro-maker"] {
+        for id in [
+            "ping-remover-legacy",
+            "ninja-skill-effects",
+            "macro-maker",
+            "dynamic-day",
+            "auto-boss-cards",
+        ] {
             assert!(Launcher::mod_settings_enabled(id), "{id}");
         }
         for id in [
-            "auto-boss-cards",
             "auto-pot",
             "camera-control",
-            "dynamic-day",
             "ping",
             "shinra-meter-asura",
             "tera-guide",

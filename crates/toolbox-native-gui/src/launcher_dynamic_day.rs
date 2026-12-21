@@ -136,6 +136,7 @@ impl Launcher {
         };
         let mode = data["timeType"].as_str().unwrap_or("local");
         let effect = data["enabled"] == true;
+        let weather = data["useWeather"] == true;
         let preset = data["staticTime"].as_str().unwrap_or("night");
         let connected = self
             .state
@@ -175,16 +176,16 @@ impl Launcher {
             )
             .flex()
             .items_center()
-            .gap(px(10.))
-            .px(px(11.))
-            .h(px(40.))
+            .gap(px(9.))
+            .px(px(10.))
+            .h(px(36.))
             .flex_none()
             .child(
                 div()
-                    .w(px(39.))
-                    .h(px(21.))
-                    .rounded(px(11.))
-                    .p(px(3.))
+                    .w(px(36.))
+                    .h(px(20.))
+                    .rounded(px(10.))
+                    .p(px(2.5))
                     .flex()
                     .items_center()
                     .justify_between()
@@ -211,13 +212,14 @@ impl Launcher {
             )
             .child(
                 div()
-                    .w(px(23.))
+                    .w(px(22.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(if effect { "On" } else { "Off" }),
             );
-        let mut cards = div().flex().flex_col().gap(px(8.));
+        let mut cards = div().flex().flex_col().gap(px(7.));
         for (position, (id, value, label)) in MODES.into_iter().enumerate() {
             let selected = data["randomActive"] != true && mode == value;
+            let show_weather = selected && value == "local";
             let card = self
                 .day_control(
                     id,
@@ -245,27 +247,80 @@ impl Launcher {
                     }
                 }))
                 .w_full()
-                .min_h(px(61.))
-                .px(px(16.))
-                .py(px(9.))
+                .min_h(px(48.))
+                .px(px(14.))
+                .py(px(7.))
                 .flex()
                 .items_center()
-                .gap(px(14.))
-                .child(dot(selected))
+                .justify_between()
+                .gap(px(12.))
                 .child(
                     div()
-                        .text_size(px(15.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(label),
-                );
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .child(dot(selected))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .text_size(px(14.5))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(label),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.5))
+                                        .text_color(rgb(p.muted()))
+                                        .child(if value == "local" {
+                                            "Follows your local clock."
+                                        } else {
+                                            "Keeps one chosen time of day."
+                                        }),
+                                ),
+                        ),
+                )
+                .when(show_weather, |card| {
+                    card.child(
+                        self.day_control(
+                            "day-use-weather",
+                            3,
+                            weather,
+                            true,
+                            p,
+                            move |view, cx| {
+                                view.change_day(json!({"useWeather": !weather}), cx);
+                            },
+                            cx,
+                        )
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .h(px(32.))
+                        .px(px(10.))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .flex_none()
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(if weather { p.ink() } else { p.muted() }))
+                                .child("With weather"),
+                        )
+                        .child(switch_track(p, weather, false)),
+                    )
+                });
             cards = cards.child(card);
             if selected && value == "static" {
                 let mut grid = div()
                     .flex()
                     .flex_col()
-                    .gap(px(14.))
-                    .px(px(10.))
-                    .pb(px(5.))
+                    .gap(px(8.))
+                    .px(px(6.))
+                    .pt(px(2.))
+                    .pb(px(2.))
                     .child(
                         div()
                             .text_size(px(11.))
@@ -273,7 +328,7 @@ impl Launcher {
                             .child("STATIC PRESETS"),
                     );
                 for (row_index, choices) in PRESETS.chunks_exact(4).enumerate() {
-                    let mut row = div().w_full().flex().gap(px(16.));
+                    let mut row = div().w_full().flex().gap(px(10.));
                     for (column, &(value, title, weather)) in choices.iter().enumerate() {
                         let active = preset == value;
                         row = row.child(
@@ -292,7 +347,7 @@ impl Launcher {
                             )
                             .flex_1()
                             .min_w_0()
-                            .min_h(px(49.))
+                            .min_h(px(46.))
                             .px(px(10.))
                             .py(px(5.))
                             .flex()
@@ -303,7 +358,7 @@ impl Launcher {
                                 div()
                                     .flex()
                                     .flex_col()
-                                    .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                                    .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child(title))
                                     .child(
                                         div()
                                             .text_size(px(11.))
@@ -318,51 +373,70 @@ impl Launcher {
                 cards = cards.child(grid);
             }
         }
+        let random_hint = if !effect {
+            Some("Turn Dynamic Day on to roll a random preset.")
+        } else if !connected {
+            Some("Join TERA to roll a random preset.")
+        } else {
+            None
+        };
         cards = cards.child(
-            div().flex().items_center().gap(px(12.)).child(
-                self.day_control("day-random", 12, false, roll_ready, p, Self::reroll_day, cx)
-                    .when(!roll_ready, |button| button.opacity(0.55))
-                    .min_h(px(61.))
-                    .px(px(16.))
-                    .py(px(9.))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .flex_none()
-                    .child(
+            div()
+                .pt(px(2.))
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(
+                    self.day_control("day-random", 12, false, roll_ready, p, Self::reroll_day, cx)
+                        .when(!roll_ready, |button| button.opacity(0.55))
+                        .h(px(42.))
+                        .px(px(15.))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .flex_none()
+                        .child(
+                            div()
+                                .text_size(px(15.))
+                                .text_color(rgb(if roll_ready { p.accent() } else { p.muted() }))
+                                .child("\u{21bb}"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("Random"),
+                        ),
+                )
+                .when_some(random_hint, |row, hint| {
+                    row.child(
                         div()
-                            .text_size(px(16.))
-                            .text_color(rgb(if roll_ready { p.accent() } else { p.muted() }))
-                            .child("\u{21bb}"),
+                            .text_size(px(12.))
+                            .text_color(rgb(p.faint()))
+                            .child(hint),
                     )
-                    .child(
-                        div()
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Random"),
-                    ),
-            ),
+                }),
         );
         div()
             .id("dynamic-day-page")
             .tab_group()
             .size_full()
             .overflow_y_scroll()
-            .p(px(20.))
+            .p(px(16.))
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(12.))
+                    .gap(px(9.))
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap(px(14.))
                             .child(
-                                div().flex_1().flex().flex_col().gap(px(4.)).child(
+                                div().flex_1().flex().flex_col().gap(px(2.)).child(
                                     div()
-                                        .text_size(px(23.))
+                                        .text_size(px(22.))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .child("Dynamic Day"),
                                 ),

@@ -1086,6 +1086,10 @@ impl Controller {
         Ok(doc)
     }
 
+    pub fn read_boss_cards_collections(&self) -> Vec<crate::auto_boss_cards::CollectionOption> {
+        crate::auto_boss_cards::read_collections(&self.root)
+    }
+
     pub fn read_settings(&self, id: &str) -> Result<Value> {
         anyhow::ensure!(
             self.profile.modules.iter().any(|module| module.id == id) || id == "camera-control",

@@ -184,22 +184,13 @@ pub(super) struct Input<'a> {
 }
 
 impl Input<'_> {
-    fn match_boss_species(&self) -> bool {
-        self.mode.fixed_collection_effect.is_some() && self.species && self.npc.species != 0
-    }
-
-    fn no_species_effect(&self) -> Option<Id> {
-        self.mode
-            .no_species_collection_effect
-            .filter(|_| self.npc.species == 0)
-    }
-
     fn collection_placement(&self, id: Id, passives: &[Id]) -> CollectionPlacement {
         if self.mode.fixed_collection_effect == Some(id) {
             CollectionPlacement::Primary
-        } else if self.no_species_effect() == Some(id) {
+        } else if self.mode.secondary_collection_effect == Some(id) {
             CollectionPlacement::Secondary
-        } else if self.match_boss_species()
+        } else if self.species
+            && self.npc.species != 0
             && passives.iter().any(|id| {
                 self.catalog.passives.get(id).is_some_and(|p| {
                     p.species == self.npc.species
@@ -231,13 +222,60 @@ fn score_cmp(a: f64, b: f64) -> Ordering {
         a.total_cmp(&b)
     }
 }
-fn stat_cmp(a: &Effects, b: &Effects, metrics: &[Option<Stat>; 2]) -> Ordering {
-    metrics
-        .iter()
-        .flatten()
-        .map(|&s| score_cmp(a.value(s as usize), b.value(s as usize)))
-        .find(|&cmp| cmp != Ordering::Equal)
-        .unwrap_or(Ordering::Equal)
+
+pub(super) fn tie_priority_order(magical: bool) -> [Stat; 9] {
+    if magical {
+        [
+            Stat::Power,
+            Stat::MagicalAttack,
+            Stat::PhysicalAttack,
+            Stat::MagicalCrit,
+            Stat::PhysicalCrit,
+            Stat::MagicalPiercing,
+            Stat::PhysicalPiercing,
+            Stat::MagicalReduction,
+            Stat::PhysicalReduction,
+        ]
+    } else {
+        [
+            Stat::Power,
+            Stat::PhysicalAttack,
+            Stat::MagicalAttack,
+            Stat::PhysicalCrit,
+            Stat::MagicalCrit,
+            Stat::PhysicalPiercing,
+            Stat::MagicalPiercing,
+            Stat::PhysicalReduction,
+            Stat::MagicalReduction,
+        ]
+    }
+}
+
+/// Tie-break order when two loadouts yield the same final damage:
+/// Power > Amp > Crit Power > Piercing > Ignore (class-matching variant first).
+fn tie_priority_cmp(a: &Effects, b: &Effects, magical: bool) -> Ordering {
+    for stat in tie_priority_order(magical) {
+        let cmp = score_cmp(a.value(stat as usize), b.value(stat as usize));
+        if cmp != Ordering::Equal {
+            return cmp;
+        }
+    }
+    Ordering::Equal
+}
+
+/// Safe dominance check over tie-break stats: `a` may only prune `b` when it is
+/// at least as good on every additive tie-break stat and shares identical
+/// replacement lower bounds (since merging replacements takes `min`).
+fn tie_dominates(a: &Effects, b: &Effects, magical: bool) -> bool {
+    tie_priority_order(magical).into_iter().all(|stat| {
+        let i = stat as usize;
+        approx_ge(a.additive[i], b.additive[i], i)
+            && match (a.replacement[i], b.replacement[i]) {
+                (None, None) => true,
+                (Some((alo, _)), Some((blo, _))) => (alo - blo).abs() <= EPSILON,
+                _ => false,
+            }
+    })
 }
 
 fn approx_ge(a: f64, b: f64, stat: usize) -> bool {
@@ -375,7 +413,7 @@ struct Context<'a> {
 }
 
 impl<'a> Context<'a> {
-    fn dominates(&self, a: &Choice, b: &Choice, stats: &[usize], col_metrics_first: bool) -> bool {
+    fn dominates(&self, a: &Choice, b: &Choice, stats: &[usize]) -> bool {
         if self.input.mode.healer_support {
             let mdef = Stat::MagicalDefense as usize;
             if !approx_ge(a.effects.additive[mdef], b.effects.additive[mdef], mdef)
@@ -401,23 +439,26 @@ impl<'a> Context<'a> {
             {
                 return true;
             }
+            if !tie_dominates(&a.effects, &b.effects, self.input.mode.magical) {
+                return false;
+            }
+            let prio = tie_priority_cmp(&a.effects, &b.effects, self.input.mode.magical);
+            if prio != Ordering::Equal {
+                return prio == Ordering::Greater;
+            }
             return a.tie(b) != Ordering::Less;
         }
-        if col_metrics_first {
-            for stat in self.input.mode.collection_metrics.iter().flatten() {
-                match check_metric(&a.effects, &b.effects, *stat as usize) {
-                    MetricWin::Worse => return false,
-                    MetricWin::Strict => return true,
-                    MetricWin::Tied => {}
-                }
-            }
+        match check_metric(&a.effects, &b.effects, self.primary) {
+            MetricWin::Worse => return false,
+            MetricWin::Strict => return true,
+            MetricWin::Tied => {}
         }
-        for stat in self.input.mode.metrics.iter().flatten() {
-            match check_metric(&a.effects, &b.effects, *stat as usize) {
-                MetricWin::Worse => return false,
-                MetricWin::Strict => return true,
-                MetricWin::Tied => {}
-            }
+        if !tie_dominates(&a.effects, &b.effects, self.input.mode.magical) {
+            return false;
+        }
+        let prio = tie_priority_cmp(&a.effects, &b.effects, self.input.mode.magical);
+        if prio != Ordering::Equal {
+            return prio == Ordering::Greater;
         }
         a.tie(b) != Ordering::Less
     }
@@ -712,14 +753,13 @@ fn col_insert(
     let front = table
         .entry((next.choice.ids.len(), mask, sig))
         .or_default();
-    let sep = ctx.input.mode.separate_collections;
     if front
         .iter()
-        .any(|old| ctx.dominates(&old.choice, &next.choice, &ctx.col_relevant, sep))
+        .any(|old| ctx.dominates(&old.choice, &next.choice, &ctx.col_relevant))
     {
         return;
     }
-    front.retain(|old| !ctx.dominates(&next.choice, &old.choice, &ctx.col_relevant, sep));
+    front.retain(|old| !ctx.dominates(&next.choice, &old.choice, &ctx.col_relevant));
     front.push(next);
 }
 
@@ -818,11 +858,11 @@ fn collapse_by_mask(ctx: &Context, choices: Vec<Choice>) -> Vec<Choice> {
         let front = collapsed.entry(mask).or_default();
         if front
             .iter()
-            .any(|old| ctx.dominates(old, &c, &ctx.relevant, false))
+            .any(|old| ctx.dominates(old, &c, &ctx.relevant))
         {
             continue;
         }
-        front.retain(|old| !ctx.dominates(&c, old, &ctx.relevant, false));
+        front.retain(|old| !ctx.dominates(&c, old, &ctx.relevant));
         front.push(c);
     }
     collapsed.into_values().flatten().collect()
@@ -872,7 +912,18 @@ fn prepare_collections(
         );
     }
 
-    let proc_stats: Vec<usize> = col_relevant.iter().copied().filter(|&s| s < 12).collect();
+    let tie_stats: Vec<usize> = tie_priority_order(input.mode.magical)
+        .into_iter()
+        .map(|s| s as usize)
+        .collect();
+    let proc_stats: Vec<usize> = col_relevant
+        .iter()
+        .chain(&tie_stats)
+        .copied()
+        .filter(|&s| s < 12)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
     struct RawCol {
         id: Id,
         placement: CollectionPlacement,
@@ -929,10 +980,16 @@ fn prepare_collections(
                 standalone.additive[stat_idx] += vec[k];
             }
         }
+        let tie_stats: Vec<usize> = tie_priority_order(input.mode.magical)
+            .into_iter()
+            .map(|s| s as usize)
+            .collect();
         if placement == CollectionPlacement::Automatic
             && !input.active.contains(&id)
             && !has_positive(&standalone, col_relevant)
             && !has_positive(&base_effects, col_relevant)
+            && !has_positive(&standalone, &tie_stats)
+            && !has_positive(&base_effects, &tie_stats)
         {
             continue;
         }
@@ -1021,7 +1078,7 @@ fn run_collections(
                 }]
             }));
     }
-    let mut limit = ctx.input.limits.combinations;
+    let limit = ctx.input.limits.combinations;
     if limit == 0 || options.is_empty() {
         return Ok(vec![Choice::default()]);
     }
@@ -1041,27 +1098,13 @@ fn run_collections(
                 .iter()
                 .map(|&i| w[i] * opt.standalone.additive[i])
                 .sum()
-        } else if ctx.input.mode.separate_collections {
-            let cm0 = ctx.input.mode.collection_metrics[0]
-                .expect("separate_collections requires collection_metrics[0]")
-                as usize;
-            col_pos_stat(opt, cm0)
         } else if ctx.input.model.is_none() {
             col_pos_stat(opt, ctx.primary)
         } else {
             0.
         }
     };
-    let col_sort_rank = |opt: &ColOption| -> (f64, f64) {
-        if ctx.input.mode.separate_collections {
-            let cm0 = ctx.input.mode.collection_metrics[0].unwrap() as usize;
-            let cm1 = ctx.input.mode.collection_metrics[1]
-                .map_or(0., |s| opt.standalone.value(s as usize));
-            (opt.standalone.value(cm0), cm1)
-        } else {
-            ctx.card_rank(&opt.standalone)
-        }
-    };
+    let col_sort_rank = |opt: &ColOption| -> (f64, f64) { ctx.card_rank(&opt.standalone) };
     options.sort_by(|a, b| {
         let ra = col_sort_rank(a);
         let rb = col_sort_rank(b);
@@ -1069,6 +1112,7 @@ fn run_collections(
             .cmp(&b.placement)
             .then_with(|| rb.0.total_cmp(&ra.0))
             .then_with(|| rb.1.total_cmp(&ra.1))
+            .then_with(|| tie_priority_cmp(&b.standalone, &a.standalone, ctx.input.mode.magical))
             .then_with(|| a.id.cmp(&b.id))
     });
     let pinned_count = options
@@ -1081,15 +1125,11 @@ fn run_collections(
             .iter()
             .take_while(|opt| opt.placement == CollectionPlacement::SpeciesMatch)
             .count();
-    let require_match = match_end > pinned_count && limit > pinned_count;
-    if (ctx.input.match_boss_species() && match_end == pinned_count)
-        || (ctx.input.no_species_effect().is_some()
-            && !options[..pinned_count]
-                .iter()
-                .any(|opt| opt.placement == CollectionPlacement::Secondary))
-    {
-        limit = first_optional;
-    }
+    let match_count = match_end - pinned_count;
+    let auto_slots = 2usize
+        .saturating_sub(pinned_count)
+        .min(limit.saturating_sub(first_optional));
+    let required_matches = match_count.min(auto_slots);
 
     let n = options.len();
     let mut last_use = BTreeMap::<Id, usize>::new();
@@ -1126,54 +1166,32 @@ fn run_collections(
         initial = merge_col_state(&initial, opt, idx, &last_use, proc_stats);
     }
     let optional = || options.iter().enumerate().skip(first_optional);
-    // Seed pruning with a legal selection when a species match is required.
-    let seed = if require_match {
-        merge_col_state(
-            &initial,
-            &options[first_optional],
-            first_optional,
-            &last_use,
-            proc_stats,
-        )
-    } else {
-        initial.clone()
-    };
-    let seed_options = || optional().skip(usize::from(require_match));
+    // Seed pruning with a legal selection when Auto slot(s) prefer boss-type match(es).
+    let mut seed = initial.clone();
+    for idx in first_optional..first_optional + required_matches {
+        seed = merge_col_state(&seed, &options[idx], idx, &last_use, proc_stats);
+    }
+    let seed_options = || optional().skip(required_matches);
     let mut incumbent = Incumbent::from_pair(ctx, &seed_decks[0], &seed.choice);
-    let mut best_cm0: f64 = 0.;
-    if !ctx.input.mode.separate_collections {
-        // Seed incumbent from top-ranked legal collections & active collections.
-        let mut active_state = seed.clone();
-        let mut greedy_state = seed.clone();
-        for (idx, opt) in seed_options() {
-            if opt.retained > 0 && active_state.choice.ids.len() < limit {
-                active_state = merge_col_state(&active_state, opt, idx, &last_use, proc_stats);
-            }
-            let r = col_sort_rank(opt);
-            if greedy_state.choice.ids.len() < limit && (r.0 > 0. || r.1 > 0.) {
-                greedy_state = merge_col_state(&greedy_state, opt, idx, &last_use, proc_stats);
-            }
+    // Seed incumbent from top-ranked legal collections & active collections.
+    let mut active_state = seed.clone();
+    let mut greedy_state = seed.clone();
+    for (idx, opt) in seed_options() {
+        if opt.retained > 0 && active_state.choice.ids.len() < limit {
+            active_state = merge_col_state(&active_state, opt, idx, &last_use, proc_stats);
         }
-        for seed_col in [&seed.choice, &active_state.choice, &greedy_state.choice] {
-            for deck in seed_decks {
-                incumbent.update(ctx, deck, seed_col);
-            }
+        let r = col_sort_rank(opt);
+        if greedy_state.choice.ids.len() < limit && (r.0 > 0. || r.1 > 0.) {
+            greedy_state = merge_col_state(&greedy_state, opt, idx, &last_use, proc_stats);
         }
-    } else {
-        let cm0 = ctx.input.mode.collection_metrics[0].unwrap() as usize;
-        let mut greedy = seed;
-        best_cm0 = greedy.choice.effects.value(cm0);
-        for (idx, opt) in seed_options() {
-            if greedy.choice.ids.len() < limit && col_sort_rank(opt).0 > 0. {
-                greedy = merge_col_state(&greedy, opt, idx, &last_use, proc_stats);
-                best_cm0 = best_cm0.max(greedy.choice.effects.value(cm0));
-            }
+    }
+    for seed_col in [&seed.choice, &active_state.choice, &greedy_state.choice] {
+        for deck in seed_decks {
+            incumbent.update(ctx, deck, seed_col);
         }
     }
 
-    let can_ub_prune = if ctx.input.mode.separate_collections {
-        true
-    } else if ctx.input.model.is_some() {
+    let can_ub_prune = if ctx.input.model.is_some() {
         (ctx.safe && deck_score_ub.is_some())
             || (ctx.input.mode.healer_support && deck_mdef_ub.is_some())
     } else if ctx.input.mode.healer_support {
@@ -1183,21 +1201,9 @@ fn run_collections(
     };
 
     let col_state_pruned =
-        |effects: &Effects, step: usize, k_left: usize, best_cm0: f64, inc: &Incumbent| -> bool {
+        |effects: &Effects, step: usize, k_left: usize, inc: &Incumbent| -> bool {
             if !can_ub_prune {
                 return false;
-            }
-            if ctx.input.mode.separate_collections {
-                let cm0 = ctx.input.mode.collection_metrics[0].unwrap() as usize;
-                let rep = if let Some((lo, _)) = effects.replacement[cm0] {
-                    lo
-                } else if k_left > 0 {
-                    suffix_max_rep[step][cm0].max(0.)
-                } else {
-                    0.
-                };
-                let ub = effects.additive[cm0] + suffix_add_ub[step][k_left] + rep;
-                return ub < best_cm0 - 10. * EPSILON;
             }
             let rep_cap_for = |stat: usize| -> f64 {
                 if let Some((lo, _)) = effects.replacement[stat] {
@@ -1266,35 +1272,27 @@ fn run_collections(
         for bucket in total.into_values() {
             for state in bucket {
                 let k_left = limit - state.choice.ids.len();
-                if col_state_pruned(&state.choice.effects, idx, k_left, best_cm0, &incumbent) {
+                if col_state_pruned(&state.choice.effects, idx, k_left, &incumbent) {
                     continue;
                 }
                 if k_left > 0 {
                     let cand = merge_col_state(&state, opt, idx, &last_use, proc_stats);
                     let cand_left = limit - cand.choice.ids.len();
-                    if !col_state_pruned(
-                        &cand.choice.effects,
-                        idx + 1,
-                        cand_left,
-                        best_cm0,
-                        &incumbent,
-                    ) {
-                        if ctx.input.mode.separate_collections {
-                            let cm0 = ctx.input.mode.collection_metrics[0].unwrap() as usize;
-                            let v = cand.choice.effects.value(cm0);
-                            if v > best_cm0 {
-                                best_cm0 = v;
-                            }
-                        } else {
-                            for deck in seed_decks {
-                                incumbent.update(ctx, deck, &cand.choice);
-                            }
+                    if !col_state_pruned(&cand.choice.effects, idx + 1, cand_left, &incumbent) {
+                        for deck in seed_decks {
+                            incumbent.update(ctx, deck, &cand.choice);
                         }
                         col_insert(ctx, &mut next, cand);
                     }
                 }
-                // After processing the species matches, every surviving set must contain one.
-                if !require_match || idx + 1 != match_end || state.choice.ids.len() > pinned_count {
+                // Fill Auto slot(s) with species-matching collection(s) when available.
+                let picked_matches = if idx < match_end {
+                    state.choice.ids.len().saturating_sub(first_optional)
+                } else {
+                    required_matches
+                };
+                let rem_matches = match_end.saturating_sub(idx + 1);
+                if picked_matches + rem_matches >= required_matches {
                     let mut skipped = state;
                     finalize_col_state(&mut skipped, idx, &last_use, proc_stats);
                     col_insert(ctx, &mut next, skipped);
@@ -1306,18 +1304,7 @@ fn run_collections(
         total = next;
     }
 
-    let mut all: Vec<Choice> = total.into_values().flatten().map(|s| s.choice).collect();
-    if ctx.input.mode.separate_collections {
-        let best = all
-            .iter()
-            .max_by(|a, b| stat_cmp(&a.effects, &b.effects, &ctx.input.mode.collection_metrics))
-            .map(|c| c.effects.clone())
-            .unwrap_or_default();
-        all.retain(|c| {
-            stat_cmp(&c.effects, &best, &ctx.input.mode.collection_metrics) == Ordering::Equal
-        });
-    }
-
+    let all: Vec<Choice> = total.into_values().flatten().map(|s| s.choice).collect();
     Ok(collapse_by_mask(ctx, all))
 }
 
@@ -1333,11 +1320,11 @@ fn deck_insert(
         .or_default();
     if front
         .iter()
-        .any(|old| ctx.dominates(old, &next, &ctx.relevant, false))
+        .any(|old| ctx.dominates(old, &next, &ctx.relevant))
     {
         return;
     }
-    front.retain(|old| !ctx.dominates(&next, old, &ctx.relevant, false));
+    front.retain(|old| !ctx.dominates(&next, old, &ctx.relevant));
     front.push(next);
 }
 
@@ -1638,8 +1625,10 @@ fn run_decks(
 }
 
 pub(super) fn plan(input: Input) -> Result<Plan> {
-    let (model, metrics) = (input.model, &input.mode.metrics);
-    let mut relevant_set: BTreeSet<_> = metrics.iter().flatten().map(|&s| s as usize).collect();
+    let model = input.model;
+    let mut relevant_set = BTreeSet::new();
+    let primary = input.mode.primary_fallback;
+    relevant_set.insert(primary as usize);
     if input.mode.healer_support {
         relevant_set.insert(Stat::MagicalDefense as usize);
     }
@@ -1647,19 +1636,7 @@ pub(super) fn plan(input: Input) -> Result<Plan> {
         relevant_set.extend(model.relevant_stats().into_iter().map(|s| s as usize));
     }
     let relevant: Vec<_> = relevant_set.iter().copied().collect();
-    let mut col_relevant_set = relevant_set;
-    if input.mode.separate_collections {
-        col_relevant_set.extend(
-            input
-                .mode
-                .collection_metrics
-                .iter()
-                .flatten()
-                .map(|&s| s as usize),
-        );
-    }
-    let col_relevant: Vec<_> = col_relevant_set.into_iter().collect();
-    let primary = metrics[0].expect("Class or configured priority");
+    let col_relevant: Vec<_> = relevant_set.into_iter().collect();
 
     // 1. Collect candidate cards grouped by (property, category), plus check legal equipped deck.
     let mut groups = BTreeMap::<Id, BTreeMap<Id, Vec<Choice>>>::new();
@@ -1704,8 +1681,12 @@ pub(super) fn plan(input: Input) -> Result<Plan> {
             {
                 continue;
             }
+            let tie_stats: Vec<usize> = tie_priority_order(input.mode.magical)
+                .into_iter()
+                .map(|s| s as usize)
+                .collect();
             if !input.equipped.contains(&id)
-                && !relevant.iter().any(|&i| {
+                && !relevant.iter().chain(&tie_stats).any(|&i| {
                     effects.additive[i] > 0. || effects.replacement[i].is_some_and(|p| p.0 > 0.)
                 })
             {
@@ -1928,14 +1909,14 @@ pub(super) fn plan(input: Input) -> Result<Plan> {
                     if kept.iter().any(|old| {
                         old.cost <= card.cost
                             && rep_mask(&old.effects, &ctx.relevant) == mask
-                            && ctx.dominates(old, &card, &ctx.relevant, false)
+                            && ctx.dominates(old, &card, &ctx.relevant)
                     }) {
                         continue;
                     }
                     kept.retain(|old| {
                         !(card.cost <= old.cost
                             && rep_mask(&old.effects, &ctx.relevant) == mask
-                            && ctx.dominates(&card, old, &ctx.relevant, false))
+                            && ctx.dominates(&card, old, &ctx.relevant))
                     });
                     kept.push(card);
                 }
@@ -2107,7 +2088,14 @@ pub(super) fn plan(input: Input) -> Result<Plan> {
                         Ordering::Equal
                     })
                     .then_with(|| score_cmp(score, *old_score))
-                    .then_with(|| stat_cmp(&combined, old, metrics))
+                    .then_with(|| {
+                        if model.is_none() {
+                            score_cmp(combined.value(primary as usize), old.value(primary as usize))
+                        } else {
+                            Ordering::Equal
+                        }
+                    })
+                    .then_with(|| tie_priority_cmp(&combined, old, input.mode.magical))
                     .then_with(|| {
                         (deck.retained + collection.retained)
                             .cmp(&(old_deck.retained + old_collection.retained))
