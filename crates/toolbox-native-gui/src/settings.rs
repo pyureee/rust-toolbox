@@ -219,7 +219,24 @@ fn preview(key: &str, value: &Value) -> String {
         Value::Array(list) => count_label(list.len(), "item", "items"),
         Value::Object(object) => count_label(object.len(), "entry", "entries"),
         Value::Null => "Not set".into(),
-        Value::String(s) if s.is_empty() && key.starts_with("macro.key.") => "Key".into(),
+        Value::String(s)
+            if s.is_empty()
+                && (key.starts_with("macro.key.") || block_settings::is_entry_key(key)) =>
+        {
+            "Key".into()
+        }
+        // Entry keys keep the original ^q style. Show them like every other key.
+        Value::String(s) if block_settings::is_entry_key(key) => {
+            let name = s.trim_start_matches(['^', '!', '+']);
+            let mut shown = String::new();
+            for (mark, modifier) in [('^', "ctrl+"), ('!', "alt+"), ('+', "shift+")] {
+                if s[..s.len() - name.len()].contains(mark) {
+                    shown.push_str(modifier);
+                }
+            }
+            shown.push_str(name);
+            preview("macro.toggle", &Value::String(shown))
+        }
         Value::String(s) if key.starts_with("macro.key.") || key == "macro.toggle" => s
             .split('+')
             .map(|part| match part.to_ascii_lowercase().as_str() {
@@ -773,7 +790,7 @@ impl SettingsWindow {
                         .flex_shrink_0()
                         .text_xs()
                         .text_color(rgb(p.accent))
-                        .child(if key == "macro.toggle" { "Set" } else { "Edit" }),
+                        .child(if key_capture::is_binding(key) { "Set" } else { "Edit" }),
                 ))
                 .into_any_element()
         }
@@ -1041,6 +1058,8 @@ impl Render for SettingsWindow {
         } else if let Some(key) = &self.saved {
             if matches!(key.as_str(), "Reload requested" | "Settings reloaded") {
                 key.clone()
+            } else if is_macro && self.class_fields["macro.idle"] == true {
+                format!("Saved: {key} · Class macros are off")
             } else if running && live {
                 format!("Applied live: {key}")
             } else {
@@ -1403,6 +1422,13 @@ mod tests {
         assert_eq!(preview("macro.key.1", &json!("shift+q")), "Shift+Q");
         assert_eq!(preview("macro.key.1", &json!("left-click")), "LMB");
         assert_eq!(preview("macro.key.1", &json!("")), "Key");
+        let entry = "lancer_entry_precast.keyboard.block";
+        assert_eq!(preview(entry, &json!("")), "Key");
+        assert_eq!(preview(entry, &json!("RButton")), "RMB");
+        assert_eq!(preview(entry, &json!("^+q")), "Ctrl+Shift+Q");
+        assert_eq!(preview(entry, &json!("XButton1")), "Mouse 4");
+        assert!(key_capture::is_binding(entry));
+        assert!(!key_capture::is_binding("lancer_entry_precast.keyboard.enabled"));
         assert_eq!(
             field_label("macro-maker", "macro.toggle"),
             "Repeater Toggle Key"

@@ -1631,8 +1631,10 @@ pub(crate) fn install(
             }
             let rev = bank.mod_config_revision("ping-remover-legacy");
             if last_rev.load(std::sync::atomic::Ordering::Acquire) != rev {
-                poll.reload_settings(dispatch)?;
+                // Once per change: a failing reload must not repeat every tick and
+                // keep the rest of this poll from running.
                 last_rev.store(rev, std::sync::atomic::Ordering::Release);
+                poll.reload_settings(dispatch)?;
             }
             let kernel = &poll.emulator.host.kernel;
             blocks_predicted.store(

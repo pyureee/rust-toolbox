@@ -58,7 +58,9 @@ impl Controller {
         let mut fields = json!({
             "macro.enabled": doc["enabled"] == true,
             "macro.toggle": doc["toggleRepeaterKey"].as_str().unwrap_or("\\"),
-            "macro.names": names
+            "macro.names": names,
+            // Saved macros that cannot run while the class switch is off.
+            "macro.idle": doc["enabled"] != true && has_macros(&doc)
         });
         for id in names.keys() {
             let skill = &doc["skills"][id.to_string()];
@@ -101,6 +103,8 @@ impl Controller {
             _ => {
                 let (kind, id) = field.rsplit_once('.').context("Invalid skill field")?;
                 let base = id.parse::<u32>()?;
+                let first_macro = !has_macros(&doc);
+                let mut enable_class = false;
                 let skills = doc["skills"]
                     .as_object_mut()
                     .context("Missing class skills")?;
@@ -120,7 +124,13 @@ impl Controller {
                         }
                         skill["macroEnabled"] = value;
                     }
-                    "macro.actions" => actions::edit(skill, &value)?,
+                    "macro.actions" => {
+                        actions::edit(skill, &value)?;
+                        // The first macro of a class would otherwise be saved but never run.
+                        if first_macro && !actions::rows(skill).as_array().unwrap().is_empty() {
+                            enable_class = true;
+                        }
+                    }
                     "macro.key" => skill["key"] = binding(&value)?,
                     "macro.bind" | "macro.repeat" if kind == "macro.bind" || value.is_boolean() => {
                         // Validate and save the first key and its enabled flag together.
@@ -144,6 +154,9 @@ impl Controller {
                     }
                     _ => anyhow::bail!("Unknown skill setting"),
                 }
+                if enable_class {
+                    doc["enabled"] = json!(true);
+                }
             }
         }
         Definition::compile(doc.clone())?;
@@ -153,6 +166,15 @@ impl Controller {
         }
         self.macro_fields(class)
     }
+}
+
+/// Whether the class file has any scripted action, on skills or on plain hotkeys.
+fn has_macros(doc: &Value) -> bool {
+    ["skills", "hotkeys"].iter().any(|group| {
+        doc[*group]
+            .as_object()
+            .is_some_and(|entries| entries.values().any(|entry| actions::rows(entry) != json!([])))
+    })
 }
 
 fn binding(value: &Value) -> Result<Value> {

@@ -1618,6 +1618,21 @@ mod tests {
         assert_eq!(saved["skills"]["999"], original["skills"]["999"]);
         assert_eq!(saved["skills"]["1"]["key"], "shift+q");
         assert!(!ui.read_settings("macro-maker").unwrap()["repeaterEnabled"].as_bool().unwrap());
+        // A download ships with class macros off and no skills. The first saved macro must run.
+        let lancer = macros.join("Lancer.json");
+        crate::desktop::write_json(&lancer, &json!({"enabled":false,"toggleRepeaterKey":"\\","skills":{}})).unwrap();
+        ui.set_macro_field("Lancer", "macro.bind.25", json!("3")).unwrap();
+        let bound = ui.macro_fields("Lancer").unwrap();
+        assert_eq!((&bound["macro.enabled"], &bound["macro.idle"]), (&json!(false), &json!(false)));
+        let action = json!({"trigger":"onCast","action":"keyRepeat","key":"e","stopOnNextCast":true,"duration":"1000","interval":"1","delay":"1","skillSubId":""});
+        let first = ui.set_macro_field("Lancer", "macro.actions.25", action.clone()).unwrap();
+        assert_eq!((&first["macro.enabled"], &first["macro.idle"]), (&json!(true), &json!(false)));
+        // Switched off on purpose, it stays off and the page says so.
+        let off = ui.set_macro_field("Lancer", "macro.enabled", json!(false)).unwrap();
+        assert_eq!(off["macro.idle"], true);
+        let second = ui.set_macro_field("Lancer", "macro.actions.10", action).unwrap();
+        assert_eq!((&second["macro.enabled"], &second["macro.idle"]), (&json!(false), &json!(true)));
+        std::fs::remove_file(&lancer).unwrap();
         assert!(!Controller::mod_settings_apply_live("ninja-skill-effects"));
         ui.start().unwrap();
         assert_eq!(ui.read_settings(pr).unwrap()["zerk_auto_block"]["skills"]["15-10"], false);

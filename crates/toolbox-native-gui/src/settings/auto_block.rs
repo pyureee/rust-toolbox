@@ -5,6 +5,7 @@ impl SettingsWindow {
         match (self.id.as_str(), key) {
             ("ping-remover-legacy", "lancer_auto_block.enabled") => Some("lancer_auto_block"),
             ("ping-remover-legacy", "zerk_auto_block.enabled") => Some("zerk_auto_block"),
+            ("ping-remover-legacy", "lancer_entry_precast.enabled") => Some(block_settings::ENTRY),
             _ => None,
         }
     }
@@ -102,7 +103,12 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let p = self.colors;
-        let title = field_label(&self.id, &format!("{plugin}.enabled"));
+        let entry = plugin == block_settings::ENTRY;
+        let title = if entry {
+            "Lancer Entry Keys".to_owned()
+        } else {
+            format!("{} Skills", field_label(&self.id, &format!("{plugin}.enabled")))
+        };
         let mut panel = div()
             .flex()
             .flex_col()
@@ -118,8 +124,20 @@ impl SettingsWindow {
                     .text_sm()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(p.accent))
-                    .child(format!("{title} Skills")),
-            );
+                    .child(title),
+            )
+            .when(entry, |panel| {
+                let missing = block_settings::missing_entry_keys(&self.data);
+                let hint = if missing.is_empty() {
+                    "Use the same keys as your in-game skill bar.".to_owned()
+                } else {
+                    format!(
+                        "Use the same keys as your in-game skill bar. Still needed: {}.",
+                        missing.join(", ")
+                    )
+                };
+                panel.child(div().text_xs().text_color(rgb(p.muted)).child(hint))
+            });
         let fields: Vec<_> = block_settings::fields(&self.data, plugin)
             .into_iter()
             .filter_map(|key| self.field(&key).map(|v| (key, v)))

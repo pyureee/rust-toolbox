@@ -3,7 +3,7 @@ use gpui::{Modifiers, MouseButton, NavigationDirection};
 use toolbox_native::input::Binding;
 
 pub(super) fn is_binding(key: &str) -> bool {
-    key == "macro.toggle" || key.starts_with("macro.key.")
+    key == "macro.toggle" || key.starts_with("macro.key.") || block_settings::is_entry_key(key)
 }
 
 enum Target {

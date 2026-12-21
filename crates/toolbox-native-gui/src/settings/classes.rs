@@ -97,6 +97,15 @@ impl SettingsWindow {
                 section =
                     section.child(self.row(key, &self.class_fields[key], index, locked, None, cx));
                 index += 2;
+                if key == "macro.enabled" && self.class_fields["macro.idle"] == true {
+                    section = section.child(
+                        div()
+                            .px_3()
+                            .text_xs()
+                            .text_color(rgb(p.error()))
+                            .child("This class has saved macros, but they won't run until Enable Class Macros is on. Held-key repeat works without it."),
+                    );
+                }
             }
         }
         items.push(section.into_any_element());

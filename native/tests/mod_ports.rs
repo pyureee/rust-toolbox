@@ -2208,7 +2208,8 @@ fn a_block_cancel_echo_does_not_stop_a_macro_while_ping_remover_plays_lancer() {
         serde_json::from_slice(&fs::read(installed.join("config.json")).unwrap()).unwrap();
     prediction["enabled"] = json!(true);
     prediction["lancer_entry_precast"] = json!({"enabled":false});
-    write("ping-remover-legacy/config.json", prediction);
+    write("ping-remover-legacy/config.json", prediction.clone());
+    let bank = toolbox_native::settings::Bank::new(root);
 
     let catalog = Arc::new(ProtocolCatalog::load(&source.join("data"), "pc", 100).unwrap());
     let padding = Arc::new(
@@ -2267,7 +2268,7 @@ fn a_block_cancel_echo_does_not_stop_a_macro_while_ping_remover_plays_lancer() {
         language: "eur".into(),
         queries: broker.clone(),
         data: Some(data),
-        settings: toolbox_native::settings::Bank::new(root),
+        settings: bank.clone(),
         random: Arc::new(|| 0.5),
     };
     let config = Profile {
@@ -2366,6 +2367,31 @@ fn a_block_cancel_echo_does_not_stop_a_macro_while_ping_remover_plays_lancer() {
     stage(&mut s, 2002, 20200);
     assert!(!repeating(), "a real block must stop the repeat without Ping Remover");
     assert!(s.runtime_errors().is_empty(), "{:?}", s.runtime_errors());
+
+    // Entry keys saved in the settings page reach the running Lancer without a restart.
+    let mut save = |keyboard: Value| {
+        prediction["lancer_entry_precast"] = json!({"enabled":true,"keyboard":keyboard});
+        write("ping-remover-legacy/config.json", prediction.clone());
+        bank.bump_mod_config("ping-remover-legacy");
+        s.tick().unwrap();
+        s.tick().unwrap();
+        s.tick().unwrap();
+        (recorder.latest(), s.runtime_errors().len())
+    };
+    let keys = json!({"enabled":true,"spring":"2","onslaught":"5","backstep":"6","block":"RButton"});
+    let before = recorder.latest();
+    let (monitor, errors) = save(keys.clone());
+    assert!(!Arc::ptr_eq(&before, &monitor), "the new keys must open the key monitor");
+    assert_eq!(errors, 0);
+    // A broken key is reported once and does not stall the module.
+    let mut broken = keys.clone();
+    broken["spring"] = json!("");
+    let (_, errors) = save(broken);
+    assert!(monitor.closed.load(Ordering::Acquire));
+    assert_eq!(errors, 1, "a failing reload must not repeat every tick");
+    let (repaired, errors) = save(keys);
+    assert!(!Arc::ptr_eq(&monitor, &repaired) && !repaired.closed.load(Ordering::Acquire));
+    assert_eq!(errors, 1);
 }
 
 /// Lotus Cycle 1.0.8: replays the traces recorded from the pinned original JavaScript

@@ -19,7 +19,74 @@ fn numbers(id: &str) -> Option<(u32, Option<u32>)> {
     }
 }
 
+/// Lancer Entry Precast shares the Auto Block panel: one switch and the in-game keys it reads.
+pub const ENTRY: &str = "lancer_entry_precast";
+const ENTRY_KEYS: [(&str, &str, bool); 7] = [
+    ("spring", "Spring Attack Key", true),
+    ("onslaught", "Onslaught Key", true),
+    ("backstep", "Backstep Key", true),
+    ("block", "Stand Fast Key", true),
+    ("wallop", "Wallop Key (Optional)", false),
+    ("superleap", "Super Leap Key (Optional)", false),
+    ("divine", "Divine Protection Key (Optional)", false),
+];
+
+pub fn is_entry_key(key: &str) -> bool {
+    skill_path(key).is_some_and(|(plugin, id)| plugin == ENTRY && id != "enabled")
+}
+
+/// Labels of the keys Entry Precast still needs before it can read the keyboard.
+pub fn missing_entry_keys(data: &Value) -> Vec<&'static str> {
+    ENTRY_KEYS
+        .iter()
+        .filter(|(id, _, required)| {
+            *required
+                && data[ENTRY]["keyboard"][*id]
+                    .as_str()
+                    .is_none_or(|key| key.trim().is_empty())
+        })
+        .map(|(_, label, _)| *label)
+        .collect()
+}
+
+fn set_entry(data: &mut Value, id: &str, value: Value) -> Result<()> {
+    let missing = missing_entry_keys(data);
+    let value = if id == "enabled" {
+        ensure!(value.is_boolean(), "Expected a switch");
+        ensure!(
+            value == false || missing.is_empty(),
+            "Set these keys first: {}",
+            missing.join(", ")
+        );
+        value
+    } else {
+        let key = value.as_str().context("Expected a key")?.trim();
+        // The key monitor reads the original config format, such as ^q or RButton.
+        let key = crate::input::Binding::parse(key)?.source_name();
+        crate::input::Binding::from_source_name(&key)?;
+        Value::String(key)
+    };
+    let entry = data[ENTRY]
+        .as_object_mut()
+        .context("Missing Lancer Entry Precast settings")?;
+    let keyboard = entry
+        .entry("keyboard")
+        .or_insert_with(|| Value::Object(Default::default()));
+    ensure!(keyboard.is_object(), "Invalid Lancer entry keys");
+    keyboard[id] = value;
+    // The keys do nothing by themselves, so setting the last one turns them on.
+    // A later key change leaves the switch as the player set it.
+    if !missing.is_empty() && missing_entry_keys(data).is_empty() {
+        data[ENTRY]["keyboard"]["enabled"] = Value::Bool(true);
+    }
+    Ok(())
+}
+
 pub fn skill_path(key: &str) -> Option<(&str, &str)> {
+    if let Some(id) = key.strip_prefix("lancer_entry_precast.keyboard.") {
+        return (id == "enabled" || ENTRY_KEYS.iter().any(|(key, _, _)| *key == id))
+            .then_some((ENTRY, id));
+    }
     let (plugin, id) = key.split_once(".skills.")?;
     class(plugin)?;
     numbers(id)?;
@@ -27,6 +94,13 @@ pub fn skill_path(key: &str) -> Option<(&str, &str)> {
 }
 
 pub fn label(plugin: &str, id: &str) -> String {
+    if plugin == ENTRY {
+        return ENTRY_KEYS
+            .iter()
+            .find(|(key, _, _)| *key == id)
+            .map_or("React to Key Presses", |(_, label, _)| *label)
+            .into();
+    }
     let (base, sub) = numbers(id).unwrap();
     let name = NAMES[class(plugin).unwrap()]
         .get(&base)
@@ -39,6 +113,12 @@ pub fn label(plugin: &str, id: &str) -> String {
 }
 
 pub fn fields(data: &Value, plugin: &str) -> Vec<String> {
+    if plugin == ENTRY {
+        return std::iter::once("enabled")
+            .chain(ENTRY_KEYS.iter().map(|(id, _, _)| *id))
+            .map(|id| format!("{ENTRY}.keyboard.{id}"))
+            .collect();
+    }
     let Some(class) = class(plugin) else {
         return Vec::new();
     };
@@ -66,6 +146,17 @@ pub fn fields(data: &Value, plugin: &str) -> Vec<String> {
 }
 
 pub fn value<'a>(data: &'a Value, plugin: &str, id: &str) -> &'a Value {
+    if plugin == ENTRY {
+        static UNSET: Value = Value::String(String::new());
+        let value = &data[ENTRY]["keyboard"][id];
+        return if id == "enabled" {
+            if value == true { &Value::Bool(true) } else { &Value::Bool(false) }
+        } else if value.is_string() {
+            value
+        } else {
+            &UNSET
+        };
+    }
     if skill_enabled(&data[plugin]["skills"][id]) {
         &Value::Bool(true)
     } else {
@@ -74,6 +165,9 @@ pub fn value<'a>(data: &'a Value, plugin: &str, id: &str) -> &'a Value {
 }
 
 pub(super) fn set(data: &mut Value, plugin: &str, id: &str, value: Value) -> Result<()> {
+    if plugin == ENTRY {
+        return set_entry(data, id, value);
+    }
     let enabled = value.as_bool().context("Expected a skill toggle")?;
     ensure!(data[plugin]["enabled"] == true, "Enable Auto Block first");
     let skills = data[plugin]["skills"]
@@ -95,6 +189,43 @@ mod tests {
     use super::*;
     use crate::frontend::set_pr_nested_toggle;
     use serde_json::json;
+
+    #[test]
+    fn entry_keys_save_in_the_monitor_format_and_turn_on_when_complete() {
+        let mut data = json!({"lancer_entry_precast":{"enabled":true,"keyboard":{
+            "enabled":false,"spring":"","wallop":"","onslaught":"","backstep":"","block":"","divine":""}}});
+        let path = |id: &str| format!("lancer_entry_precast.keyboard.{id}");
+        let set = |data: &mut Value, id: &str, value: Value| {
+            set_pr_nested_toggle(data, &path(id), value)
+        };
+        assert!(fields(&data, ENTRY).iter().all(|key| skill_path(key).is_some()));
+        assert!(!is_entry_key(&path("enabled")) && is_entry_key(&path("spring")));
+        assert!(skill_path(&path("ahkPath")).is_none());
+        // Missing keys would make the key monitor fail, so the switch stays off.
+        assert!(set(&mut data, "enabled", json!(true)).is_err());
+        for (id, recorded) in [("wallop", "3"), ("spring", "2"), ("onslaught", "ctrl+q"), ("backstep", "xbutton1")] {
+            set(&mut data, id, json!(recorded)).unwrap();
+            assert_eq!(value(&data, ENTRY, "enabled"), false);
+        }
+        assert!(set(&mut data, "block", json!("no-such-key")).is_err());
+        assert_eq!(value(&data, ENTRY, "block"), "");
+        set(&mut data, "block", json!("right-click")).unwrap();
+        assert_eq!(value(&data, ENTRY, "enabled"), true);
+        for (id, recorded) in [("spring", "2"), ("onslaught", "ctrl+q"), ("backstep", "xbutton1"), ("block", "right-click")] {
+            let saved = crate::input::Binding::from_source_name(value(&data, ENTRY, id).as_str().unwrap()).unwrap();
+            let wanted = crate::input::Binding::parse(recorded).unwrap();
+            assert_eq!((saved.key.code, saved.modifiers), (wanted.key.code, wanted.modifiers));
+        }
+        // Turning it off survives a later key change.
+        set(&mut data, "enabled", json!(false)).unwrap();
+        set(&mut data, "spring", json!("4")).unwrap();
+        assert_eq!(value(&data, ENTRY, "enabled"), false);
+        // Older settings without the keyboard part can be completed too.
+        let mut old = json!({"lancer_entry_precast":{"enabled":true}});
+        assert_eq!(value(&old, ENTRY, "spring"), "");
+        set(&mut old, "spring", json!("2")).unwrap();
+        assert_eq!(value(&old, ENTRY, "spring"), "2");
+    }
 
     #[test]
     fn auto_block_preserves_rules_and_toggles_variants_independently() {
