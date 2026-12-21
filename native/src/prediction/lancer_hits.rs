@@ -134,6 +134,15 @@ impl View {
         (self.started + last / self.speed + 10. - self.now as f64).max(0.)
     }
 }
+/// How long a press made during the lock stays queued: the whole lock, plus a
+/// margin for the server correcting the attack speed.
+fn hold_ms(remaining: f64) -> u64 {
+    if remaining.is_finite() {
+        250 + remaining.ceil() as u64
+    } else {
+        250
+    }
+}
 #[derive(Clone)]
 struct Pending {
     input: Input,
@@ -209,7 +218,7 @@ impl Guard {
     pub fn queued(&self) -> Option<Input> {
         self.pending.as_ref().map(|pending| pending.input.clone())
     }
-    /// Transfer an accepted input from its 250 ms waiting window to the entry
+    /// Transfer an accepted input from its waiting window to the entry
     /// operation's own bounded acknowledgement timer.
     pub fn handoff(&mut self, ticket: &Ticket) {
         ticket.lock().unwrap().committed = true;
@@ -262,7 +271,7 @@ impl Guard {
             Arc::new(Mutex::new(Token {
                 skill: input.skill(),
                 owner: view.owner,
-                deadline: view.now.saturating_add(250),
+                deadline: view.now.saturating_add(hold_ms(view.remaining())),
                 committed: false,
                 cancelled: false,
             }))
@@ -503,6 +512,7 @@ pub struct Callbacks {
     pub resume: Arc<dyn Fn(&Host, &mut Dispatch, Input, Ticket) -> Result<bool> + Send + Sync>,
     pub owns: Arc<dyn Fn(&Ticket) -> Result<bool> + Send + Sync>,
     pub divine: Arc<dyn Fn() -> Result<bool> + Send + Sync>,
+    pub cooldown: Arc<dyn Fn(&Host, u32) -> Result<f64> + Send + Sync>,
 }
 pub struct Actor {
     guard: Mutex<Guard>,
@@ -930,6 +940,20 @@ impl Actor {
             } else {
                 true
             };
+        if let Some(input) = queued.as_ref().filter(|_| !ordinary) {
+            // Keep a press that is only a moment early. One that cannot run in
+            // time must not hold back the auto block.
+            let left = {
+                let guard = self.guard.lock().unwrap();
+                guard.active.as_ref().map_or(0, |ticket| {
+                    ticket.lock().unwrap().deadline.saturating_sub(view.now)
+                })
+            };
+            if (self.callbacks.cooldown)(host, input.skill())? > left as f64 {
+                self.drop_queued(host);
+                return Ok(());
+            }
+        }
         let result = self
             .guard
             .lock()
@@ -956,6 +980,11 @@ impl Actor {
                         host.send_ref(dispatch, &input.name, &input.event)?;
                         Ok(())
                     })?;
+                    if entry && (self.callbacks.cooldown)(host, input.skill())? > 0. {
+                        // It failed on its cooldown, nothing follows from it.
+                        self.drop_queued(host);
+                        return Ok(());
+                    }
                 }
                 let wait = self
                     .guard
@@ -968,6 +997,10 @@ impl Actor {
             }
         }
         Ok(())
+    }
+    fn drop_queued(&self, host: &Host) {
+        self.guard.lock().unwrap().clear();
+        self.prune(host);
     }
     pub fn clear(&self, host: &Host, dispatch: &mut Dispatch) -> Result<()> {
         self.guard.lock().unwrap().clear();

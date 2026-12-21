@@ -3,6 +3,10 @@
 //! so it must be attributable to one outstanding request.
 use std::collections::VecDeque;
 
+/// Local ID of a block sent without a client animation. Real IDs count up from
+/// one and never reach it.
+pub const GUARD: u32 = u32::MAX;
+
 #[derive(Default)]
 pub struct Prediction {
     casts: VecDeque<Cast>,
@@ -257,6 +261,99 @@ impl Prediction {
 
     pub fn invalid(&self, local: u32) -> bool {
         self.casts.iter().any(|c| c.local == local && c.invalid)
+    }
+
+    /// The local action a server action confirmed.
+    pub fn local(&self, server: u32) -> Option<u32> {
+        self.casts
+            .iter()
+            .find(|c| c.server == Some(server))
+            .map(|c| c.local)
+    }
+
+    /// Whether the server still runs this cast, or may yet. None when unknown.
+    pub fn running(&self, local: u32) -> Option<bool> {
+        self.casts
+            .iter()
+            .find(|c| c.local == local)
+            .map(|c| !c.ended && !c.invalid)
+    }
+
+    /// `to` is `from`, or was chained from it.
+    pub fn leads_to(&self, from: u32, to: u32) -> bool {
+        let mut current = to;
+        for _ in 0..=self.casts.len() {
+            if current == from {
+                return true;
+            }
+            match self
+                .casts
+                .iter()
+                .find(|c| c.local == current)
+                .and_then(|c| c.parent)
+            {
+                Some(parent) => current = parent,
+                None => return false,
+            }
+        }
+        false
+    }
+
+    /// Still unanswered. An accepted child proves its source was accepted.
+    pub fn awaiting(&self, local: u32) -> bool {
+        self.pending(local)
+            && !self.casts.iter().any(|c| {
+                c.server.is_some() && c.local != local && self.leads_to(local, c.local)
+            })
+    }
+
+    /// Give up on an unanswered cast. True when the current animation, or the
+    /// chain it came from, goes with it.
+    pub fn fail(&mut self, local: u32, current: u32) -> bool {
+        let Some(index) = self
+            .casts
+            .iter()
+            .position(|c| c.local == local && c.server.is_none())
+        else {
+            return false;
+        };
+        self.casts[index].rejected = true;
+        self.invalidate(index, current)
+    }
+
+    pub fn missed_matches(&self, now: u64, skill: u32) -> bool {
+        self.missed
+            .as_ref()
+            .is_some_and(|m| now <= m.expires && m.request / 10000 == skill / 10000)
+    }
+
+    pub fn confirmed(&self, skill: u32) -> bool {
+        self.casts
+            .iter()
+            .any(|c| c.server.is_some() && c.request / 10000 == skill / 10000)
+    }
+
+    /// A block the client never shows, so its reply belongs to no animation.
+    pub fn guard(&mut self, now: u64, previous_server: u32) {
+        self.refuse_guard();
+        let missed = self.missed.take();
+        self.record(now, 20200, 20200, GUARD, None, None, previous_server);
+        self.missed = missed;
+    }
+
+    /// Attribute a refusal to the outstanding hidden block.
+    pub fn refuse_guard(&mut self) -> bool {
+        let Some(guard) = self
+            .casts
+            .iter_mut()
+            .rev()
+            .find(|c| c.local == GUARD && c.server.is_none() && !c.invalid)
+        else {
+            return false;
+        };
+        guard.invalid = true;
+        guard.rejected = true;
+        true
     }
 }
 

@@ -119,6 +119,14 @@ impl Ping {
     pub fn samples(&self) -> Vec<f64> {
         self.state.lock().unwrap().samples.clone()
     }
+    /// The median sample. `values` holds the lowest one, against which every
+    /// ordinary reply looks late. None while nothing has been measured.
+    pub fn typical(&self) -> Option<f64> {
+        let mut samples = self.samples();
+        samples.retain(|s| s.is_finite() && *s > 0.);
+        samples.sort_by(f64::total_cmp);
+        samples.get(samples.len() / 2).copied()
+    }
     pub fn add_result(&self, ping: f64) {
         let max_size = f64::from_bits(self.max_ping_cache_size_bits.load(Ordering::Acquire));
         let mut state = self.state.lock().unwrap();

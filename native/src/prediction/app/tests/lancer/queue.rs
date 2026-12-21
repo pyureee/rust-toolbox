@@ -45,10 +45,10 @@ fn ready_main_chains_before_source_ends() {
             stage(&mut r, setup, 77);
             r.packet(
                 "S_START_COOLTIME_SKILL",
-                json!({"skill":main,"cooldown":end-left-80+35}),
+                json!({"skill":main,"cooldown":end-left-80}),
                 false,
             );
-            tick(&mut r, end + 35);
+            tick(&mut r, end);
             assert!(!r.host.kernel.core.is_on_cooldown_base(main / 10000));
             let sent = outgoing(&mut r).iter().any(|p| p.0 == main);
             assert!(sent, "main {main} missed window with {left}ms remaining");
@@ -63,6 +63,7 @@ fn repeat_of_source_preserves_followup() {
         for repeat in [false, true] {
             let Some((mut r, g)) = lancer_with_bonus(0) else { return; };
             let gate = opener(&mut r, from);
+            confirmed_on_time(&r);
             stage(&mut r, from + 30, 74);
             tick(&mut r, gate - 100);
             start(&mut r, to);
@@ -134,7 +135,8 @@ fn manual_guard_survives_preparatory_block_collision() {
             assert!(sent.iter().filter(|p| **p == (20200, Some(true))).count() <= 2);
             assert_eq!(current(&r), Some(20200), "no held guard at {delta}ms");
             assert_eq!(sent.last(), Some(&(20200, Some(true))));
-            assert!(!sent.iter().any(|(skill, _)| *skill / 10000 != 2));
+            // The entry left with its block. Its main must not follow.
+            assert!(!sent.iter().any(|(skill, _)| ![2, 18].contains(&(*skill / 10000))));
             block(&mut r, false);
             tick(&mut r, 840);
             assert_eq!(outgoing(&mut r), vec![(20200, Some(false))]);
@@ -147,9 +149,9 @@ fn manual_guard_survives_preparatory_block_collision() {
 #[test]
 fn interrupted_after_queuing_drops_only_the_stale_attempt() {
     for (main, setup, t) in [
-        (131100, 181100, 207),
-        (251000, 181100, 207),
-        (30200, 50101, 458),
+        (131100, 181100, 165),
+        (251000, 181100, 165),
+        (30200, 50101, 420),
     ] {
         let Some((mut r, g)) = lancer() else { return; };
         start(&mut r, main);
@@ -178,6 +180,7 @@ fn repeat_stream_during_block_and_opener_preserves_next_cast() {
     for (from, to) in [(30200, 131100), (131100, 251000), (131100, 30200)] {
         let Some((mut r, g)) = lancer() else { return; };
         let gate = opener(&mut r, from);
+        confirmed_on_time(&r);
         stage(&mut r, from + 30, 74);
         tick(&mut r, gate - 80);
         start(&mut r, to);
@@ -261,10 +264,14 @@ fn delayed_block_and_fast_combos_survive_a_late_key_without_replies() {
             assert_eq!(current(&r), Some(from + 30));
             tick(&mut r, gate + 7);
             assert_eq!(pending(&g), Some(to), "{from} -> {to} at {bonus}");
-            tick(&mut r, gate + 650);
+            let mut last = None;
+            for t in gate + 8..=gate + 650 {
+                r.advance(t);
+                last = current(&r).or(last);
+            }
             let events = outgoing(&mut r);
             assert_eq!(
-                current(&r),
+                last,
                 Some(to + 30),
                 "{from} -> {to} at {bonus}: {events:?}"
             );

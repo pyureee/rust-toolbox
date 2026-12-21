@@ -159,6 +159,7 @@ impl TestHarness {
             random,
             labels: Default::default(),
             reloadable: Default::default(),
+            lancer_blocks_predicted: Default::default(),
             pr_cache: Default::default(),
         };
 

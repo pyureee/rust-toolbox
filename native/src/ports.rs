@@ -170,6 +170,9 @@ pub struct Services {
     pub random: crate::random::Random,
     pub labels: HashMap<String, String>,
     pub reloadable: HashSet<String>,
+    /// Ping Remover predicts the Lancer's own blocks. A block that only the server
+    /// reports then belongs to a block cancel.
+    pub lancer_blocks_predicted: Arc<std::sync::atomic::AtomicBool>,
     pub pr_cache: Arc<Mutex<crate::prediction::app::SessionCache>>,
 }
 pub struct Manager {

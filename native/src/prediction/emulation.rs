@@ -17,6 +17,7 @@ use std::sync::{
 };
 use toolbox_core::{Dispatch, FieldValue, FlatField, PacketView, SkillId, Vec3};
 mod heart;
+mod lancer;
 pub struct Helpers {
     pub hits: Arc<super::lancer_hits::Actor>,
     pub qa: Arc<super::ninja_live::QuickAttack>,
@@ -104,6 +105,7 @@ struct GeneratedGuard {
 struct State {
     generation: u64,
     predictions: Prediction,
+    lancer: lancer::Lancer,
     charge: Option<Charge>,
     ninja_reconciled_stages: VecDeque<NinjaReconciledStage>,
     unpredicted_leaves: Option<UnpredictedLeaves>,
@@ -143,6 +145,7 @@ pub struct Emulator {
     has_queued: AtomicBool,
     has_early_leaves: AtomicBool,
     has_guard: AtomicBool,
+    has_owed: AtomicBool,
 }
 struct Sending<'a>(&'a AtomicBool, bool);
 impl Drop for Sending<'_> {
@@ -207,6 +210,7 @@ impl Emulator {
             state: Mutex::new(State {
                 generation: 0,
                 predictions: Prediction::default(),
+                lancer: lancer::Lancer::default(),
                 charge: None,
                 ninja_reconciled_stages: VecDeque::new(),
                 unpredicted_leaves: None,
@@ -241,6 +245,7 @@ impl Emulator {
             has_queued: AtomicBool::new(false),
             has_early_leaves: AtomicBool::new(false),
             has_guard: AtomicBool::new(false),
+            has_owed: AtomicBool::new(false),
         }))
     }
     pub fn bind(&self, helpers: Helpers) -> Result<()> {
@@ -421,6 +426,12 @@ impl Emulator {
                 fixed,
                 not_fixed,
             });
+        self.resync_timers(server_speed, resync_animation)
+    }
+    /// Restart what runs on the clock of the current action.
+    fn resync_timers(self: &Arc<Self>, speed: f64, resync_animation: bool) -> Result<()> {
+        let action = self.host.kernel.core.action_snap();
+        let skill = action.last_stage_skill;
         let job = self.host.kernel.library.job();
         if matches!(job, 1 | 3) {
             let h = self.helpers()?;
@@ -432,13 +443,13 @@ impl Emulator {
         }
         if resync_animation && self.state.lock().unwrap().animation.is_some() {
             let stage = action.last_stage_stage as usize;
-            let current_len = self.host.animation_length(skill, stage, server_speed)?;
+            let current_len = self.host.animation_length(skill, stage, speed)?;
             if current_len != -1. && current_len.is_finite() {
                 let total = if stage == 0 {
                     current_len
                 } else {
                     self.host
-                        .evaluate(|e| e.animation_all(skill, server_speed, Some(stage + 1)))?
+                        .evaluate(|e| e.animation_all(skill, speed, Some(stage + 1)))?
                 };
                 if total.is_finite() && action.last_stage_time.is_finite() {
                     let elapsed = self.host.now() as f64 - action.last_stage_time;
@@ -591,9 +602,9 @@ impl Emulator {
             &h.lancer_auto
         }
     }
-    /// Release an active generated guard (Lancer/Berserker auto-block or Lancer
-    /// entry preparatory block) before executing a non-block follow-up skill so the
-    /// skill never runs ahead of the block release and strands block on the server.
+    /// Release an active generated guard (Berserker auto-block) before executing
+    /// a non-block follow-up skill so the skill never runs ahead of the block
+    /// release and strands block on the server.
     fn flush_generated_guard(
         &self,
         dispatch: &mut Dispatch,
@@ -760,7 +771,7 @@ impl Emulator {
                 }
                 return Ok(());
             }
-            let delay = self.delay_req(&plan, cast.input.request(), false)?;
+            let delay = self.delay_req(&plan, cast.input.request(), self.lancer_prompt(&cast))?;
             if delay > 0. {
                 if flushed_guard {
                     let now = self.host.now() as f64;
@@ -821,7 +832,7 @@ impl Emulator {
         if !prechecked && self.flush_generated_guard(dispatch, &mut cast)? {
             fresh_result = None;
             plan = self.data_req(cast.input.skill(), cast.input.request())?;
-            let delay = self.delay_req(&plan, cast.input.request(), false)?;
+            let delay = self.delay_req(&plan, cast.input.request(), self.lancer_prompt(&cast))?;
             if delay > 0. {
                 let now = self.host.now() as f64;
                 {
@@ -946,8 +957,14 @@ impl Emulator {
         };
         // Keep the predicted stage on the original input tick. Only defer
         // the outbound request during the local/server Heart end overlap.
-        let sent_to_server = should_send && !first_throw.as_ref().is_some_and(|first| first.deferred());
+        let held = self.holds_chain(&cast);
+        let sent_to_server =
+            should_send && !held && !first_throw.as_ref().is_some_and(|first| first.deferred());
+        let mut block = None;
         if sent_to_server {
+            if job == 1 {
+                block = self.block_before(dispatch, &cast, result.is_some_and(|r| r >= -2))?;
+            }
             self.auto_block(h)
                 .with_issuing(cast.auto.as_ref(), || {
                     self.send_raw_input(dispatch, &cast.input)
@@ -1272,7 +1289,7 @@ impl Emulator {
                             action: next.last_stage_id,
                             packet: cast.input.event_cow().into_owned(),
                             auto: cast.auto.clone(),
-                            divine: cast.lancer_block.as_ref().is_some_and(|b| b.is_divine()),
+                            divine: cast.lancer_block.is_some(),
                             end_type,
                         });
                     self.has_guard.store(gg.is_some(), Ordering::Release);
@@ -1320,6 +1337,16 @@ impl Emulator {
         }
         let (count, delay, future) = self.host.retry_params(skill);
         let action = self.host.kernel.core.action_snap();
+        if job == 1
+            && tracked
+            && cast.input.name != "C_PRESS_SKILL"
+            && (block.is_some() || self.lancer_prompt(&cast))
+        {
+            if action.in_action && action.last_stage_id != prev_last_stage_id {
+                self.persist(cast, action.last_stage_id, block, !held)?;
+            }
+            return Ok(());
+        }
         let server_id = action.server_stage_id_opt();
         let local_id = action.last_stage_id_opt();
         drop(action);
@@ -1560,9 +1587,11 @@ impl Emulator {
                             .predictions
                             .adopted(server, local, server_speed);
                     }
+                    self.sync_server_start(server)?;
                     return Ok(Some(false));
                 }
                 Stage::Speed => {
+                    self.sync_server_start(server)?;
                     self.sync_server_speed(event, true)?;
                     return Ok(Some(false));
                 }
@@ -1944,27 +1973,33 @@ impl Emulator {
             };
             Ok((plan, result, skill_delay))
         })?;
-        let delay = self.delay_from(&plan, skill_delay, false);
+        let delay = self.delay_from(&plan, skill_delay, false, false);
         Ok(super::ninja_transitions::Decision {
             plan,
             result,
             delay,
         })
     }
-    fn delay_req(&self, plan: &Plan, req: Request, skip: bool) -> Result<f64> {
+    fn delay_req(&self, plan: &Plan, req: Request, prompt: bool) -> Result<f64> {
         if plan.has("ninjaQA") {
             return Ok(0.);
         }
         let skill_delay = self
             .host
             .evaluate(|e| e.skill_delay(plan.skill.unwrap_or(0), req))?;
-        Ok(self.delay_from(plan, skill_delay, skip))
+        Ok(self.delay_from(plan, skill_delay, false, prompt))
     }
-    fn delay_from(&self, plan: &Plan, skill_delay: u64, skip: bool) -> f64 {
+    /// `prompt` casts are repeated until answered, so they need no jitter margin.
+    fn delay_from(&self, plan: &Plan, skill_delay: u64, skip: bool, prompt: bool) -> f64 {
         if plan.has("ninjaQA") {
             return 0.;
         }
-        let mut delay = self.host.kernel.ping.values().1
+        let margin = if prompt {
+            0.
+        } else {
+            self.host.kernel.ping.values().1
+        };
+        let mut delay = margin
             + self.host.kernel.settings.delay()
             + skill_delay as f64;
         if !skip {
@@ -1977,7 +2012,11 @@ impl Emulator {
             let elapsed = self.host.now() as f64 - action.last_end_time;
             delay -= if elapsed.is_nan() { 0. } else { elapsed };
         }
-        let delay = (delay + 2.).floor();
+        let delay = if prompt {
+            delay.ceil()
+        } else {
+            (delay + 2.).floor()
+        };
         if delay < 0. {
             0.
         } else {
@@ -2062,7 +2101,7 @@ impl Emulator {
             cast.mark.as_ref().and_then(|mark| mark.ticket.as_ref()),
         )? || h
             .lancer
-            .stale_block(&self.host, cast.lancer_block.as_ref())?
+            .stale_block(cast.lancer_block.as_ref())
             || (if self.host.kernel.library.job() == 3 {
                 &h.zerk_auto
             } else {
@@ -2095,6 +2134,7 @@ impl Emulator {
     }
     pub fn install(self: &Arc<Self>, dispatch: &mut Dispatch) -> Result<()> {
         self.helpers()?;
+        self.install_lancer(dispatch)?;
         for job in [1, 3] {
             let actor = self.clone();
             self.host.hook_ro_for_job(
@@ -2105,6 +2145,9 @@ impl Emulator {
                 move |host, dispatch, event, _| {
                     let skill = id(&event["skill"]);
                     if tracks_replies(job, skill) && host.enabled(Some(skill))? {
+                        if job == 1 && actor.lancer_refused(dispatch, skill)? {
+                            return Ok(Some(false));
+                        }
                         let action = host.kernel.core.action_snap();
                         let mut state = actor.state.lock().unwrap();
                         let affected = if job == 3
@@ -2388,6 +2431,7 @@ impl Emulator {
                                 Stage::Predicted
                                     if !(action.in_action && action.last_stage_skill_type == 2) =>
                                 {
+                                    actor.sync_server_start(server_id)?;
                                     return Ok(Some(false));
                                 }
                                 Stage::Predicted => {
@@ -2417,6 +2461,7 @@ impl Emulator {
                                     let fields = view.parsed(dispatch)?;
                                     let event =
                                         crate::game_model::shared_packet(dispatch, ver, fields);
+                                    actor.sync_server_start(server_id)?;
                                     actor.sync_server_speed(&event, true)?;
                                     return Ok(Some(false));
                                 }
@@ -2885,12 +2930,14 @@ impl Emulator {
             state.unpredicted_leaves = None;
             state.deferred = None;
             state.predictions = Prediction::default();
+            state.lancer = lancer::Lancer::default();
             state.charge = None;
             state.generated_guard = None;
             self.has_queued.store(false, Ordering::Release);
             self.has_early_leaves.store(false, Ordering::Release);
             self.has_deferred.store(false, Ordering::Release);
             self.has_guard.store(false, Ordering::Release);
+            self.has_owed.store(false, Ordering::Release);
             state.count = 0;
             state.signature = None;
             state.arrived = 0.;
@@ -3446,42 +3493,7 @@ impl Emulator {
             state.skip_adjust = false;
             (skip, state.count)
         };
-        let mut delay = self.delay_from(&plan, skill_delay, skip);
-        // Once the natural chain is actually open, do not let jitter padding
-        // alone push a ready main past the end of its source animation.
-        if delay > 0.
-            && cast.lancer_entry.is_some_and(|t| t.is_main())
-            && plan.has("chain")
-            && result.is_some_and(|r| r >= 0)
-            && skill_delay == 0
-            && self.host.kernel.settings.delay() == 0.
-        {
-            let action = self.host.kernel.core.action_snap();
-            let elapsed = self.host.now() as f64 - action.last_stage_time;
-            let speed = action.speed_real;
-            let source = action.last_stage_skill;
-            if action.in_action
-                && Some(action.last_stage_id) == cast.chain_source
-                && speed > 0.
-                && self
-                    .host
-                    .kernel
-                    .tables
-                    .typed(source)
-                    .is_some_and(|data| data.cancels.pending(elapsed * speed))
-            {
-                let length = self.host.evaluate(|e| {
-                    if e.stage_count(source) == 0 {
-                        e.animation_length(source, 0, speed)
-                    } else {
-                        e.animation_all(source, speed, None)
-                    }
-                })?;
-                if elapsed < length && elapsed + delay >= length {
-                    delay = 0.;
-                }
-            }
-        }
+        let mut delay = self.delay_from(&plan, skill_delay, skip, self.lancer_prompt(&cast));
         let buffered = h.transitions.buffered();
         if count == 0
             && job == 11

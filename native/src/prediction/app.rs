@@ -174,6 +174,7 @@ mod tests {
                 &serde_json::Value::Null,
             );
             rig.dispatch.emitted_packets.clear();
+            let mut lancer = [std::collections::BTreeSet::new(), Default::default()];
             for (index, case) in scenario["cases"].as_array().unwrap().iter().enumerate() {
                 let now = 1700000001000 + case["time"].as_u64().unwrap();
                 rig.time.store(now, Ordering::Release);
@@ -243,6 +244,16 @@ mod tests {
                         scenario["cases"][58]["sent"],
                         "Lancer 11200 must end at server 1.0x speed (t=654ms)"
                     );
+                } else if job == 1 && index == 357 {
+                    // The original shows this block on the client. Ours only
+                    // exists on the wire, which renumbers every later action.
+                    break;
+                } else if job == 1 && index >= 104 {
+                    // Lancer casts skip jitter padding and repeat until answered.
+                    // Timing and copies differ from here on, the packets do not.
+                    for (set, list) in lancer.iter_mut().zip([&json!(sent), &case["sent"]]) {
+                        set.extend(list.as_array().unwrap().iter().map(ToString::to_string));
+                    }
                 } else if job == 3 && matches!(index, 43 | 44) {
                     assert!(
                         sent.is_empty(),
@@ -278,6 +289,12 @@ mod tests {
                     );
                 }
             }
+            let [got, want] = &lancer;
+            assert_eq!(
+                (got - want, want - got),
+                Default::default(),
+                "Class {job} packets (extra, missing)"
+            );
             graph.close(&mut rig.dispatch).unwrap();
             rig.host
                 .runtime
@@ -1555,12 +1572,15 @@ pub(crate) fn install(
     let client_id_for_gunner = client.client_id;
     let owner_for_gunner = owner.clone();
     let last_rev = std::sync::atomic::AtomicU64::new(bank.mod_config_revision("ping-remover-legacy"));
+    let blocks_predicted = services.lancer_blocks_predicted.clone();
+    let blocks_closed = services.lancer_blocks_predicted.clone();
     Ok(crate::ports::Port {
         owner: owner.clone(),
         settings: None,
         save: false,
         cleanup: Some(Arc::new(move || {
             let _ = &wake_registration;
+            blocks_closed.store(false, std::sync::atomic::Ordering::Release);
         })),
         poll: Some(Arc::new(move |dispatch| {
             let mut loader_err = None;
@@ -1614,6 +1634,11 @@ pub(crate) fn install(
                 poll.reload_settings(dispatch)?;
                 last_rev.store(rev, std::sync::atomic::Ordering::Release);
             }
+            let kernel = &poll.emulator.host.kernel;
+            blocks_predicted.store(
+                kernel.library.job() == 1 && kernel.enabled(Some(20200))?,
+                std::sync::atomic::Ordering::Release,
+            );
             poll.poll(dispatch)?;
             if let Some(err) = loader_err {
                 return Err(err);
@@ -1652,6 +1677,7 @@ impl Graph {
         let resume = lancer_binding.clone();
         let owns = lancer_binding.clone();
         let divine = lancer_binding.clone();
+        let cooldown = lancer_binding.clone();
         let hits = super::lancer_hits::Actor::install(
             &host,
             dispatch,
@@ -1691,6 +1717,13 @@ impl Graph {
                         .and_then(Weak::upgrade)
                         .context("Lancer entry is not bound")?
                         .divine_request())
+                }),
+                cooldown: Arc::new(move |host, skill| {
+                    cooldown
+                        .get()
+                        .and_then(Weak::upgrade)
+                        .context("Lancer entry is not bound")?
+                        .remaining(host, skill)
                 }),
             },
         )?;
@@ -1788,7 +1821,16 @@ impl Graph {
         super::plugins::install_fast_pb(&host, dispatch)?;
         super::plugins::install_gunner_gear_passivities(&host, dispatch)?;
         super::plugins::install_recall(&host, dispatch)?;
-        let lancer = super::lancer_entry::Entry::install(&host, dispatch, hits.clone(), keyboard)?;
+        let weak = Arc::downgrade(&actor);
+        let block_cancel: super::lancer_entry::BlockCancel =
+            Arc::new(move |dispatch, local| emulator(&weak)?.block_cancel(dispatch, local));
+        let lancer = super::lancer_entry::Entry::install(
+            &host,
+            dispatch,
+            hits.clone(),
+            keyboard,
+            block_cancel.clone(),
+        )?;
         lancer_binding
             .set(Arc::downgrade(&lancer))
             .map_err(|_| anyhow::anyhow!("Lancer helper already bound"))?;
@@ -1799,12 +1841,13 @@ impl Graph {
             &host,
             dispatch,
             super::auto_block::Kind::Lancer {
-                suppress: Arc::new(move |event| {
-                    Ok(suppress
+                suppress: Arc::new(move |host, event| {
+                    suppress
                         .upgrade()
                         .context("Lancer helper is closed")?
-                        .suppress_auto_block(event))
+                        .suppress_auto_block(host, event)
                 }),
+                block_cancel,
                 activated: Arc::new(move |_| {
                     activated
                         .upgrade()
@@ -1864,6 +1907,7 @@ impl Graph {
             h.transitions.reset(host);
             h.flatten.reset(host);
             h.lancer_auto.cancel(host);
+            self.emulator.lancer_reset();
             h.zerk_auto.cancel(host);
             self.movement.clear_decoy(host);
         }

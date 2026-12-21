@@ -2234,6 +2234,21 @@ impl Core {
         action.cache = None;
         Ok(())
     }
+    /// Move the start of the running action `by` ms later.
+    pub fn delay_action_start(&self, id: u32, by: u64) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if !state.action.in_action || state.action.last_stage_id != id {
+            return false;
+        }
+        let action = Arc::make_mut(&mut state.action);
+        let Some(start) = action.last_stage_time_u64 else {
+            return false;
+        };
+        action.last_stage_time_u64 = Some(start + by);
+        action.last_stage_time = (start + by) as f64;
+        action.cache = None;
+        true
+    }
     pub fn set_action_speed_typed(&self, speed: Speed) {
         let mut state = self.state.lock().unwrap();
         let action = Arc::make_mut(&mut state.action);

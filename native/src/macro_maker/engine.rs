@@ -60,6 +60,7 @@ pub(super) struct Engine {
     factory: Arc<dyn input::Factory>,
     wake: WakeSlot,
     game: Arc<crate::game::GameState>,
+    lancer_blocks_predicted: Arc<AtomicBool>,
     chat_open: Arc<AtomicBool>,
     pub(super) abnormal_debug_flag: AtomicBool,
 }
@@ -163,6 +164,7 @@ impl Engine {
                 .unwrap_or_else(|| Arc::new(input::NativeFactory)),
             wake: services.wake.clone(),
             game: services.game.clone(),
+            lancer_blocks_predicted: services.lancer_blocks_predicted.clone(),
             chat_open: Arc::new(AtomicBool::new(false)),
             abnormal_debug_flag: AtomicBool::new(false),
         })
@@ -658,6 +660,11 @@ impl Engine {
             return Ok(());
         }
         let skill = num(event["skill"].get("id")) as u32;
+        // Ping Remover's block cancels are not casts either. The player's own block is
+        // already known from its predicted stage.
+        if !fake && skill / 10000 == 2 && self.lancer_blocks_predicted.load(Ordering::Acquire) {
+            return Ok(());
+        }
         let actions = {
             let mut state = self.state.lock().unwrap();
             if let Some(chosen) = state.emulated.get(&skill) {
@@ -1181,6 +1188,7 @@ mod tests {
         let bank = Bank::new(dir.path());
         let random: crate::random::Random = Arc::new(|| 0.0);
         let services = Services {
+            lancer_blocks_predicted: Default::default(),
             logger: Arc::new(crate::logger::registry::Registry::default()),
             wake: Default::default(),
             ping: Arc::new(Mutex::new(None)),

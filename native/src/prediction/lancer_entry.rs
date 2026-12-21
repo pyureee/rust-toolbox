@@ -95,6 +95,35 @@ fn rear_override(skill: u32) -> Option<f64> {
         _ => return None,
     })
 }
+/// When a block may cancel `skill`: the server refuses one before the skill's
+/// rear cancel, and one before the last hit would lose that hit.
+fn block_ready(host: &Host, skill: u32, speed: f64) -> f64 {
+    if !(speed > 0.) {
+        return 0.;
+    }
+    let hit: f64 = match skill / 10000 {
+        13 => 900.,
+        3 => 2545.,
+        _ => 0.,
+    };
+    let Some(typed) = host.kernel.tables.typed(skill) else {
+        return hit / speed;
+    };
+    if typed.is_dash {
+        return DASH_MS;
+    }
+    let rear = typed.cancels.rear_start;
+    if rear > 0. {
+        (hit / speed).max(rear / speed + 10.)
+    } else {
+        hit / speed
+    }
+}
+/// Longest flight of Charging Lunge. It never ends early for an entry.
+const DASH_MS: f64 = 1200.;
+/// A running skill is kept this long past its block for a main skill whose
+/// cooldown is about to end. Chaining from it saves the entry.
+const CHAIN_WAIT: f64 = 150.;
 #[derive(Clone, Copy, PartialEq)]
 enum Phase {
     Waiting,
@@ -128,11 +157,6 @@ struct Cast {
     waiting_for: Option<u64>,
     ready: f64,
     deadline: f64,
-    block_packet: Option<Value>,
-    block_started: bool,
-    block_released: bool,
-    block_action: Option<u32>,
-    block_ended: bool,
     precast_dash: bool,
 }
 #[derive(Clone)]
@@ -149,15 +173,9 @@ struct Divine {
     released: bool,
 }
 #[derive(Clone)]
+/// Divine Protection's own block.
 pub struct BlockTicket {
     key: u64,
-    divine: bool,
-    token: Option<Ticket>,
-}
-impl BlockTicket {
-    pub fn is_divine(&self) -> bool {
-        self.divine
-    }
 }
 #[derive(Clone, Copy)]
 pub struct StartTicket {
@@ -166,9 +184,7 @@ pub struct StartTicket {
     main: bool,
 }
 impl StartTicket {
-    pub fn is_main(self) -> bool {
-        self.main
-    }
+
     pub fn matches(self, resolved: u32) -> bool {
         if self.main {
             resolved == chained_skill(self.request)
@@ -184,15 +200,19 @@ struct State {
     timer: Option<u64>,
     divine: Option<Divine>,
     divine_timer: Option<u64>,
-    issuing: Option<(u64, bool)>,
+    issuing: Option<u64>,
     issuing_start: Option<StartTicket>,
     client_heading: Option<f64>,
     skill_heading: Option<f64>,
     dash_suppress_until: f64,
     closed: bool,
 }
+/// Ends the given local action and owes the server its block, see
+/// `emulation::lancer`.
+pub type BlockCancel = Arc<dyn Fn(&mut Dispatch, u32) -> Result<bool> + Send + Sync>;
 pub struct Entry {
     state: Mutex<State>,
+    block_cancel: BlockCancel,
     hits: Arc<lancer_hits::Actor>,
     monitor: super::keyboard::Monitor,
 }
@@ -219,6 +239,7 @@ impl Entry {
         dispatch: &mut Dispatch,
         hits: Arc<lancer_hits::Actor>,
         keyboard: super::keyboard::Parameters,
+        block_cancel: BlockCancel,
     ) -> Result<Arc<Self>> {
         host.kernel.settings.mutate(|settings| {
             if !settings
@@ -233,6 +254,7 @@ impl Entry {
         });
         let actor = Arc::new(Self {
             state: Mutex::new(State::default()),
+            block_cancel,
             hits,
             monitor: super::keyboard::Monitor::new(keyboard),
         });
@@ -442,19 +464,6 @@ impl Entry {
                 }
                 let cast = state.state.lock().unwrap().pending.clone();
                 let Some(cast) = cast else { return Ok(None) };
-                if cast.phase == Phase::Block && cast.block_action == Some(id(&event["id"])) {
-                    if let Some(current) = state
-                        .state
-                        .lock()
-                        .unwrap()
-                        .pending
-                        .as_mut()
-                        .filter(|current| current.key == cast.key)
-                    {
-                        current.block_ended = true;
-                    }
-                    state.later(host, cast.key, 1, 1.)?;
-                }
                 if (cast.phase == Phase::Entry && cast.entry_action == Some(id(&event["id"])))
                     || (cast.phase == Phase::Main && cast.main_action == Some(id(&event["id"])))
                 {
@@ -483,7 +492,7 @@ impl Entry {
                 let cast = state.state.lock().unwrap().pending.clone();
                 if let Some(cast) = cast.filter(|cast| cast.phase != Phase::Waiting) {
                     let expected = match cast.phase {
-                        Phase::Block if !cast.block_started => 2,
+
                         Phase::Entry if cast.entry_action.is_none() => cast.entry_base,
                         Phase::Main if cast.main_action.is_none() => cast.base,
                         _ => return Ok(None),
@@ -601,18 +610,7 @@ impl Entry {
                     self.cancel(host, dispatch)?;
                 }
             }
-            Phase::Block => {
-                if base != 2 && Some(local) != cast.source {
-                    self.cancel(host, dispatch)?;
-                }
-                if base == 2 && event["stage"] == 0 {
-                    if let Some(cast) = self.state.lock().unwrap().pending.as_mut() {
-                        cast.block_started = true;
-                        cast.block_action = Some(local);
-                    }
-                    self.later(host, cast.key, 3, 1.)?;
-                }
-            }
+            Phase::Block => {}
             Phase::Main => {
                 if base != cast.base {
                     self.cancel(host, dispatch)?;
@@ -787,7 +785,7 @@ impl Entry {
             (2. * if ping.is_nan() { 0. } else { ping } + 100.).max(400.),
             true,
         )?;
-        self.state.lock().unwrap().issuing = Some((key, true));
+        self.state.lock().unwrap().issuing = Some(key);
         let result = host.send(dispatch, "C_PRESS_SKILL", cast.block_packet);
         self.state.lock().unwrap().issuing = None;
         result?;
@@ -988,7 +986,32 @@ impl Entry {
             && host.kernel.can_cast()
             && !host.kernel.core.action_snap().in_special_action)
     }
-    fn remaining(&self, host: &Host, skill: u32) -> Result<f64> {
+    /// Whether `main` comes off cooldown in time to follow the running skill.
+    /// Otherwise the skill is better block cancelled than played to its end.
+    fn chain_in_time(&self, host: &Host, main: u32) -> Result<bool> {
+        let cooldown = self.remaining(host, main)?;
+        let action = host.kernel.core.action_snap();
+        let speed = action.speed_real;
+        if cooldown <= 0. || !action.in_action || !(speed > 0.) {
+            return Ok(true);
+        }
+        let skill = action.last_stage_skill;
+        let elapsed = host.now() as f64 - action.last_stage_time;
+        let limit = if self.choose(host, main / 10000)?.is_some() {
+            block_ready(host, skill, speed).max(elapsed) + CHAIN_WAIT
+        } else {
+            // Without an entry this chain is the only fast way in.
+            host.evaluate(|e| {
+                if e.stage_count(skill) == 0 {
+                    e.animation_length(skill, 0, speed)
+                } else {
+                    e.animation_all(skill, speed, None)
+                }
+            })?
+        };
+        Ok(elapsed + cooldown <= limit)
+    }
+    pub fn remaining(&self, host: &Host, skill: u32) -> Result<f64> {
         let data = host
             .kernel
             .core
@@ -1217,34 +1240,10 @@ impl Entry {
                     }
             })
     }
-    fn release(&self, host: &Host, dispatch: &mut Dispatch, cast: &Cast) -> Result<()> {
-        if cast.block_started && !cast.block_released && !cast.block_ended {
-            if let Some(mut event) = cast.block_packet.clone() {
-                if let Some(current) = self
-                    .state
-                    .lock()
-                    .unwrap()
-                    .pending
-                    .as_mut()
-                    .filter(|current| current.key == cast.key)
-                {
-                    current.block_released = true;
-                }
-                event["press"] = json!(false);
-                host.send(dispatch, "C_PRESS_SKILL", event)?;
-            }
-        }
-        Ok(())
-    }
-    pub fn cancel(&self, host: &Host, dispatch: &mut Dispatch) -> Result<()> {
-        let cast = {
-            let mut state = self.state.lock().unwrap();
-            host.cancel(state.timer.take());
-            state.pending.take()
-        };
-        if let Some(cast) = cast {
-            self.release(host, dispatch, &cast)?;
-        }
+    pub fn cancel(&self, host: &Host, _: &mut Dispatch) -> Result<()> {
+        let mut state = self.state.lock().unwrap();
+        host.cancel(state.timer.take());
+        state.pending = None;
         Ok(())
     }
     fn later(self: &Arc<Self>, host: &Host, key: u64, task: u8, delay: f64) -> Result<()> {
@@ -1258,15 +1257,7 @@ impl Entry {
             match task {
                 0 => actor.cancel(host, dispatch),
                 1 => actor.run(host, dispatch, key),
-                2 => actor.finish(host, dispatch, key),
-                _ => {
-                    let cast = actor.current(key).unwrap();
-                    actor.release(host, dispatch, &cast)?;
-                    if actor.current(key).is_some() {
-                        actor.later(host, key, 1, 1.)?;
-                    }
-                    Ok(())
-                }
+                _ => actor.finish(host, dispatch, key),
             }
         })?;
         self.state.lock().unwrap().timer = Some(timer);
@@ -1407,7 +1398,7 @@ impl Entry {
         if !wait.is_finite() || wait > 1500. {
             return Ok(None);
         }
-        // The hit queue's 250 ms budget is only for waiting for the hit.
+        // The hit queue's budget is only for waiting for the hit.
         // Transfer the valid input before sending even the preparatory guard.
         if let Some(ticket) = &token {
             if !self.hits.valid(host, Some(ticket))? {
@@ -1422,7 +1413,13 @@ impl Entry {
                 .checked_add(1)
                 .context("Lancer entry ownership exhausted")?;
             let key = state.next;
-            let expires = host.now() as f64 + wait + window(host);
+            // Pressed early, it also waits for the running skill's cancel point.
+            let held = if action.in_action {
+                block_ready(host, current_skill, action.speed_real)
+            } else {
+                0.
+            };
+            let expires = host.now() as f64 + wait + held + window(host);
             state.pending = Some(Cast {
                 key,
                 main: skill,
@@ -1451,11 +1448,6 @@ impl Entry {
                 waiting_for,
                 ready: f64::NAN,
                 deadline: 0.,
-                block_packet: None,
-                block_started: false,
-                block_released: false,
-                block_action: None,
-                block_ended: false,
                 precast_dash: false,
             });
             key
@@ -1595,16 +1587,13 @@ impl Entry {
             }
             return self.later(host, key, 1, hits.min(10.));
         }
-        if cast.phase == Phase::Block {
-            if cast.block_ended {
-                return self.start_entry(host, dispatch, key);
-            }
-            return self.later(host, key, 1, 10.);
-        }
         let action = host.kernel.core.action_snap();
         let current = action.last_stage_skill;
         let speed = action.speed_real;
-        if action.in_action && natural_skill(current, cast.base) {
+        if action.in_action
+            && natural_skill(current, cast.base)
+            && self.chain_in_time(host, cast.main)?
+        {
             if current == 0 || !(speed > 0.) || !speed.is_finite() {
                 return self.cancel(host, dispatch);
             }
@@ -1647,48 +1636,25 @@ impl Entry {
         if wait > 0. {
             return self.later(host, key, 1, wait.min(25.));
         }
-        let lock = if action.in_action && speed > 0. {
-            match current / 10000 {
-                13 => 900.,
-                3 => 2545.,
-                25 => 626.,
-                _ => 0.,
-            }
-        } else {
-            0.
-        };
-        let lock = if lock > 0. {
-            (action.last_stage_time + lock / speed - host.now() as f64).max(0.)
+        if action.in_action && current / 10000 == cast.base {
+            return self.cancel(host, dispatch);
+        }
+        let lock = if action.in_action {
+            action.last_stage_time + block_ready(host, current, speed) - host.now() as f64
         } else {
             0.
         };
         if lock > 0. {
             return self.later(host, key, 1, lock.min(25.));
         }
-        if action.in_action && current / 10000 == cast.base {
-            return self.cancel(host, dispatch);
-        }
         if action.in_action && current / 10000 != 2 {
-            if !self.allowed(host, 20200, false)? {
+            // The entry carries the block that cancels this skill, so both
+            // reach the server together.
+            if !self.allowed(host, 20200, false)?
+                || !(self.block_cancel)(dispatch, action.last_stage_id)?
+            {
                 return self.cancel(host, dispatch);
             }
-            let (pos_loc, _) = host.kernel.core.position_loc_w();
-            let block = json!({"skill":{"id":20200,"type":1},"press":true,"loc":{"x":pos_loc.x,"y":pos_loc.y,"z":pos_loc.z},"w":self.packet(host,&cast,cast.main)["w"]});
-            {
-                let mut state = self.state.lock().unwrap();
-                if let Some(cast) = state.pending.as_mut().filter(|cast| cast.key == key) {
-                    cast.phase = Phase::Block;
-                    cast.block_packet = Some(block.clone());
-                }
-                state.issuing = Some((key, false));
-            }
-            let result = host.send(dispatch, "C_PRESS_SKILL", block);
-            self.state.lock().unwrap().issuing = None;
-            result?;
-            if self.current(key).is_some_and(|cast| !cast.block_started) {
-                self.later(host, key, 1, 1.)?;
-            }
-            return Ok(());
         }
         self.start_entry(host, dispatch, key)
     }
@@ -1709,60 +1675,52 @@ impl Entry {
         state
             .divine
             .as_ref()
-            .is_some_and(|cast| state.issuing == Some((cast.key, true)))
+            .is_some_and(|cast| state.issuing == Some(cast.key))
     }
     pub fn capture_block(&self, event: &Value) -> Option<BlockTicket> {
         if event["press"] != true || id(&event["skill"]) / 10000 != 2 {
             return None;
         }
-        let state = self.state.lock().unwrap();
-        let (key, divine) = state.issuing?;
-        Some(BlockTicket {
-            key,
-            divine,
-            token: if divine {
-                None
-            } else {
-                state.pending.as_ref().and_then(|cast| cast.token.clone())
-            },
-        })
+        let key = self.state.lock().unwrap().issuing?;
+        Some(BlockTicket { key })
     }
-    pub fn stale_block(&self, host: &Host, ticket: Option<&BlockTicket>) -> Result<bool> {
-        let Some(ticket) = ticket else {
-            return Ok(false);
-        };
-        if !self.hits.valid(host, ticket.token.as_ref())? {
-            return Ok(true);
-        }
-        let state = self.state.lock().unwrap();
-        Ok(if ticket.divine {
-            state
+    pub fn stale_block(&self, ticket: Option<&BlockTicket>) -> bool {
+        ticket.is_some_and(|ticket| {
+            self.state
+                .lock()
+                .unwrap()
                 .divine
                 .as_ref()
                 .is_none_or(|cast| cast.key != ticket.key || cast.phase != Phase::Block)
-        } else {
-            state
-                .pending
-                .as_ref()
-                .is_none_or(|cast| cast.key != ticket.key || cast.phase != Phase::Block)
         })
     }
-    pub fn suppress_auto_block(&self, event: &Value) -> bool {
+    pub fn suppress_auto_block(&self, host: &Host, event: &Value) -> Result<bool> {
         if self.hits.has_input() {
-            return true;
+            return Ok(true);
         }
-        let state = self.state.lock().unwrap();
-        state.divine.is_some()
-            || state.pending.as_ref().is_some_and(|cast| {
-                cast.phase == Phase::Block
-                    || cast.phase == Phase::Entry && id(&event["skill"]) / 10000 == cast.entry_base
-                    || cast.phase == Phase::Main && cast.entry_action == Some(id(&event["id"]))
-                    || cast.phase == Phase::Waiting
-                        && (natural_skill(id(&event["skill"]), cast.base)
-                            // The hit guard already handed this input to us.
-                            // Don't race the entry block with the source's tap.
-                            || cast.token.is_some() && cast.source == Some(id(&event["id"])))
-            })
+        let main = {
+            let state = self.state.lock().unwrap();
+            if state.divine.is_some() {
+                return Ok(true);
+            }
+            let Some(cast) = state.pending.as_ref() else {
+                return Ok(false);
+            };
+            match cast.phase {
+                Phase::Entry => return Ok(id(&event["skill"]) / 10000 == cast.entry_base),
+                Phase::Main => return Ok(cast.entry_action == Some(id(&event["id"]))),
+                // The hit guard already handed this input to us.
+                // Don't race the entry block with the source's tap.
+                Phase::Waiting
+                    if natural_skill(id(&event["skill"]), cast.base)
+                        || cast.token.is_some() && cast.source == Some(id(&event["id"])) =>
+                {
+                    cast.main
+                }
+                _ => return Ok(false),
+            }
+        };
+        self.chain_in_time(host, main)
     }
     pub fn auto_blocked(self: &Arc<Self>, host: &Host) -> Result<()> {
         let pending = self.state.lock().unwrap().pending.clone();

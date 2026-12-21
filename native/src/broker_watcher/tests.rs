@@ -141,6 +141,7 @@ impl Harness {
             random: Arc::new(|| 0.5),
             labels: HashMap::from([("broker-watcher".into(), "Broker Watcher".into())]),
             reloadable: HashSet::from(["broker-watcher".into()]),
+            lancer_blocks_predicted: Default::default(),
             pr_cache: Default::default(),
         };
 

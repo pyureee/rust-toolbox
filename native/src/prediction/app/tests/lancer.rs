@@ -76,6 +76,12 @@ fn stage(rig: &mut Rig, skill: u32, server: u32) {
         .unwrap_or(1.);
     stage_with_speed(rig, skill, server, speed);
 }
+/// The running skill took exactly one round trip to be confirmed.
+fn confirmed_on_time(rig: &Rig) {
+    let started = rig.host.kernel.core.action_snap().last_stage_time;
+    let ping = &rig.host.kernel.ping;
+    ping.set_values(rig.host.now() as f64 - started, ping.values().1);
+}
 fn reject(rig: &mut Rig, skill: u32) {
     rig.packet("S_CANNOT_START_SKILL", json!({"skill":skill}), false);
 }
@@ -123,6 +129,29 @@ fn emitted(rig: &mut Rig) -> Vec<(bool, String, Value)> {
         })
         .collect()
 }
+
+/// Advance until the auto block ends the skill for the player.
+fn auto_block(rig: &mut Rig, limit: u64) -> Option<u64> {
+    let from = rig.host.now() - 1700000001000;
+    let skill = current(rig)?;
+    for t in from + 1..=limit {
+        rig.advance(t);
+        if current(rig).is_none() {
+            let action = rig.host.kernel.core.action_snap();
+            return (action.last_stage_skill == skill && action.last_end_type == 6).then_some(t);
+        }
+    }
+    None
+}
+/// Cast Lockdown Blow and return what left in that very tick. An owed auto
+/// block has to be part of it.
+fn next_cast(rig: &mut Rig) -> Vec<(u32, Option<bool>)> {
+    outgoing(rig);
+    start(rig, 210400);
+    outgoing(rig)
+}
+const BLOCKED: [(u32, Option<bool>); 3] =
+    [(20200, Some(true)), (20200, Some(false)), (210400, None)];
 
 #[test]
 fn physical_release_reaches_server_even_with_old_settings() {
@@ -191,7 +220,8 @@ fn all_three_precasts_use_local_speed_and_one_tap_on_slow_connections() {
                 ["pendingStartTime"]
                 .as_f64()
                 .unwrap();
-            let earliest = (pending / entry_speed).ceil() as u64;
+            // The main leaves 20 ms early and is repeated until accepted.
+            let earliest = (pending / entry_speed - 20.).ceil() as u64;
             tick(&mut rig, earliest - 1);
             assert_eq!(
                 current(&rig),
@@ -216,26 +246,32 @@ fn all_three_precasts_use_local_speed_and_one_tap_on_slow_connections() {
             assert_eq!(current(&rig), Some(main), "early block on {request}");
             assert!(!outgoing(&mut rig).iter().any(|p| p.0 == 20200));
             tick(&mut rig, safe + 60);
-            assert_eq!(
-                outgoing(&mut rig),
-                vec![(20200, Some(true)), (20200, Some(false))],
-                "block for {request} at {entry_speed}"
-            );
+            assert_eq!(current(&rig), None, "no block for {request}");
+            assert!(!outgoing(&mut rig).iter().any(|p| p.0 == 20200));
+            assert_eq!(next_cast(&mut rig), BLOCKED, "{request} at {entry_speed}");
             graph.close(&mut rig.dispatch).unwrap();
         }
     }
 }
 
 #[test]
-fn rejected_entry_ends_and_stops_its_retry_and_main() {
+fn entry_refused_for_the_whole_window_ends_without_its_main() {
     let Some((mut rig, graph)) = lancer() else { return; };
     start(&mut rig, 131100);
     tick(&mut rig, 15);
     assert_eq!(current(&rig), Some(181100));
-    reject(&mut rig, 181100);
-    tick(&mut rig, 320);
+    // Keep refusing until the answer window is over.
+    for t in 16..=900 {
+        rig.advance(t);
+        if t % 10 == 0 && t < 700 {
+            reject(&mut rig, 181100);
+        }
+    }
     assert_eq!(current(&rig), None);
-    assert_eq!(outgoing(&mut rig), vec![(181100, None)]);
+    let sent = outgoing(&mut rig);
+    assert!(sent.iter().all(|p| *p == (181100, None)), "{sent:?}");
+    tick(&mut rig, 1500);
+    assert!(outgoing(&mut rig).is_empty());
     graph.close(&mut rig.dispatch).unwrap();
 }
 
@@ -250,8 +286,8 @@ fn rejection_after_local_chain_cancels_unconfirmed_spring_and_its_autoblock() {
         "Spring must not wait for a reply"
     );
     reject(&mut rig, 181100);
-    assert_eq!(current(&rig), None);
     tick(&mut rig, 1400);
+    assert_eq!(current(&rig), None);
     assert!(!outgoing(&mut rig).iter().any(|p| p.0 == 20200));
     graph.close(&mut rig.dispatch).unwrap();
 }
@@ -309,7 +345,8 @@ fn confirmed_parent_ignores_retry_failure_and_late_end_during_child() {
     reject(&mut rig, 131100);
     assert_eq!(current(&rig), Some(131130));
     let sent = outgoing(&mut rig);
-    assert_eq!(sent.iter().filter(|p| p.0 == 181100).count(), 1);
+    // Sent at 0 and 10 ms, answered at 15.
+    assert_eq!(sent.iter().filter(|p| p.0 == 181100).count(), 2);
     graph.close(&mut rig.dispatch).unwrap();
 }
 
@@ -324,11 +361,12 @@ fn no_reply_still_finishes_spring_then_taps_block_once() {
     assert_eq!(current(&rig), Some(131130));
     assert!(!outgoing(&mut rig).iter().any(|p| p.0 == 20200));
     tick(&mut rig, until + 60);
-    assert_eq!(
-        outgoing(&mut rig),
-        vec![(20200, Some(true)), (20200, Some(false))]
-    );
     assert_eq!(current(&rig), None);
+    assert!(!outgoing(&mut rig).iter().any(|p| p.0 == 20200));
+    assert_eq!(next_cast(&mut rig), BLOCKED);
+    // Repeats carry no second block.
+    tick(&mut rig, until + 160);
+    assert!(outgoing(&mut rig).iter().all(|p| *p == (210400, None)));
     graph.close(&mut rig.dispatch).unwrap();
 }
 
@@ -336,7 +374,7 @@ fn no_reply_still_finishes_spring_then_taps_block_once() {
 fn rejecting_source_during_queued_main_cannot_downgrade_it_to_a_slow_cast() {
     let Some((mut rig, graph)) = lancer() else { return; };
     start(&mut rig, 131100);
-    tick(&mut rig, 195);
+    tick(&mut rig, 165);
     assert_eq!(current(&rig), Some(181100));
     assert!(graph
         .emulator
@@ -346,7 +384,7 @@ fn rejecting_source_during_queued_main_cannot_downgrade_it_to_a_slow_cast() {
         .snapshot()["pending"]["entryAction"]
         .is_number());
     reject(&mut rig, 181100);
-    tick(&mut rig, 320);
+    tick(&mut rig, 900);
     assert_eq!(current(&rig), None);
     assert!(!outgoing(&mut rig).iter().any(|p| p.0 == 131100));
     graph.close(&mut rig.dispatch).unwrap();
@@ -397,8 +435,8 @@ fn manual_hold_between_autoblock_schedule_and_press_keeps_ownership() {
     block(&mut rig, true);
     tick(&mut rig, until + 100);
     assert_eq!(current(&rig), Some(20200));
-    // If the automatic press already arrived, the manual input inherits it.
-    sent.extend(outgoing(&mut rig));
+    // The manual block replaces the owed one.
+    sent.extend(outgoing(&mut rig).into_iter().filter(|p| p.0 == 20200));
     assert_eq!(sent, vec![(20200, Some(true))]);
     block(&mut rig, false);
     tick(&mut rig, until + 125);
@@ -407,16 +445,18 @@ fn manual_hold_between_autoblock_schedule_and_press_keeps_ownership() {
 }
 
 #[test]
-fn late_acceptance_after_rejection_restores_only_the_owned_visual() {
+fn acceptance_after_rejection_keeps_the_animation_and_stops_repeats() {
     let Some((mut rig, graph)) = lancer() else { return; };
     start(&mut rig, 131100);
     tick(&mut rig, 45);
     reject(&mut rig, 181100);
-    assert_eq!(current(&rig), None);
-    outgoing(&mut rig);
-    stage(&mut rig, 181100, 41);
+    // The refusal of one copy says nothing about the next.
     assert_eq!(current(&rig), Some(181100));
-    tick(&mut rig, 320);
+    let local = rig.host.kernel.core.action_snap().last_stage_id;
+    stage(&mut rig, 181100, 41);
+    assert_eq!(rig.host.kernel.core.action_snap().last_stage_id, local);
+    outgoing(&mut rig);
+    tick(&mut rig, 160);
     assert!(outgoing(&mut rig).is_empty());
     graph.close(&mut rig.dispatch).unwrap();
 }
@@ -460,15 +500,7 @@ fn shield_bash_during_autoblock_release_window_never_strands_block() {
                 tick(&mut rig, 235);
                 assert_eq!(current(&rig), Some(131130));
                 outgoing(&mut rig);
-                let mut block_at = None;
-                for t in 236..=1300 {
-                    rig.advance(t);
-                    if current(&rig) == Some(20200) {
-                        block_at = Some(t);
-                        break;
-                    }
-                }
-                let block_at = block_at.expect("auto-block never started");
+                let block_at = auto_block(&mut rig, 1300).expect("auto-block never started");
                 if delta > 0 {
                     tick(&mut rig, block_at + delta);
                 }
@@ -599,28 +631,24 @@ fn onslaught_entry_shield_bash_around_autoblock_releases_block_first() {
 }
 
 #[test]
-fn shield_counter_after_defend_success_during_autoblock_still_casts() {
+fn shield_counter_after_defend_success_right_after_autoblock_still_casts() {
     let Some((mut rig, graph)) = lancer() else { return; };
     start(&mut rig, 131100);
     tick(&mut rig, 235);
     assert_eq!(current(&rig), Some(131130));
     outgoing(&mut rig);
-    let mut block_at = None;
-    for t in 236..=1300 {
-        rig.advance(t);
-        if current(&rig) == Some(20200) {
-            block_at = Some(t);
-            break;
-        }
-    }
-    let block_at = block_at.expect("auto-block never started");
+    let block_at = auto_block(&mut rig, 1300).expect("auto-block never started");
+    // The owed block defends nothing. A manual one right after it does.
+    block(&mut rig, true);
+    tick(&mut rig, block_at + 40);
+    assert_eq!(current(&rig), Some(20200));
     rig.packet(
         "S_DEFEND_SUCCESS",
         json!({"gameId":111,"skill":20200,"perfect":true}),
         false,
     );
     start(&mut rig, 80200);
-    tick(&mut rig, block_at + 40);
+    tick(&mut rig, block_at + 80);
     let sent = outgoing(&mut rig);
     assert!(
         sent.iter().any(|p| *p == (80200, None)),
@@ -638,15 +666,7 @@ fn manual_hold_after_early_autoblock_flush_still_takes_over_guard() {
     tick(&mut rig, 235);
     assert_eq!(current(&rig), Some(131130));
     outgoing(&mut rig);
-    let mut block_at = None;
-    for t in 236..=1300 {
-        rig.advance(t);
-        if current(&rig) == Some(20200) {
-            block_at = Some(t);
-            break;
-        }
-    }
-    let block_at = block_at.expect("auto-block never started");
+    let block_at = auto_block(&mut rig, 1300).expect("auto-block never started");
     // Shield Bash arrives at delta=0, flushing auto-block release into the delay queue.
     start(&mut rig, 50101);
     tick(&mut rig, block_at + 1);
@@ -673,15 +693,7 @@ fn server_rejection_recovery_does_not_strand_block_when_spamming_shield_bash() {
     tick(&mut rig, 235);
     assert_eq!(current(&rig), Some(131130));
     outgoing(&mut rig);
-    let mut block_at = None;
-    for t in 236..=1300 {
-        rig.advance(t);
-        if current(&rig) == Some(20200) {
-            block_at = Some(t);
-            break;
-        }
-    }
-    let block_at = block_at.expect("auto-block never started");
+    let block_at = auto_block(&mut rig, 1300).expect("auto-block never started");
     // Spam Shield Bash every 2ms starting at the exact millisecond auto-block fires.
     for dt in (0..=20).step_by(2) {
         if dt > 0 {
@@ -715,15 +727,7 @@ fn direct_or_redelayed_execute_flushes_active_autoblock_before_sending_skill() {
     tick(&mut rig, 235);
     assert_eq!(current(&rig), Some(131130));
     outgoing(&mut rig);
-    let mut block_at = None;
-    for t in 236..=1300 {
-        rig.advance(t);
-        if current(&rig) == Some(20200) {
-            block_at = Some(t);
-            break;
-        }
-    }
-    let block_at = block_at.expect("auto-block never started");
+    let block_at = auto_block(&mut rig, 1300).expect("auto-block never started");
     let event = json!({"skill":50101,"loc":{"x":1,"y":2,"z":3},"w":1,"continue":false});
     let plan = graph.emulator.data(&event).unwrap();
     let cast = graph.emulator.bare("C_START_SKILL", event).unwrap();
@@ -786,11 +790,7 @@ fn super_leap_precasts_charging_lunge_via_targeted_skill_and_chains_to_280101() 
             .iter()
             .filter(|(out, name, _)| *out && name == "C_START_TARGETED_SKILL")
             .collect();
-        assert_eq!(
-            targeted.len(),
-            1,
-            "expected one C_START_TARGETED_SKILL for 151000: {packets:?}"
-        );
+        assert!(!targeted.is_empty(), "Charging Lunge was never sent: {packets:?}");
         assert_eq!(id(&targeted[0].2["skill"]), 151000);
         let loc = &targeted[0].2["loc"];
         let dest = &targeted[0].2["dest"];
@@ -847,10 +847,12 @@ fn super_leap_precasts_charging_lunge_via_targeted_skill_and_chains_to_280101() 
         assert_eq!(current(&rig), Some(280101), "early block on Super Leap");
         assert!(!outgoing(&mut rig).iter().any(|p| p.0 == 20200));
         tick(&mut rig, safe + 60);
+        assert_eq!(current(&rig), None);
+        outgoing(&mut rig);
         assert_eq!(
-            outgoing(&mut rig),
-            vec![(20200, Some(true)), (20200, Some(false))],
-            "auto-block tap after Super Leap (bonus={bonus}, jitter={jitter})"
+            next_cast(&mut rig),
+            BLOCKED,
+            "auto-block after Super Leap (bonus={bonus}, jitter={jitter})"
         );
         graph.close(&mut rig.dispatch).unwrap();
     }
@@ -988,7 +990,13 @@ fn super_leap_block_cancels_non_chaining_skills_and_precasts_charging_lunge() {
             .map(|(_, name, data)| (name, id(&data["skill"]), data["press"].as_bool()))
             .filter(|(_, skill, _)| *skill != non_chain)
             .collect();
-        sent.dedup();
+        // Repeats of the unanswered casts interleave. First sends matter.
+        let mut seen = vec![];
+        sent.retain(|p| {
+            let new = !seen.contains(p);
+            seen.push(p.clone());
+            new
+        });
         assert_eq!(
             sent,
             vec![
@@ -1017,13 +1025,14 @@ fn rejected_charging_lunge_cancels_super_leap_without_slow_fallback() {
     }
     let lunge_at = lunge_at.expect("Charging Lunge precast never started");
     reject(&mut rig, 151000);
-    tick(&mut rig, lunge_at + 250);
+    tick(&mut rig, lunge_at + 900);
     assert_eq!(current(&rig), None);
-    let sent: Vec<(String, u32)> = emitted(&mut rig)
+    let mut sent: Vec<(String, u32)> = emitted(&mut rig)
         .into_iter()
         .filter(|(out, name, _)| *out && matches!(name.as_str(), "C_START_SKILL" | "C_START_TARGETED_SKILL"))
         .map(|(_, name, data)| (name, id(&data["skill"])))
         .collect();
+    sent.dedup();
     assert_eq!(
         sent,
         vec![("C_START_TARGETED_SKILL".to_string(), 151000)],
@@ -1042,15 +1051,7 @@ fn super_leap_during_autoblock_releases_block_before_charging_lunge_and_manual_d
         tick(&mut rig, 250);
         assert_eq!(current(&rig), Some(131130));
         emitted(&mut rig);
-        let mut block_at = None;
-        for t in 251..=1400 {
-            rig.advance(t);
-            if current(&rig) == Some(20200) {
-                block_at = Some(t);
-                break;
-            }
-        }
-        let block_at = block_at.expect("auto-block never started");
+        let block_at = auto_block(&mut rig, 1400).expect("auto-block never started");
         start(&mut rig, 280100);
         tick(&mut rig, block_at + 180);
         assert_eq!(current(&rig), Some(280101));
@@ -1486,7 +1487,9 @@ fn delayed_autoblock_press_never_cancels_its_own_release() {
     }
     assert_eq!(current(&rig), Some(131130));
     outgoing(&mut rig);
-    tick(&mut rig, 1500);
+    auto_block(&mut rig, 1500).expect("auto-block never started");
+    start(&mut rig, 210400);
+    tick(&mut rig, 1700);
     let sent = outgoing(&mut rig);
     let down = sent.iter().filter(|p| **p == (20200, Some(true))).count();
     let up = sent.iter().filter(|p| **p == (20200, Some(false))).count();
@@ -1842,6 +1845,7 @@ fn onslaught_root_beer_speed_mismatch_resyncs_autoblock_animation_and_hit_guard(
 
         // Server confirms 30230 at slower speed 2.41 after 160ms RTT.
         tick(&mut rig, onsl_at + 160);
+        confirmed_on_time(&rig);
         stage_with_speed(&mut rig, 30230, 91, 2.41);
         let after = rig.host.kernel.core.action_snap();
         assert_eq!(
@@ -1863,11 +1867,8 @@ fn onslaught_root_beer_speed_mismatch_resyncs_autoblock_animation_and_hit_guard(
         );
 
         tick(&mut rig, server_gate + 60);
-        assert_eq!(
-            outgoing(&mut rig),
-            vec![(20200, Some(true)), (20200, Some(false))],
-            "auto-block must tap once cleanly after server lastHit"
-        );
+        assert_eq!(current(&rig), None, "auto-block must follow server lastHit");
+        assert_eq!(next_cast(&mut rig), BLOCKED);
         graph.close(&mut rig.dispatch).unwrap();
     }
 
@@ -1893,6 +1894,7 @@ fn onslaught_root_beer_speed_mismatch_resyncs_autoblock_animation_and_hit_guard(
         outgoing(&mut rig);
 
         tick(&mut rig, onsl_at + 160);
+        confirmed_on_time(&rig);
         stage_with_speed(&mut rig, 30230, 92, 2.41);
         assert_eq!(rig.host.kernel.core.action_snap().last_stage_id, local_id);
 
@@ -1950,6 +1952,7 @@ fn spring_attack_speed_mismatch_resyncs_autoblock_and_hit_guard() {
         outgoing(&mut rig);
 
         tick(&mut rig, spring_at + 150);
+        confirmed_on_time(&rig);
         stage_with_speed(&mut rig, 131130, 93, 1.95);
         assert_eq!(rig.host.kernel.core.action_snap().last_stage_id, local_id);
 
@@ -1962,11 +1965,8 @@ fn spring_attack_speed_mismatch_resyncs_autoblock_and_hit_guard() {
         assert!(!outgoing(&mut rig).iter().any(|p| p.0 == 20200));
 
         tick(&mut rig, server_gate + 60);
-        assert_eq!(
-            outgoing(&mut rig),
-            vec![(20200, Some(true)), (20200, Some(false))],
-            "Spring Attack auto-block must tap cleanly after server lastHit"
-        );
+        assert_eq!(current(&rig), None, "auto-block must follow server lastHit");
+        assert_eq!(next_cast(&mut rig), BLOCKED);
         graph.close(&mut rig.dispatch).unwrap();
     }
 
@@ -1994,6 +1994,7 @@ fn spring_attack_speed_mismatch_resyncs_autoblock_and_hit_guard() {
         start(&mut rig, 251000);
         // Server confirmation arrives slower (1.95) before stale local_gate.
         tick(&mut rig, local_gate - 40);
+        confirmed_on_time(&rig);
         stage_with_speed(&mut rig, 131130, 94, 1.95);
 
         tick(&mut rig, local_gate + 20);
@@ -2041,6 +2042,7 @@ fn faster_server_speed_advances_autoblock_and_hit_guard_without_restart() {
         outgoing(&mut rig);
 
         tick(&mut rig, spring_at + 120);
+        confirmed_on_time(&rig);
         stage_with_speed(&mut rig, 131130, 95, 2.40);
         assert_eq!(rig.host.kernel.core.action_snap().last_stage_id, local_id);
 
@@ -2051,10 +2053,11 @@ fn faster_server_speed_advances_autoblock_and_hit_guard_without_restart() {
         // Must complete auto-block well before the stale slower local_gate.
         tick(&mut rig, local_gate - 40);
         assert_eq!(
-            outgoing(&mut rig),
-            vec![(20200, Some(true)), (20200, Some(false))],
+            current(&rig),
+            None,
             "faster server speed must advance auto-block earlier than stale local_gate"
         );
+        assert_eq!(next_cast(&mut rig), BLOCKED);
         graph.close(&mut rig.dispatch).unwrap();
     }
 
@@ -2080,6 +2083,7 @@ fn faster_server_speed_advances_autoblock_and_hit_guard_without_restart() {
         tick(&mut rig, server_gate - 100);
         start(&mut rig, 251000);
         tick(&mut rig, server_gate - 80);
+        confirmed_on_time(&rig);
         stage_with_speed(&mut rig, 131130, 96, 2.40);
 
         tick(&mut rig, server_gate - 1);
@@ -2119,6 +2123,7 @@ fn multistage_super_leap_moving_skill_and_rounding_handle_server_speed_cleanly()
         // At local 2.25, stage 0 (250ms) ends at +111ms -> at +160ms local is in stage 1.
         tick(&mut rig, leap_at + 160);
         assert_eq!(rig.host.kernel.core.action_snap().last_stage_stage, 1);
+        confirmed_on_time(&rig);
         stage_with_speed(&mut rig, 280101, 97, 1.80);
         assert_eq!(rig.host.kernel.core.action_snap().last_stage_id, local_id);
 
@@ -2142,10 +2147,8 @@ fn multistage_super_leap_moving_skill_and_rounding_handle_server_speed_cleanly()
         assert_eq!(current(&rig), Some(280101));
         assert!(!outgoing(&mut rig).iter().any(|p| p.0 == 20200));
         tick(&mut rig, server_block + 60);
-        assert_eq!(
-            outgoing(&mut rig),
-            vec![(20200, Some(true)), (20200, Some(false))]
-        );
+        assert_eq!(current(&rig), None);
+        assert_eq!(next_cast(&mut rig), BLOCKED);
         graph.close(&mut rig.dispatch).unwrap();
     }
 
@@ -2162,6 +2165,7 @@ fn multistage_super_leap_moving_skill_and_rounding_handle_server_speed_cleanly()
         let started = (snap.last_stage_time - 1700000001000.) as u64;
 
         tick(&mut rig, started + 100);
+        confirmed_on_time(&rig);
         stage_with_speed(&mut rig, 170200, 98, 1.0);
         assert!(
             (rig.host.kernel.core.action_snap().speed_real - 2.0).abs() < 0.01,
@@ -2192,6 +2196,7 @@ fn multistage_super_leap_moving_skill_and_rounding_handle_server_speed_cleanly()
         // Local speed 2.0 -> ready at 454/2.0 - 20 = +207ms.
         // Server speed 1.4 -> ready at 454/1.4 - 20 = +304ms.
         tick(&mut rig, started + 80);
+        confirmed_on_time(&rig);
         stage_with_speed(&mut rig, 50101, 99, 1.4);
 
         tick(&mut rig, started + 260);
@@ -2211,3 +2216,5 @@ fn multistage_super_leap_moving_skill_and_rounding_handle_server_speed_cleanly()
 }
 
 mod queue;
+mod resend;
+mod server;

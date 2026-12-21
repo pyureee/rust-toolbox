@@ -42,14 +42,15 @@ fn newest_physical_input_keeps_final_hits_and_its_original_camera_aim() {
         (true, true)
     );
     let old = guard.active_ticket().unwrap();
-    assert_eq!(old.lock().unwrap().deadline, 1350);
+    // Held for the whole lock (1210) plus 250 ms, however early the press.
+    assert_eq!(old.lock().unwrap().deadline, 1460);
     assert_eq!(
         guard.before_input(input(2, 250100, false), &view(1150)),
         (true, true)
     );
     let current = guard.active_ticket().unwrap();
     assert!(old.lock().unwrap().cancelled);
-    assert_eq!(current.lock().unwrap().deadline, 1400);
+    assert_eq!(current.lock().unwrap().deadline, 1460);
     let (drop, _, _) = guard.before_request(input(3, 20200, true), &view(1160));
     assert!(drop);
     assert!(
@@ -85,7 +86,7 @@ fn uncommitted_input_expires_but_committed_execution_is_not_cut_off_by_queue_dea
         Poll::Wait(_)
     ));
     assert!(matches!(
-        guard.poll(&view(1350), true, false, false),
+        guard.poll(&view(1460), true, false, false),
         Poll::Cancelled { cancel_entry: true }
     ));
     assert!(token.lock().unwrap().cancelled);
@@ -100,7 +101,7 @@ fn uncommitted_input_expires_but_committed_execution_is_not_cut_off_by_queue_dea
     later.alive = false;
     assert!(
         guard.valid(Some(&ticket), &later),
-        "Committed request was incorrectly limited by the input queue's 250ms deadline"
+        "Committed request was incorrectly limited by the input queue's deadline"
     );
     assert!(!guard.pending());
     guard.close();

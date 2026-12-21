@@ -2173,6 +2173,201 @@ fn card_fusion_waits_for_owned_contract_matching_results_and_updated_stacks() {
     assert!(s.runtime_errors().is_empty(),"{:?}",s.runtime_errors());
 }
 
+#[test]
+fn a_block_cancel_echo_does_not_stop_a_macro_while_ping_remover_plays_lancer() {
+    // Recorded: Wallop after a block cancel. The late 20200 stage of that block
+    // counted as the next cast and ended the Super Leap repeat.
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let Some(source) = toolbox_native::test_env::reference_dir() else { return; };
+    let write = |path: &str, value: Value| {
+        let path = root.join("modules").join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();
+    };
+    write("command/config.json", json!({"version":3,"data":{"silent_mode":false,"login_message":false,"private_channel_name":"Toolbox","public_enable":true,"hide_module_names":false}}));
+    write("ping/config.json", json!({"useCustomPing":false,"useExternalPing":false,"pingHistoryMax":20}));
+    write("macro-maker/config.json", json!({"enabled":true,"repeaterStartSuspended":true,"repeaterOnlyInCombat":true}));
+    write("macro-maker/macros/Lancer.json", json!({"enabled":true,"toggleRepeaterKey":"down","skills":{"25":{"enabled":true,"key":"3","onCast":[
+        {"action":"keyRepeat","inCombat":true,"key":"e","duration":1000,"interval":1,"delay":1,"enableIfAbnormality":"201903","stopOnNextCast":true}
+    ]}}}));
+    fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap().map(Result::unwrap) {
+            let to = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_tree(&entry.path(), &to);
+            } else {
+                fs::copy(entry.path(), &to).unwrap();
+            }
+        }
+    }
+    let Some(installed) = toolbox_native::test_env::release_path("modules/ping-remover-legacy") else { return; };
+    copy_tree(&installed, &root.join("modules/ping-remover-legacy"));
+    let mut prediction: Value =
+        serde_json::from_slice(&fs::read(installed.join("config.json")).unwrap()).unwrap();
+    prediction["enabled"] = json!(true);
+    prediction["lancer_entry_precast"] = json!({"enabled":false});
+    write("ping-remover-legacy/config.json", prediction);
+
+    let catalog = Arc::new(ProtocolCatalog::load(&source.join("data"), "pc", 100).unwrap());
+    let padding = Arc::new(
+        PaddingTable::load_from_file(&source.join("node_modules/tera-network-proxy/lib/connection/integrity/data/padding.json")).unwrap(),
+    );
+    let mut connection = ProxyConnection::new(catalog, padding, 376012, 100, 2, "pc", true);
+    connection.state = 2;
+    let recorder = Arc::new(support::InputRecorder {
+        independent_repeats: true.into(),
+        ..Default::default()
+    });
+    let time = recorder.time.clone();
+    let requests = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let sent = requests.clone();
+    let broker = toolbox_native::query::Broker::new(
+        Arc::new(move |_, _, payload| {
+            sent.lock().unwrap().push(payload);
+            Ok(())
+        }),
+        Arc::new(|| 0),
+    );
+    let answer = || {
+        let pending = std::mem::take(&mut *requests.lock().unwrap());
+        let any = !pending.is_empty();
+        for payload in pending {
+            let users = json!([{"attributes":{"id":10102,"class":"lancer","race":"human","gender":"male"}}]);
+            let query = payload["query"].as_str().unwrap_or("");
+            let data = if query == "/UserData/" {
+                json!([{"children":users}])
+            } else if query.starts_with("/UserData") {
+                users
+            } else if query == "/WorldData/SkillConfig/" {
+                json!([{"children":[]}])
+            } else if query.starts_with("/Abnormality") {
+                json!([201700, 201830, 201831, 201903].map(|id| json!({"attributes":{"id":id,"time":20000},"children":[]})))
+            } else {
+                json!([])
+            };
+            broker.receive(1, json!({"id":payload["id"],"success":true,"data":data})).unwrap();
+        }
+        any
+    };
+    let data = toolbox_native::client_data::ClientData::start(1, 100, broker.clone()).unwrap();
+    while answer() {
+        data.poll().unwrap();
+    }
+    let services = toolbox_native::session::ClientServices {
+        logger: None,
+        game_pid: 0,
+        input: Some(recorder.clone()),
+        translation: None,
+        external: None,
+        client_id: 1,
+        server_id: json!(1),
+        server_name: "Tera Europe MT".into(),
+        language: "eur".into(),
+        queries: broker.clone(),
+        data: Some(data),
+        settings: toolbox_native::settings::Bank::new(root),
+        random: Arc::new(|| 0.5),
+    };
+    let config = Profile {
+        format_version: 2,
+        interface_listen: "127.0.0.1:0".parse().unwrap(),
+        protocol_version: 376012,
+        major_patch_version: 100,
+        minor_patch_version: 2,
+        platform: "pc".into(),
+        camera_enabled: false,
+        modules: ["command", "library", "tera-game-state", "ping", "macro-maker", "ping-remover-legacy"].map(module).into(),
+        camera_settings: "camera-control.json".into(),
+        check_integrity: true,
+    };
+    let elapsed = time.clone();
+    let wall = time.clone();
+    let mut s = ModSession::with_clock_services(
+        root,
+        &config,
+        connection,
+        CameraStore::load(&root.join("camera-control.json")).unwrap(),
+        Arc::new(|_| Ok(())),
+        "eme",
+        "live",
+        Arc::new(move || elapsed.load(Ordering::Acquire)),
+        Arc::new(move || 1700000000000 + wall.load(Ordering::Acquire)),
+        services,
+    )
+    .unwrap();
+    for _ in 0..32 {
+        answer();
+        s.tick().unwrap();
+    }
+    fn packet(s: &mut ModSession, name: &str, version: u32, value: Value) {
+        let dispatch = &mut s.connection().dispatch;
+        let fields = toolbox_native::packet::event(dispatch, name, version, &value).unwrap();
+        let raw = dispatch.write_packet_bytes(name, Some(version), &fields).unwrap();
+        dispatch.handle(raw, name.starts_with('S'), false).unwrap();
+        s.tick().unwrap();
+    }
+    fn stage(s: &mut ModSession, id: u32, skill: u32) {
+        packet(s, "S_ACTION_STAGE", 9, json!({"gameId":111,"templateId":10102,"skill":{"type":1,"id":skill},"stage":0,"speed":1.0,"projectileSpeed":1.0,"id":id,"effectScale":1.0}));
+    }
+    fn enter(s: &mut ModSession) {
+        packet(s, "S_LOGIN", 14, json!({"gameId":111,"templateId":10102,"level":70,"name":"Tank","alive":true}));
+        packet(s, "S_SPAWN_ME", 3, json!({"gameId":111,"alive":true}));
+        packet(s, "S_USER_STATUS", 3, json!({"gameId":111,"status":1}));
+        packet(s, "S_ABNORMALITY_BEGIN", 4, json!({"target":111,"source":111,"id":201903,"duration":20000,"stacks":1}));
+    }
+    // The state of the running repeat, as the input thread checks it.
+    let repeating = || {
+        let input = recorder.latest();
+        let repeats = input.repeats.lock().unwrap();
+        repeats.last().is_some_and(|repeat| {
+            repeat.binding.name == "e"
+                && repeat.stop_on_cast.as_ref().is_some_and(|(skill, last)| last.load(Ordering::Acquire) == *skill)
+        })
+    };
+    enter(&mut s);
+    packet(&mut s, "S_PLAYER_STAT_UPDATE", 14, json!({"hp":100000,"maxHp":100000,"mp":5000,"maxMp":5000,"stamina":1500,"attackSpeed":120,"attackSpeedBonus":30,"alive":true}));
+    packet(&mut s, "S_ITEMLIST", 4, json!({"gameId":111,"container":14,"pocket":0,"numPockets":1,"size":40,"first":true,"more":false,"lastInBatch":true,"items":[{"slot":1,"id":88001}]}));
+    packet(&mut s, "S_SKILL_LIST", 2, json!({"skills":[{"id":251000,"active":true},{"id":20200,"active":true}]}));
+    for _ in 0..8 {
+        s.tick().unwrap();
+    }
+    time.store(100, Ordering::Release);
+    packet(&mut s, "C_START_SKILL", 7, json!({"skill":{"type":1,"id":251000},"unk":true}));
+    for at in 101..110 {
+        time.store(at, Ordering::Release);
+        s.tick().unwrap();
+    }
+    assert!(repeating(), "Wallop must start the Super Leap repeat");
+    time.store(320, Ordering::Release);
+    stage(&mut s, 1001, 20200);
+    assert!(repeating(), "the server's answer to a block cancel is not a cast");
+
+    // A block of the player's own still ends it.
+    time.store(400, Ordering::Release);
+    packet(&mut s, "S_ACTION_END", 5, json!({"gameId":111,"templateId":10102,"skill":{"type":1,"id":251000},"type":0,"id":1002}));
+    time.store(3000, Ordering::Release);
+    s.tick().unwrap();
+    packet(&mut s, "C_PRESS_SKILL", 4, json!({"skill":{"type":1,"id":20200},"press":true}));
+    assert!(!repeating(), "a manual block must stop the repeat");
+
+    // Without Ping Remover the server's stage is the only sign of a block.
+    packet(&mut s, "C_PRESS_SKILL", 4, json!({"skill":{"type":1,"id":20200},"press":false}));
+    s.execute("pr off").unwrap();
+    s.tick().unwrap();
+    packet(&mut s, "S_RETURN_TO_LOBBY", 1, json!({}));
+    enter(&mut s);
+    time.store(8000, Ordering::Release);
+    stage(&mut s, 2001, 251000);
+    time.store(8005, Ordering::Release);
+    s.tick().unwrap();
+    assert!(repeating(), "Wallop must start the repeat without Ping Remover");
+    stage(&mut s, 2002, 20200);
+    assert!(!repeating(), "a real block must stop the repeat without Ping Remover");
+    assert!(s.runtime_errors().is_empty(), "{:?}", s.runtime_errors());
+}
+
 /// Lotus Cycle 1.0.8: replays the traces recorded from the pinned original JavaScript
 /// (`docs/lotus-cycle-parity-1.0.8/harness.cjs` -> `parity.json`) step by step and
 /// requires identical server packets, identical blocked/hidden client packets, the same

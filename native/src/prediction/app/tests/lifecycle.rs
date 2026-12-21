@@ -1160,6 +1160,7 @@ fn reload_and_unload_load_while_logged_in_hydrates_tables_and_preserves_state() 
             "ping".into(),
             "ping-remover-legacy".into(),
         ]),
+        lancer_blocks_predicted: Default::default(),
         pr_cache: pr_cache.clone(),
     };
     let deps: HashMap<String, Vec<String>> = [

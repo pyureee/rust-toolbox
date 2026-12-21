@@ -323,6 +323,7 @@ fn bcards_mresist_persists_across_restarts_and_never_inspects_party() {
         random,
         labels: Default::default(),
         reloadable: Default::default(),
+        lancer_blocks_predicted: Default::default(),
         pr_cache: Default::default(),
     };
     let chat = Chat::install(

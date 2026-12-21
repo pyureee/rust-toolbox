@@ -263,6 +263,7 @@ impl ModSession {
                     .filter(|module| module.reloadable)
                     .map(|module| module.id.clone())
                     .collect(),
+                lancer_blocks_predicted: Default::default(),
                 pr_cache: Default::default(),
             },
         );

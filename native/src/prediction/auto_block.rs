@@ -49,8 +49,9 @@ impl std::fmt::Write for KeyBuf {
 }
 pub enum Kind {
     Lancer {
-        suppress: Arc<dyn Fn(&Value) -> Result<bool> + Send + Sync>,
+        suppress: Arc<dyn Fn(&Host, &Value) -> Result<bool> + Send + Sync>,
         activated: Arc<dyn Fn(u32) -> Result<()> + Send + Sync>,
+        block_cancel: super::lancer_entry::BlockCancel,
     },
     Berserker,
 }
@@ -283,7 +284,6 @@ impl AutoBlock {
                     } else {
                         true
                     };
-                    let mut flush = None;
                     {
                         let action = host.kernel.core.action_snap();
                         let mut guard = state.state.lock().unwrap();
@@ -309,31 +309,7 @@ impl AutoBlock {
                                 tap.lock().unwrap().cancelled = true;
                             }
                             state.has_tap.store(false, Ordering::Release);
-                        } else if name != "C_CANCEL_SKILL"
-                            && !guard_skill
-                            && !host
-                                .kernel
-                                .tables
-                                .typed(skill)
-                                .is_some_and(|t| t.only_after_defence_success || t.is_notimeline)
-                        {
-                            if let Some(tap) = guard.tap.clone() {
-                                let mut record = tap.lock().unwrap();
-                                if !record.cancelled
-                                    && !record.released
-                                    && action.in_action
-                                    && Some(action.last_stage_id) == record.action
-                                {
-                                    record.released = true;
-                                    flush = Some(tap.clone());
-                                }
-                            }
                         }
-                    }
-                    if let Some(tap) = flush {
-                        // Queue the pending auto-block release ahead of this follow-up skill
-                        // so the next cast cannot execute first and strand block on the server.
-                        state.send_tap(host, dispatch, tap, false)?;
                     }
                     Ok(None)
                 },
@@ -590,7 +566,7 @@ impl AutoBlock {
             })
             && host.enabled(Some(20200))?
             && host.kernel.can_cast()
-            && !suppress(stage()?)?)
+            && !suppress(host, stage()?)?)
     }
     pub fn pending(&self, id: u32) -> bool {
         self.has_pending.load(Ordering::Acquire)
@@ -676,9 +652,33 @@ impl AutoBlock {
             return None;
         }
         let last = typed.last_hit.unwrap_or(0.);
+        if self.job() == 1 && (typed.is_dash || rear <= 0. && last <= 0.) {
+            // Nothing to cancel into, and Charging Lunge is still on its way to
+            // the target. A block would end it as it starts.
+            return None;
+        }
         Some((rear / speed + 10.).max(last / speed + 10.))
     }
-    fn fire_tap(&self, host: &Host, dispatch: &mut Dispatch, action_id: u32) -> Result<()> {
+    fn fire_tap(
+        self: &Arc<Self>,
+        host: &Host,
+        dispatch: &mut Dispatch,
+        action_id: u32,
+    ) -> Result<()> {
+        if let Kind::Lancer { suppress, .. } = &self.kind {
+            let action = host.kernel.core.action_snap();
+            if self.pending(action_id)
+                && action.in_action
+                && action.last_stage_id == action_id
+                && suppress(host, action.last_stage_value())?
+            {
+                // Another skill is about to replace this one. If that comes to
+                // nothing, the block is still due.
+                return self.later(host, 5., move |actor, host, dispatch| {
+                    actor.fire_tap(host, dispatch, action_id)
+                });
+            }
+        }
         {
             let mut state = self.state.lock().unwrap();
             if !state.pending.remove(&action_id) {
@@ -699,7 +699,19 @@ impl AutoBlock {
         {
             return Ok(());
         }
-        let guard = if self.job() == 3 { 20230 } else { 20200 };
+        if let Kind::Lancer {
+            activated,
+            block_cancel,
+            ..
+        } = &self.kind
+        {
+            // The skill ends here for the player. Its block goes out with the
+            // next cast, so a pause costs neither stamina nor a visible guard.
+            if block_cancel(dispatch, action_id)? {
+                activated(action_id)?;
+            }
+            return Ok(());
+        }
         let (pos_loc, pos_w) = host.kernel.core.position_loc_w();
         let loc_v = if pos_loc.x.is_finite() && pos_loc.y.is_finite() && pos_loc.z.is_finite() {
             Some(pos_loc)
@@ -720,7 +732,7 @@ impl AutoBlock {
             json!(pos_w)
         };
         let record = Arc::new(Mutex::new(Tap {
-            packet: json!({"skill":guard,"press":true,"loc":loc,"w":w}),
+            packet: json!({"skill":20230,"press":true,"loc":loc,"w":w}),
             source: action_id,
             action: None,
             released: false,
@@ -733,13 +745,15 @@ impl AutoBlock {
             }
             self.has_tap.store(true, Ordering::Release);
         }
-        self.send_tap(host, dispatch, record, true)?;
-        if let Kind::Lancer { activated, .. } = &self.kind {
-            activated(action_id)?;
-        }
-        Ok(())
+        self.send_tap(host, dispatch, record, true)
     }
     fn schedule_tap(self: &Arc<Self>, host: &Host, action_id: u32, wait: f64) -> Result<()> {
+        if self.job() == 1 {
+            // No jitter margin: a block that comes too early is repeated.
+            return self.later(host, wait.max(0.), move |actor, host, dispatch| {
+                actor.fire_tap(host, dispatch, action_id)
+            });
+        }
         if wait > 0. {
             self.later(host, wait, move |actor, host, _| {
                 if !actor.pending(action_id) {
@@ -811,47 +825,11 @@ impl AutoBlock {
                 let record = tap.lock().unwrap().clone();
                 if skill / 10000 == 2 && record.action.is_none() {
                     tap.lock().unwrap().action = Some(action_id);
-                    if self.job() == 3 {
-                        // Only an actual Axe Block stage can own its release.
-                        // Keep ownership until the release runs, so a physical
-                        // hold can still cancel it during PR's input delay.
-                        tap.lock().unwrap().released = true;
-                        self.send_tap(host, dispatch, tap, false)?;
-                        return Ok(());
-                    }
-                    let actor = self.clone();
-                    host.timer(1., move |host, dispatch| {
-                        if actor.state.lock().unwrap().closed {
-                            return Ok(());
-                        }
-                        let (send, clear) = {
-                            let mut record = tap.lock().unwrap();
-                            let action = host.kernel.core.action_snap();
-                            let active =
-                                action.in_action && Some(action.last_stage_id) == record.action;
-                            if !record.cancelled && !record.released && active {
-                                record.released = true;
-                                (true, false)
-                            } else {
-                                (false, record.cancelled || !active)
-                            }
-                        };
-                        if send {
-                            actor.send_tap(host, dispatch, tap.clone(), false)?;
-                        } else if clear {
-                            let mut state = actor.state.lock().unwrap();
-                            if state
-                                .tap
-                                .as_ref()
-                                .is_some_and(|current| Arc::ptr_eq(current, &tap))
-                            {
-                                state.tap = None;
-                                actor.has_tap.store(false, Ordering::Release);
-                            }
-                        }
-                        Ok(())
-                    })?;
-                    return Ok(());
+                    // Only an actual Axe Block stage can own its release.
+                    // Keep ownership until the release runs, so a physical
+                    // hold can still cancel it during PR's input delay.
+                    tap.lock().unwrap().released = true;
+                    return self.send_tap(host, dispatch, tap, false);
                 }
                 if action_id != record.source && Some(action_id) != record.action {
                     tap.lock().unwrap().cancelled = true;
