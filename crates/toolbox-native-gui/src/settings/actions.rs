@@ -123,6 +123,9 @@ impl SettingsWindow {
     }
 
     fn cancel_action(&mut self, cx: &mut Context<Self>) {
+        if self.recording_action() {
+            self.cancel_recording(cx);
+        }
         self.action_editor = None;
         if self
             .error
@@ -294,7 +297,7 @@ impl SettingsWindow {
         buttons
     }
 
-    fn macro_input(&self, e: &Editor, idx: usize, cx: &App) -> impl IntoElement {
+    fn macro_input(&self, e: &Editor, idx: usize, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.colors;
         let disabled = (idx == 1 && e.press)
             || (!e.repeat && matches!(idx, 2 | 3))
@@ -320,6 +323,26 @@ impl SettingsWindow {
             } else {
                 text.clone()
             }));
+        } else if idx == 0 {
+            if self.recording_action() {
+                field = field.child(self.recording_control(cx));
+            } else {
+                let input = e.inputs[0].clone();
+                let key = &input.read(cx).text;
+                let label = if key.is_empty() {
+                    "Click to set key".to_owned()
+                } else {
+                    preview("macro.toggle", &json!(key))
+                };
+                field = field.child(div().id("macro-action-key")
+                    .h(px(24.)).w_full().truncate().cursor_pointer()
+                    .text_color(rgb(p.accent)).child(label)
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        if view.finish_edit(cx) {
+                            view.record_action(input.clone(), window, cx);
+                        }
+                    })));
+            }
         } else {
             field = field.child(e.inputs[idx].clone());
         }
@@ -527,7 +550,8 @@ impl SettingsWindow {
             .when_some(editor.error.clone(), |d, msg| {
                 d.child(div().text_xs().text_color(rgb(p.error())).child(msg))
             })
-            .when(!off, |d| d.child(footer))
+            .when(!off && self.recording_action(), |d| d.child(self.recording_hint()))
+            .when(!off && !self.recording_action(), |d| d.child(footer))
             .when(off && editor.payload(cx) != editor.initial, |d| {
                 d.child(
                     div()
@@ -539,4 +563,77 @@ impl SettingsWindow {
                 )
             })
     }
+}
+
+#[cfg(all(test, feature = "ui-verify"))]
+#[test]
+fn record_macro_keys_and_confirm_draft_before_saving() -> anyhow::Result<()> {
+    use std::fs;
+    let root = std::env::temp_dir().join(format!("toolbox-bindings-{}", std::process::id()));
+    fs::create_dir(&root)?;
+    let defaults = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../release/defaults");
+    for file in ["profile.json", "camera-control.json", "module-catalog.json", "desktop-ui.json"] {
+        fs::copy(defaults.join(file), root.join(file))?;
+    }
+    let dir = root.join("modules/macro-maker");
+    fs::create_dir_all(dir.join("macros"))?;
+    fs::write(dir.join("config.json"), r#"{"enabled":true,"repeaterEnabled":true,"toggleRepeaterKeyEnabled":true}"#)?;
+    let file = dir.join("macros/Lancer.json");
+    fs::write(&file, r#"{"enabled":true,"toggleRepeaterKey":"f1","skills":{}}"#)?;
+    let read = || serde_json::from_slice::<Value>(&fs::read(&file).unwrap()).unwrap();
+    let controller = Arc::new(Mutex::new(Controller::open(&root)?));
+    let mut app = gpui::TestAppContext::single();
+    let handle = app.update(|cx| cx.open_window(gpui::WindowOptions::default(), |_, cx| {
+        SettingsWindow::embedded("macro-maker".into(), "Macro Maker".into(), controller, cx).unwrap()
+    }))?;
+    let keys = |app: &mut gpui::TestAppContext, sequence: &str| {
+        app.update_window(handle.into(), |_, window, cx| { let _ = window.draw(cx); }).unwrap();
+        app.simulate_keystrokes(handle.into(), sequence);
+    };
+    handle.update(&mut app, |view, window, cx| {
+        view.preview_class(false);
+        view.scroll.set_offset(gpui::point(px(0.), px(0.)));
+        view.activate("macro.toggle", window, cx);
+    })?;
+    keys(&mut app, "ctrl-s escape");
+    assert_eq!(read()["toggleRepeaterKey"], "f1");
+    handle.update(&mut app, |view, window, cx| {
+        assert!(view.recording.is_none());
+        view.activate("macro.toggle", window, cx);
+    })?;
+    keys(&mut app, "f9 ctrl-f2");
+    assert_eq!(read()["toggleRepeaterKey"], "f1");
+    keys(&mut app, "enter");
+    assert_eq!(read()["toggleRepeaterKey"], "ctrl+f2");
+    handle.update(&mut app, |view, window, cx| view.activate("macro.repeat.1", window, cx))?;
+    keys(&mut app, "shift-q enter");
+    assert_eq!(read()["skills"]["1"]["key"], "shift+q");
+    assert_eq!(read()["skills"]["1"]["repeater"], true);
+    handle.update(&mut app, |view, window, cx| {
+        let editor = Editor::new("1".into(), 0, Value::Null, cx);
+        editor.inputs[4].update(cx, |field, cx| field.set_text("123".into(), cx));
+        let input = editor.inputs[0].clone();
+        view.action_editor = Some(editor);
+        view.record_action(input, window, cx);
+    })?;
+    keys(&mut app, "f7 escape");
+    handle.update(&mut app, |view, window, cx| {
+        let editor = view.action_editor.as_ref().unwrap();
+        assert_eq!(editor.payload(cx)["key"], "");
+        assert_eq!(editor.payload(cx)["delay"], "123");
+        view.record_action(editor.inputs[0].clone(), window, cx);
+    })?;
+    keys(&mut app, "alt-f3 enter");
+    assert!(read()["skills"]["1"]["onCast"].is_null());
+    handle.update(&mut app, |view, _, cx| {
+        assert_eq!(view.action_editor.as_ref().unwrap().payload(cx)["key"], "alt+f3");
+        view.save_action(false, cx);
+        assert!(view.error.is_none(), "{:?}", view.error);
+    })?;
+    let action = &read()["skills"]["1"]["onCast"][0];
+    assert_eq!(action["key"], "alt+f3");
+    assert_eq!(action["delay"], 123);
+    drop(app);
+    fs::remove_dir_all(root)?;
+    Ok(())
 }

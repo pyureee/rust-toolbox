@@ -226,6 +226,12 @@ fn preview(key: &str, value: &Value) -> String {
                 "lbutton" | "left-click" => "LMB".into(),
                 "rbutton" | "right-click" => "RMB".into(),
                 "mbutton" | "middle-click" => "MMB".into(),
+                "xbutton1" => "Mouse 4".into(),
+                "xbutton2" => "Mouse 5".into(),
+                "wheelup" => "Wheel Up".into(),
+                "wheeldown" => "Wheel Down".into(),
+                "wheelleft" => "Wheel Left".into(),
+                "wheelright" => "Wheel Right".into(),
                 "down" => "Down".into(),
                 "up" => "Up".into(),
                 "left" => "Left".into(),
@@ -290,6 +296,8 @@ pub struct SettingsWindow {
     thumb_grab: Option<gpui::Pixels>,
     input: Entity<TextField>,
     editing: Option<String>,
+    recording: Option<key_capture::Recording>,
+    recording_focus: FocusHandle,
     // Failed switches stay on their saved value; Close will retry instead of pretending it saved.
     retry: Option<(String, Value)>,
     error: Option<(String, String)>,
@@ -398,6 +406,8 @@ impl SettingsWindow {
                 thumb_grab: None,
                 input,
                 editing: None,
+                recording: None,
+                recording_focus: cx.focus_handle(),
                 retry: None,
                 error: None,
                 saved: None,
@@ -497,6 +507,8 @@ impl SettingsWindow {
     /// Flush the active editor even if its Enter/blur event has not been delivered yet.
     /// Re-read the actual input entity and complete the write before allowing the tab to close.
     pub fn finish_edit(&mut self, cx: &mut Context<Self>) -> bool {
+        // Only Enter commits a recorded binding, never blur or a page change.
+        self.cancel_recording(cx);
         if let Some(key) = self.editing.clone() {
             if ninja::is_ninja_key(&key) {
                 let raw = self.input.read(cx).text.clone();
@@ -580,6 +592,10 @@ impl SettingsWindow {
         let Some(value) = self.field(key).cloned() else {
             return;
         };
+        if key_capture::is_binding(key) {
+            self.record_field(key, window, cx);
+            return;
+        }
         if let Some(handle) = self.focus.get(key) {
             handle.focus(window, cx);
         }
@@ -629,6 +645,9 @@ impl SettingsWindow {
             || skill_key
             || key.starts_with("macro.repeat.")
             || key.starts_with("macro.active.");
+        if self.recording_field() == Some(key) {
+            return self.recording_control(cx).into_any_element();
+        }
         if self.editing.as_deref() == Some(key) {
             let invalid = self.error.as_ref().is_some_and(|(k, _)| k == key);
             return div()
@@ -673,7 +692,7 @@ impl SettingsWindow {
             .gap(px(if compact { 6. } else { 12. }))
             .px(px(if compact { 8. } else { 13. }))
             .when(skill_key, |b| {
-                b.w(px(94.)).flex_shrink_0().justify_between()
+                b.min_w(px(94.)).flex_shrink_0().justify_center()
             })
             .py(px(5.))
             .rounded(px(9.))
@@ -749,13 +768,13 @@ impl SettingsWindow {
                         .text_sm()
                         .child(preview(key, value)),
                 )
-                .child(
+                .when(!skill_key, |button| button.child(
                     div()
                         .flex_shrink_0()
                         .text_xs()
                         .text_color(rgb(p.accent))
-                        .child("Edit"),
-                )
+                        .child(if key == "macro.toggle" { "Set" } else { "Edit" }),
+                ))
                 .into_any_element()
         }
     }
@@ -777,6 +796,7 @@ impl SettingsWindow {
                 || skill.is_some_and(|id| field.strip_prefix("macro.active.") == Some(id))
         };
         let editing = self.editing.as_deref().is_some_and(matches_row);
+        let recording = self.recording_field().is_some_and(matches_row);
         let error = self.error.as_ref().filter(|(k, _)| matches_row(k));
         let title = skill
             .map(|id| {
@@ -787,7 +807,7 @@ impl SettingsWindow {
             })
             .unwrap_or_else(|| field_label(&self.id, key));
         let controls = if let (Some(id), Some(item), Some(field)) = (skill, list_item, &binding) {
-            let assigning = self.editing.as_ref() == Some(field);
+            let assigning = self.recording_field() == Some(field.as_str());
             let enabled = value == true || assigning;
             div()
                 .flex()
@@ -825,12 +845,12 @@ impl SettingsWindow {
             .gap_1()
             .rounded(px(11.))
             .border_1()
-            .border_color(if editing || value.as_bool() == Some(true) {
+            .border_color(if editing || recording || value.as_bool() == Some(true) {
                 tint(p.accent, 0x86)
             } else {
                 p.edge()
             })
-            .bg(if editing || value.as_bool() == Some(true) {
+            .bg(if editing || recording || value.as_bool() == Some(true) {
                 tint(p.accent, 0x1c)
             } else {
                 tint(p.ink, 0x08)
@@ -902,6 +922,8 @@ impl SettingsWindow {
                     )
                     .child(discard),
             );
+        } else if recording {
+            row = row.child(self.recording_hint());
         } else if editing {
             let hint = match value {
                 Value::Array(_) => "JSON list",
@@ -935,6 +957,7 @@ impl SettingsWindow {
     }
 }
 mod actions;
+mod key_capture;
 mod boss_cards;
 mod classes;
 mod ninja;
@@ -943,6 +966,11 @@ impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.blur_registered {
             self.blur_registered = true;
+            cx.on_blur(&self.recording_focus.clone(), window, |view, window, cx| {
+                if !view.recording_focus.is_focused(window) {
+                    view.cancel_recording(cx);
+                }
+            }).detach();
             cx.on_blur(
                 &self.input.read(cx).focus.clone(),
                 window,
@@ -1004,6 +1032,8 @@ impl Render for SettingsWindow {
             "Reload failed".into()
         } else if self.error.is_some() {
             "Not saved".into()
+        } else if self.recording.is_some() {
+            "Recording key".into()
         } else if self.editing.is_some() {
             "Editing".into()
         } else if self.action_editor.is_some() {
@@ -1133,7 +1163,7 @@ impl Render for SettingsWindow {
             )
             .child(div().text_xs().text_color(rgb(p.muted)).child(
                 if is_macro {
-                    "Turn on a skill to assign its key. Use Save Macro to apply skill actions."
+                    "Click a key, press a new binding, then Enter to confirm or Esc to cancel. Use Save Macro for actions."
                 } else if is_boss_cards {
                     "Changes save automatically and apply live while connected. In-game: bcards mresist <value> · bcards refresh."
                 } else if Controller::mod_settings_apply_on_game_start(&self.id) {
