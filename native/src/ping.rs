@@ -1,4 +1,4 @@
-//! Ping's shared latency/jitter API, packet fallback and native TCP sampler.
+//! Measure game-server round trips, including when TCP terminates at a local relay.
 use crate::{
     chat::Chat,
     library_state::Library,
@@ -24,9 +24,8 @@ struct State {
     jitter: f64,
     faked: HashMap<(&'static str, u32), u64>,
     skill_cache: Option<u32>,
-    old: bool,
     timer: Option<u64>,
-    started: u64,
+    started: Option<u64>,
 }
 pub struct Ping {
     state: Mutex<State>,
@@ -35,29 +34,33 @@ pub struct Ping {
     max_ping_cache_size_bits: AtomicU64,
     max_accepted_jitter_bits: AtomicU64,
     fake_ping: AtomicBool,
-    using_vpn: AtomicBool,
-    tcp_timer: Mutex<Option<u64>>,
-    sampler: Arc<Mutex<crate::tcp_stats::Sampler>>,
     config_path: PathBuf,
     clock: Millis,
     library: Arc<Library>,
     runtime: Runtime,
     owner: Owner,
 }
+// Only a matching game response establishes a prediction baseline.
+fn measured_rtt(started: Option<u64>, now: u64) -> Option<u64> {
+    now.checked_sub(started?).filter(|ms| (1..6000).contains(ms))
+}
+fn action_jitter(elapsed: u64, ping: f64, limit: f64) -> Option<f64> {
+    let extra = elapsed as f64 - ping;
+    (ping > 0. && extra >= 0. && extra <= limit).then_some(extra)
+}
+
 #[test]
-fn game_ping_defaults_on_but_respects_opt_out() {
-    assert!(use_game_ping(&json!({})));
-    assert!(!use_game_ping(&json!({"usingVPN": false})));
-    for raw in [
-        include_str!("../../release/modules/ping/config.json"),
-        include_str!("../../release/modules/ping-remover-legacy/config.json"),
-    ] {
-        assert_eq!(serde_json::from_str::<Value>(raw).unwrap()["usingVPN"], true);
-    }
+fn only_matched_game_pongs_establish_the_jitter_baseline() {
+    assert_eq!(measured_rtt(None, 156), None);
+    assert_eq!(measured_rtt(Some(100), 100), None);
+    assert_eq!(measured_rtt(Some(0), 7000), None);
+    assert_eq!(action_jitter(156, 0., 350.), None);
+    let ping = measured_rtt(Some(100), 256).unwrap() as f64;
+    assert_eq!(action_jitter(157, ping, 350.), Some(1.));
+    assert_eq!(action_jitter(155, ping, 350.), None);
+    assert_eq!(action_jitter(600, ping, 350.), None);
 }
-fn use_game_ping(config: &Value) -> bool {
-    config.get("usingVPN").is_none_or(crate::settings::truthy)
-}
+
 impl Ping {
     #[cfg(test)]
     pub fn prediction_fixture(
@@ -75,18 +78,14 @@ impl Ping {
                 jitter,
                 faked: HashMap::new(),
                 skill_cache: None,
-                old: false,
                 timer: None,
-                started: 0,
+                started: None,
             }),
             ping_bits: AtomicU64::new(ping.to_bits()),
             jitter_bits: AtomicU64::new(jitter.to_bits()),
             max_ping_cache_size_bits: AtomicU64::new(30.0f64.to_bits()),
             max_accepted_jitter_bits: AtomicU64::new(f64::NAN.to_bits()),
             fake_ping: AtomicBool::new(true),
-            using_vpn: AtomicBool::new(false),
-            tcp_timer: Mutex::new(None),
-            sampler: Arc::new(Mutex::new(crate::tcp_stats::Sampler::default())),
             config_path: PathBuf::new(),
             clock,
             library,
@@ -123,57 +122,20 @@ impl Ping {
         state.ping = state.samples.iter().copied().fold(f64::INFINITY, minimum);
         self.ping_bits.store(state.ping.to_bits(), Ordering::Release);
     }
-    pub fn listener_response(&self, data: &str) {
-        let mut values = data.split(',');
-        let current = crate::js_number::number_string(values.next().unwrap_or(""));
-        let min = values
-            .next()
-            .map(crate::js_number::number_string)
-            .unwrap_or(f64::NAN);
-        if min <= 0.0 || current >= 50000.0 {
-            return;
-        }
-        self.add_result(current);
-    }
     fn cancel(&self) {
         let timer = self.state.lock().unwrap().timer.take();
         if let Some(timer) = timer {
             self.runtime.clone().cancel_timer(timer);
         }
     }
-    fn cancel_tcp(&self) {
-        let timer = self.tcp_timer.lock().unwrap().take();
-        if let Some(timer) = timer {
-            self.runtime.clone().cancel_timer(timer);
-        }
-    }
-    fn start_tcp(self: &Arc<Self>, delay_ms: u64) -> Result<()> {
-        self.cancel_tcp();
-        let state = self.clone();
-        let sampler = self.sampler.clone();
-        let id = self.runtime.clone().timer(&self.owner, delay_ms, Some(delay_ms), move |_, _, _| {
-            if state.using_vpn.load(Ordering::Acquire) {
-                return Ok(());
-            }
-            if let Ok(Some((current, min))) = sampler.lock().unwrap().sample() {
-                state.listener_response(&format!("{current},{min},0"));
-            }
-            Ok(())
-        })?;
-        *self.tcp_timer.lock().unwrap() = Some(id);
-        Ok(())
-    }
-    pub(crate) fn apply_config(self: &Arc<Self>, dispatch: &mut Dispatch, config: &Value) -> Result<()> {
+    fn apply_config(&self, config: &Value) -> Result<()> {
         let max_size = crate::js_number::number(&config["maxPingCacheSize"]);
         let max_jitter = crate::js_number::number(&config["maxAcceptedJitter"]);
         let fake_ping = config["fakePing"] != false;
-        let using_vpn = use_game_ping(&config);
-        let renew_delay = crate::js_number::timeout(crate::js_number::number(&config["pingRenewTimer"]));
 
         self.max_ping_cache_size_bits.store(max_size.to_bits(), Ordering::Release);
         self.max_accepted_jitter_bits.store(max_jitter.to_bits(), Ordering::Release);
         self.fake_ping.store(fake_ping, Ordering::Release);
-        self.using_vpn.store(using_vpn, Ordering::Release);
 
         {
             let mut state = self.state.lock().unwrap();
@@ -187,24 +149,14 @@ impl Ping {
                 }
             }
         }
-        if using_vpn {
-            self.cancel_tcp();
-            self.old(dispatch, false)?;
-            if self.state.lock().unwrap().timer.is_none() {
-                self.start()?;
-            }
-        } else {
-            self.cancel();
-            self.start_tcp(renew_delay)?;
-        }
         Ok(())
     }
-    fn start(self: &Arc<Self>) -> Result<()> {
+    fn schedule(self: &Arc<Self>, delay: u64) -> Result<()> {
         let state = self.clone();
         let id = self
             .runtime
             .clone()
-            .timer(&self.owner, 6000, None, move |_, dispatch, _| {
+            .timer(&self.owner, delay, None, move |_, dispatch, _| {
                 state.request(dispatch)
             })?;
         self.state.lock().unwrap().timer = Some(id);
@@ -212,14 +164,17 @@ impl Ping {
     }
     fn request(self: &Arc<Self>, dispatch: &mut Dispatch) -> Result<()> {
         self.cancel();
+        // Keep a watchdog even if a response is lost. Pinger's probes
+        // normally supply samples first and reschedule this fallback.
+        self.schedule(6000)?;
+        let started = self.state.lock().unwrap().started;
+        if started.is_some_and(|t| (self.clock)().saturating_sub(t) < 6000) {
+            return Ok(());
+        }
         crate::packet::send(dispatch, "C_REQUEST_GAMESTAT_PING", 1, json!({}))?;
         Ok(())
     }
-    fn old(self: &Arc<Self>, dispatch: &mut Dispatch, force: bool) -> Result<()> {
-        if self.state.lock().unwrap().old {
-            return Ok(());
-        }
-        self.state.lock().unwrap().old = true;
+    fn observe_game_ping(self: &Arc<Self>, dispatch: &mut Dispatch) -> Result<()> {
         let state = self.clone();
         self.runtime.clone().hook_raw(
             &self.owner,
@@ -227,11 +182,8 @@ impl Ping {
             "S_SPAWN_ME",
             HookOptions::default(),
             move |_, _, _, _, _, _| {
-                if !state.using_vpn.load(Ordering::Acquire) {
-                    return R::Pass;
-                }
                 state.cancel();
-                if let Err(error) = state.start() {
+                if let Err(error) = state.schedule(500) {
                     state.runtime.record_error(format!("{error:#}"));
                 }
                 R::Pass
@@ -246,6 +198,7 @@ impl Ping {
                 HookOptions::default(),
                 move |_, _, _, _, _, _| {
                     state.cancel();
+                    state.state.lock().unwrap().started = None;
                     R::Pass
                 },
             )?;
@@ -264,9 +217,6 @@ impl Ping {
                 once: false,
             },
             move |_, _, _, _, fake, _| {
-                if !state.using_vpn.load(Ordering::Acquire) {
-                    return R::Pass;
-                }
                 if !fake {
                     let delay = crate::js_number::timeout(state.values().0);
                     let _ = state.runtime.clone().timer(
@@ -285,7 +235,7 @@ impl Ping {
                     );
                     R::Silenced
                 } else {
-                    state.state.lock().unwrap().started = (state.clock)();
+                    state.state.lock().unwrap().started = Some((state.clock)());
                     R::Pass
                 }
             },
@@ -304,27 +254,23 @@ impl Ping {
                 once: false,
             },
             move |_, _, _, _, _, _| {
-                if !state.using_vpn.load(Ordering::Acquire) {
+                let started = state.state.lock().unwrap().started.take();
+                let Some(rtt) = measured_rtt(started, (state.clock)()) else {
                     return R::Pass;
-                }
-                let started = state.state.lock().unwrap().started;
-                state.add_result((state.clock)() as f64 - started as f64);
+                };
+                state.add_result(rtt as f64);
                 state.cancel();
-                if let Err(error) = state.start() {
+                if let Err(error) = state.schedule(6000) {
                     state.runtime.record_error(format!("{error:#}"));
                 }
                 R::Silenced
             },
         )?;
-        if force {
-            self.request(dispatch)?;
-        }
         Ok(())
     }
     fn action_ids(
         self: &Arc<Self>,
         key: &'static str,
-        dispatch: &mut Dispatch,
         who: u64,
         stage_nonzero: bool,
         mut skill_id: u32,
@@ -354,17 +300,13 @@ impl Ping {
                 .insert((key, skill_id), (self.clock)());
             return Ok(());
         }
-        if self.values().0 == 0.0 {
-            self.old(dispatch, true)?;
-        }
         let mut state = self.state.lock().unwrap();
-        let result = state
-            .faked
-            .get(&(key, skill_id))
-            .map(|time| (self.clock)() as f64 - *time as f64 - state.ping)
-            .unwrap_or(f64::NAN);
+        let Some(start) = state.faked.remove(&(key, skill_id)) else {
+            return Ok(());
+        };
+        let elapsed = (self.clock)().saturating_sub(start);
         let max_jitter = f64::from_bits(self.max_accepted_jitter_bits.load(Ordering::Acquire));
-        if result >= 0.0 && result <= max_jitter {
+        if let Some(result) = action_jitter(elapsed, state.ping, max_jitter) {
             state.jitter = result;
             self.jitter_bits
                 .store(state.jitter.to_bits(), Ordering::Release);
@@ -399,7 +341,6 @@ pub(crate) fn install(
     let max_ping_cache_size = crate::js_number::number(&config["maxPingCacheSize"]);
     let max_accepted_jitter = crate::js_number::number(&config["maxAcceptedJitter"]);
     let fake_ping = config["fakePing"] != false;
-    let using_vpn = use_game_ping(&config);
     let ping = Arc::new(Ping {
         state: Mutex::new(State {
             samples: vec![],
@@ -407,18 +348,14 @@ pub(crate) fn install(
             jitter: 0.0,
             faked: HashMap::new(),
             skill_cache: None,
-            old: false,
             timer: None,
-            started: 0,
+            started: None,
         }),
         ping_bits: AtomicU64::new(0.0f64.to_bits()),
         jitter_bits: AtomicU64::new(0.0f64.to_bits()),
         max_ping_cache_size_bits: AtomicU64::new(max_ping_cache_size.to_bits()),
         max_accepted_jitter_bits: AtomicU64::new(max_accepted_jitter.to_bits()),
         fake_ping: AtomicBool::new(fake_ping),
-        using_vpn: AtomicBool::new(using_vpn),
-        tcp_timer: Mutex::new(None),
-        sampler: services.tcp_stats.clone(),
         config_path,
         clock,
         library,
@@ -476,7 +413,7 @@ pub(crate) fn install(
                     }
                 };
                 if let Some((who, stage_nonzero, skill_id)) = parsed_vals {
-                    if let Err(error) = state.action_ids(key, dispatch, who, stage_nonzero, skill_id, fake)
+                    if let Err(error) = state.action_ids(key, who, stage_nonzero, skill_id, fake)
                     {
                         state.runtime.record_error(format!("Ping {key}: {error:#}"));
                     }
@@ -545,12 +482,9 @@ pub(crate) fn install(
             R::Silenced
         },
     )?;
-    if using_vpn {
-        ping.old(dispatch, false)?;
-    } else {
-        let delay =
-            crate::js_number::timeout(crate::js_number::number(&config["pingRenewTimer"]));
-        ping.start_tcp(delay)?;
+    ping.observe_game_ping(dispatch)?;
+    if ping.library.game_id() != 0 {
+        ping.schedule(500)?;
     }
     *services.ping.lock().unwrap() = Some(ping.clone());
     let shared = services.ping.clone();
@@ -566,16 +500,15 @@ pub(crate) fn install(
         save: false,
         cleanup: Some(Arc::new(move || {
             cleanup_ping.cancel();
-            cleanup_ping.cancel_tcp();
             *shared.lock().unwrap() = None;
         })),
-        poll: Some(Arc::new(move |dispatch| {
+        poll: Some(Arc::new(move |_| {
             let rev = bank.mod_config_revision("ping");
             if last_rev.swap(rev, Ordering::AcqRel) != rev {
                 let bytes = std::fs::read(&polled.config_path)?;
                 let text = String::from_utf8_lossy(&bytes);
                 let next: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
-                polled.apply_config(dispatch, &next)?;
+                polled.apply_config(&next)?;
             }
             Ok(())
         })),

@@ -1581,6 +1581,11 @@ mod tests {
         assert!(ui.set_macro_field("Ninja", "macro.key.1", json!("invalid-key")).is_err());
         assert_eq!(Controller::read_separate_mod_config(&file).unwrap(), original);
         ui.set_setting("macro-maker", "repeaterEnabled", json!(false)).unwrap();
+        assert!(ui.set_macro_field("Ninja", "macro.bind.1", json!("invalid-key")).is_err());
+        assert_eq!(Controller::read_separate_mod_config(&file).unwrap(), original);
+        let bound = ui.set_macro_field("Ninja", "macro.bind.1", json!("shift+q")).unwrap();
+        assert_eq!(bound["macro.key.1"], "shift+q");
+        assert_eq!(bound["macro.repeat.1"], true);
         ui.set_macro_field("Ninja", "macro.key.1", json!("shift+q")).unwrap();
         let fields = ui.set_macro_field("Ninja", "macro.repeat.1", json!(true)).unwrap();
         assert_eq!(fields["macro.repeat.1"], true);

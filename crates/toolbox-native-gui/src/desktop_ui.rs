@@ -49,8 +49,12 @@ enum UpdateStatus {
     Checking,
     NotConfigured,
     UpToDate,
-    /// Newer, but this copy can't install it by itself: offer the page.
-    Available { latest: String, page: String },
+    Available {
+        latest: String,
+        page: String,
+        notes: String,
+        download: Option<toolbox_native::updates::Release>,
+    },
     Downloading { latest: String, percent: u8 },
     /// Downloaded and checked; the launcher installs it on the next start.
     Ready { version: String },
@@ -65,9 +69,33 @@ enum UpdateEvent {
     Status(UpdateStatus),
     Note(&'static str, String),
 }
-/// Checks GitHub and, when this copy can install it, downloads and stages
-/// the update. Runs on its own thread; reports through `events`.
-fn update_worker(install: Option<std::path::PathBuf>, manual: bool, events: async_channel::Sender<UpdateEvent>) {
+#[cfg(any(test, feature = "ui-verify"))]
+fn sample_release() -> toolbox_native::updates::Release {
+    use toolbox_native::updates::{parse_release_metadata, UpdateCheck};
+    let api = "https://github.com/pyureee/rust-toolbox/releases/download/v0.2.0";
+    let files = ["rust-toolbox-update.json", "rust-toolbox-update.json.sig", "rust-toolbox-update.zip"];
+    let assets = files.map(|name| serde_json::json!({"name":name,"browser_download_url":format!("{api}/{name}")}));
+    let body = serde_json::json!({
+        "tag_name":"v0.2.0",
+        "body":"## Changes\n- Interrupted updates retry automatically.\n- Ping now measures game-server latency.\n- Macro Maker highlights the selected class.",
+        "assets":assets
+    }).to_string();
+    let result = parse_release_metadata("0.1.2", &body).unwrap();
+    let UpdateCheck::Available(release) = result else { panic!() };
+    release
+}
+
+enum UpdateAction {
+    Check { manual: bool },
+    Download(toolbox_native::updates::Release),
+}
+
+fn update_worker(
+    install: Option<std::path::PathBuf>,
+    action: UpdateAction,
+    check: impl FnOnce(&str) -> anyhow::Result<toolbox_native::updates::UpdateCheck>,
+    events: async_channel::Sender<UpdateEvent>,
+) {
     use toolbox_native::updates::{self, UpdateCheck};
     let status = |status| {
         let _ = events.send_blocking(UpdateEvent::Status(status));
@@ -76,36 +104,46 @@ fn update_worker(install: Option<std::path::PathBuf>, manual: bool, events: asyn
         let _ = events.send_blocking(UpdateEvent::Note(level, format!("[updates] {text}")));
     };
     let current = env!("CARGO_PKG_VERSION");
-    let release = match updates::check(current) {
-        Ok(UpdateCheck::Available(release)) => release,
-        Ok(UpdateCheck::NotConfigured) => {
-            return status(if manual { UpdateStatus::NotConfigured } else { UpdateStatus::Idle })
+    let release = match action {
+        UpdateAction::Check { manual } => {
+            let result = match check(current) {
+                Ok(UpdateCheck::Available(release)) => {
+                    let download = install.as_ref().is_some_and(|_| updates::installs_updates())
+                        && release.has_package();
+                    let skipped = install.as_deref().and_then(updates::skipped_version)
+                        .is_some_and(|v| v == release.latest);
+                    note("INFO", format!("Version {} is available. {}", release.latest, release.notes));
+                    UpdateStatus::Available {
+                        latest: release.latest.clone(),
+                        page: release.page.clone(),
+                        notes: if skipped {
+                            "This version was rolled back after a startup failure. ".to_owned() + &release.notes
+                        } else {
+                            release.notes.clone()
+                        },
+                        download: download.then_some(release),
+                    }
+                }
+                Ok(UpdateCheck::NotConfigured) if manual => UpdateStatus::NotConfigured,
+                Ok(UpdateCheck::UpToDate { .. }) if manual => UpdateStatus::UpToDate,
+                Ok(_) => UpdateStatus::Idle,
+                Err(error) => {
+                    note("INFO", format!("Couldn't check for updates: {error:#}"));
+                    if manual {
+                        UpdateStatus::Failed(format!("Couldn't check for updates: {error:#}"))
+                    } else {
+                        UpdateStatus::Idle
+                    }
+                }
+            };
+            return status(result);
         }
-        Ok(UpdateCheck::UpToDate { .. }) => {
-            return status(if manual { UpdateStatus::UpToDate } else { UpdateStatus::Idle })
-        }
-        Err(error) => {
-            note("INFO", format!("Couldn't check for updates: {error:#}"));
-            return status(if manual {
-                UpdateStatus::Failed(format!("Couldn't check for updates: {error:#}"))
-            } else {
-                UpdateStatus::Idle
-            });
-        }
+        UpdateAction::Download(release) => release,
+    };
+    let Some(install) = install else {
+        return status(UpdateStatus::Failed("Open the installed copy to download updates.".into()));
     };
     let latest = release.latest.clone();
-    let offer_page = UpdateStatus::Available { latest: latest.clone(), page: release.page.clone() };
-    let install = match install {
-        Some(install) if updates::installs_updates() && release.has_package() => install,
-        _ => {
-            note("INFO", format!("Version {latest} is available: {}", release.page));
-            return status(offer_page);
-        }
-    };
-    // A version that failed to start last time is only retried by hand.
-    if !manual && updates::skipped_version(&install).as_deref() == Some(latest.as_str()) {
-        return status(offer_page);
-    }
     status(UpdateStatus::Downloading { latest: latest.clone(), percent: 0 });
     let mut shown = 0;
     let staged = updates::download_and_stage(&install, current, &release, &mut |done, total| {
@@ -126,6 +164,22 @@ fn update_worker(install: Option<std::path::PathBuf>, manual: bool, events: asyn
         }
     }
 }
+#[test]
+fn both_update_checks_stop_at_the_offer() {
+    for manual in [true, false] {
+        let (tx, rx) = async_channel::unbounded();
+        let release = sample_release();
+        let path = std::env::temp_dir().join(format!("toolbox-check-only-{}-{manual}", std::process::id()));
+        update_worker(Some(path.clone()), UpdateAction::Check { manual },
+            |_| Ok(toolbox_native::updates::UpdateCheck::Available(release)), tx);
+        assert!(!path.exists());
+        assert!(matches!(rx.try_recv(), Ok(UpdateEvent::Note(..))));
+        let Ok(UpdateEvent::Status(UpdateStatus::Available { notes, download: Some(_), .. })) = rx.try_recv() else { panic!() };
+        assert!(notes.contains("Ping now"));
+        assert!(rx.is_empty());
+    }
+}
+
 struct ModSettingsTab {
     id: String,
     title: String,
@@ -903,21 +957,32 @@ impl Launcher {
         }
     }
 
-    /// `manual` is the Check for updates button; automatic checks stay quiet
-    /// when nothing is found and skip a version that failed to start.
     fn check_for_updates(&mut self, manual: bool, cx: &mut Context<Self>) {
-        if self.update_status.busy() {
+        if self.update_status.busy() || matches!(self.update_status, UpdateStatus::Ready { .. }) {
             return;
         }
         self.update_status = UpdateStatus::Checking;
+        self.run_update(UpdateAction::Check { manual }, cx);
+    }
+
+    fn download_update(&mut self, cx: &mut Context<Self>) {
+        let UpdateStatus::Available { download: Some(release), .. } = &self.update_status else {
+            return;
+        };
+        let release = release.clone();
+        self.update_status = UpdateStatus::Downloading { latest: release.latest.clone(), percent: 0 };
+        self.run_update(UpdateAction::Download(release), cx);
+    }
+
+    fn run_update(&mut self, action: UpdateAction, cx: &mut Context<Self>) {
         cx.notify();
         let (sender, events) = async_channel::unbounded();
         let install = self.update_install.clone();
         let started = std::thread::Builder::new()
             .name("updates".into())
-            .spawn(move || update_worker(install, manual, sender));
+            .spawn(move || update_worker(install, action, toolbox_native::updates::check, sender));
         if let Err(error) = started {
-            self.update_status = UpdateStatus::Failed(format!("Couldn't check for updates: {error}"));
+            self.update_status = UpdateStatus::Failed(format!("Couldn't start the update task: {error}"));
             return;
         }
         cx.spawn(async move |view, cx| {
@@ -1129,15 +1194,20 @@ impl Launcher {
             };
             self.preview_gear_running = page == "gear-running" || self.preview_ping.is_some();
             // Each update state, for offscreen review. update-live really checks
-            // (and downloads), and the review waits for it to finish.
+            // metadata only, and the review waits for it to finish.
             let preview = match page {
                 "update-checking" => Some(UpdateStatus::Checking),
                 "update-unset" => Some(UpdateStatus::NotConfigured),
                 "update-latest" => Some(UpdateStatus::UpToDate),
-                "update-available" => Some(UpdateStatus::Available {
-                    latest: "0.2.0".into(),
-                    page: "https://github.com/OWNER/REPO/releases/latest".into(),
-                }),
+                "update-available" => {
+                    let release = sample_release();
+                    Some(UpdateStatus::Available {
+                        latest: release.latest.clone(),
+                        page: release.page.clone(),
+                        notes: release.notes.clone(),
+                        download: Some(release),
+                    })
+                }
                 "update-downloading" => Some(UpdateStatus::Downloading { latest: "0.2.0".into(), percent: 45 }),
                 "update-ready" => Some(UpdateStatus::Ready { version: "0.2.0".into() }),
                 "update-error" => Some(UpdateStatus::Failed(
@@ -1165,6 +1235,14 @@ impl Launcher {
             page if page.starts_with("update-") => Tab::Settings,
             _ => Tab::Logs,
         };
+        #[cfg(feature = "ui-verify")]
+        if matches!(page, "macro-class" | "macro-menu") {
+            self.mod_settings("macro-maker", cx);
+            if let Some(editor) = self.mod_settings_tab.as_ref().and_then(|tab| tab.editor.clone()) {
+                editor.update(cx, |v, _| v.preview_class(page == "macro-menu"));
+            }
+            return;
+        }
         if page == "dynamic-day" {
             self.mod_settings("dynamic-day", cx);
         } else if let Some(id) = page.strip_prefix("mod-settings:") {

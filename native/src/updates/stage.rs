@@ -50,10 +50,10 @@ pub(super) fn stage_with(
         let client = reqwest::Client::builder()
             .no_hickory_dns()
             .connect_timeout(Duration::from_secs(10))
-            .read_timeout(Duration::from_secs(30))
+            .read_timeout(Duration::from_secs(120))
             .build()?;
-        let bytes = fetch_small(&client, &links.manifest, current, 1 << 20).await?;
-        let signature = fetch_small(&client, &links.signature, current, 4096).await?;
+        let bytes = super::retry_transfer(async || fetch_small(&client, &links.manifest, current, 1 << 20).await).await?;
+        let signature = super::retry_transfer(async || fetch_small(&client, &links.signature, current, 4096).await).await?;
         let signature = String::from_utf8(signature).context("The update's signature is unreadable")?;
         let manifest = Manifest::verify(&bytes, &signature, public_key)?;
         ensure!(
@@ -61,7 +61,11 @@ pub(super) fn stage_with(
             "The update package is version {}, which isn't newer than {current}",
             manifest.version
         );
-        download(&client, &links.archive, current, &archive, &manifest.archive, progress).await?;
+        ensure!(
+            manifest.version == release.latest,
+            "The signed version differs from the selected release. Check for updates again"
+        );
+        super::retry_transfer(async || download(&client, &links.archive, current, &archive, &manifest.archive, progress).await).await?;
         anyhow::Ok((bytes, signature, manifest))
     })?;
     extract(&archive, &manifest, &incoming.path().join(install::STAGED_FILES))?;
@@ -116,6 +120,7 @@ async fn download(
         .context("Couldn't download the update")?
         .error_for_status()
         .context("Couldn't download the update")?;
+    // Start each retry with a fresh file and digest, even after a partial body.
     let mut file = fs::File::create(path)?;
     let mut hasher = Sha256::new();
     let mut done = 0;
@@ -127,7 +132,7 @@ async fn download(
         file.write_all(&chunk)?;
         progress(done, expected.size);
     }
-    ensure!(done == expected.size, "The update download was cut off. Try again");
+    ensure!(done == expected.size, super::IncompleteTransfer);
     ensure!(
         super::manifest::hex(&hasher.finalize()) == expected.sha256,
         "The update download is damaged. Try again"

@@ -1941,6 +1941,50 @@ impl Launcher {
         )
     }
 
+    fn update_notice(&self, p: Palette, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let card = div().mx(px(26.)).mt(px(12.)).px(px(16.)).py(px(12.))
+            .flex().items_center().flex_shrink_0().gap(px(14.))
+            .rounded(px(12.)).border_1().border_color(tint_alpha(p.accent(), 0.46))
+            .bg(tint_alpha(p.accent(), 0.10));
+        let (latest, page, notes, download) = match &self.update_status {
+            UpdateStatus::Available { latest, page, notes, download } => (latest, page, notes, download),
+            UpdateStatus::Downloading { latest, percent } if self.tab != Tab::Settings =>
+                return Some(card.child(format!("Downloading version {latest}  ·  {percent}%"))),
+            UpdateStatus::Ready { version } if self.tab != Tab::Settings =>
+                return Some(card.child(format!("Version {version} is ready. It installs the next time you open Rust Toolbox."))),
+            UpdateStatus::Failed(error) if self.tab != Tab::Settings =>
+                return Some(card.child(div().flex_1().min_w_0().text_color(rgb(p.bad())).child(error.clone()))
+                    .child(settings_action("retry-update-check", p).child("Check again")
+                        .on_click(cx.listener(|view, _, _, cx| view.check_for_updates(true, cx))))),
+            _ => return None,
+        };
+        let link = page.clone();
+        let can_download = download.is_some();
+        Some(card.child(div().flex_1().min_w_0().flex().flex_col().gap(px(5.))
+            .child(div().flex().items_center().gap(px(14.))
+                .child(div().font_weight(FontWeight::BOLD).text_size(px(15.))
+                    .child(format!("Rust Toolbox {latest} is available")))
+                .child(div().id("release-notes").cursor_pointer().text_size(px(12.))
+                    .text_color(rgb(p.ink())).underline().child("Full release notes")
+                    .on_click(move |_, _, cx| cx.open_url(&link))))
+            .child(div().text_size(px(13.)).text_color(rgb(p.ink())).child(notes.clone())))
+            .child(settings_action("update-later", p).child("Later")
+                .on_click(cx.listener(|view, _, _, cx| {
+                    if matches!(view.update_status, UpdateStatus::Available { .. }) {
+                        view.update_status = UpdateStatus::Idle;
+                        cx.notify();
+                    }
+                })))
+            .child(primary_action("download-update", p)
+                .child(icon("download", p.on_accent(), 15.))
+                .child(if can_download { "Download update" } else { "Open release page" })
+                .when(can_download, |b| b.on_click(cx.listener(|view, _, _, cx| view.download_update(cx))))
+                .when(!can_download, |b| {
+                    let url = page.clone();
+                    b.on_click(move |_, _, cx| cx.open_url(&url))
+                })))
+    }
+
     fn settings_page(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let swatch = div()
             .id("theme-color-picker")
@@ -2140,7 +2184,7 @@ impl Launcher {
             p,
         );
         let profile = self.state.profile.clone();
-        let busy = self.update_status.busy();
+        let busy = self.update_status.busy() || matches!(self.update_status, UpdateStatus::Ready { .. });
         let status = |color: u32, glyph: Option<&'static str>, text: String| {
             div()
                 .flex_1()
@@ -2167,20 +2211,7 @@ impl Launcher {
             UpdateStatus::UpToDate => {
                 Some(status(p.good(), Some("check"), "You have the latest version.".into()))
             }
-            UpdateStatus::Available { latest, page } => {
-                let page = page.clone();
-                Some(
-                    status(p.accent(), None, format!("Version {latest} is available."))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .gap(px(12.))
-                        .child(
-                            primary_action("open-update-page", p)
-                                .child(icon("download", p.on_accent(), 15.))
-                                .child("Open download page")
-                                .on_click(move |_, _, cx| cx.open_url(&page)),
-                        ),
-                )
-            }
+            UpdateStatus::Available { .. } => None,
             UpdateStatus::Downloading { latest, percent } => Some(status(
                 p.faint(),
                 Some("download"),
@@ -2406,6 +2437,7 @@ impl Render for Launcher {
             )
             .child(self.hero(p, compact, cx))
             .child(self.tab_row(p, compact, cx))
+            .children(self.update_notice(p, cx))
             .child(
                 div()
                     .relative()

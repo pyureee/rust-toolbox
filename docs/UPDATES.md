@@ -2,16 +2,20 @@
 
 Installed copies of Rust Toolbox update themselves from GitHub releases
 (`https://github.com/pyureee/rust-toolbox`). Each copy needs one manual install
-of a build that includes the launcher updater; after that, releases download
-and apply automatically.
+of a build that includes the launcher updater. Checking for a new version
+only retrieves release information.
 
 ## How It Works
 
 1. The app checks GitHub for the latest release in the background at startup.
    **Settings → About → Check for updates** triggers a manual check.
-2. When a newer version is found with an attached update package, the app
-   downloads and verifies the Ed25519 signature, version ordering, archive
+2. Review the short summary or open **Full release notes**. Choose **Later**
+   to dismiss the offer until the next check, or **Download update** to start.
+   The app downloads and verifies the Ed25519 signature, version ordering, archive
    size/SHA-256, and every file hash into `update\staged\`.
+   Downloads allow 120 seconds of inactivity per read. Temporary network
+   failures get two retries after one and two seconds. An interrupted ZIP
+   restarts from byte zero. Signature or hash failures stop the update.
 3. **Settings → About** displays a **Restart now** button (hidden while the
    proxy engine is running). Updates also apply automatically on the next
    launch.

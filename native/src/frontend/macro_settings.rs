@@ -122,7 +122,14 @@ impl Controller {
                     }
                     "macro.actions" => actions::edit(skill, &value)?,
                     "macro.key" => skill["key"] = binding(&value)?,
-                    "macro.repeat" if value.is_boolean() => {
+                    "macro.bind" | "macro.repeat" if kind == "macro.bind" || value.is_boolean() => {
+                        // Validate and save the first key and its enabled flag together.
+                        let value = if kind == "macro.bind" {
+                            skill["key"] = binding(&value)?;
+                            json!(true)
+                        } else {
+                            value
+                        };
                         if value == true {
                             anyhow::ensure!(
                                 skill["key"].as_str().is_some_and(|s| !s.is_empty()),

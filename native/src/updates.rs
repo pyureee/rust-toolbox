@@ -16,6 +16,40 @@ mod install;
 mod manifest;
 mod stage;
 
+// Retry transport failures only. Never retry invalid signatures, sizes, hashes,
+// local filesystem failures or permanent HTTP errors.
+async fn retry_transfer<T>(mut attempt: impl AsyncFnMut() -> Result<T>) -> Result<T> {
+    const ATTEMPTS: u32 = 3;
+    for n in 1..=ATTEMPTS {
+        let err = match attempt().await {
+            Ok(value) => return Ok(value),
+            Err(err) => err,
+        };
+        let transient = err.downcast_ref::<reqwest::Error>().is_some_and(|e| {
+            e.is_timeout() || e.is_connect() || e.is_body() || e.is_decode()
+                || e.status().is_some_and(|s| matches!(s.as_u16(), 408 | 500 | 502 | 503 | 504))
+        }) || err.is::<IncompleteTransfer>();
+        if !transient {
+            return Err(err);
+        }
+        if n == ATTEMPTS {
+            return Err(err).context("Update transfer failed after 3 attempts");
+        }
+        tokio::time::sleep(Duration::from_secs(n.into())).await;
+    }
+    unreachable!()
+}
+
+#[derive(Debug)]
+struct IncompleteTransfer;
+impl std::fmt::Display for IncompleteTransfer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("The update download was cut off. Try again")
+    }
+}
+impl std::error::Error for IncompleteTransfer {}
+
+
 pub use install::{
     apply_staged, confirm_started, has_pending_install, install_dir_of, lock_launcher, rollback,
     skipped_version, staged_version, take_result, tidy, InstallResult, APP_FILE, LAUNCHER_FILE,
@@ -68,6 +102,7 @@ pub struct Release {
     pub latest: String,
     /// Its GitHub release page.
     pub page: String,
+    pub notes: String,
     package: Option<PackageLinks>,
 }
 
@@ -91,8 +126,15 @@ pub fn installs_updates() -> bool {
     !RELEASES_REPOSITORY.trim().is_empty() && !UPDATE_PUBLIC_KEY.trim().is_empty()
 }
 
+/// Parse cached GitHub metadata without contacting the release or any assets.
+pub fn parse_release_metadata(current: &str, body: &str) -> Result<UpdateCheck> {
+    let (owner, name) = repository_path(RELEASES_REPOSITORY)?;
+    let page = format!("https://github.com/{owner}/{name}/releases/latest");
+    interpret(current, body, &page, &["https://github.com/"])
+}
+
 /// Checks [`RELEASES_REPOSITORY`] for a release newer than `current`.
-/// Blocks for up to about 15 seconds, so call it off the UI thread.
+/// Runs synchronously, including any retries. Call it off the UI thread.
 pub fn check(current: &str) -> Result<UpdateCheck> {
     check_repository(current, RELEASES_REPOSITORY, GITHUB_API)
 }
@@ -115,18 +157,23 @@ pub fn check_repository(current: &str, repository: &str, api: &str) -> Result<Up
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(20))
             .build()?;
-        let response = client
-            .get(&url)
-            // GitHub rejects API requests without a user agent.
-            .header(reqwest::header::USER_AGENT, format!("Rust-Toolbox/{current}"))
-            .header(reqwest::header::ACCEPT, "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .send()
-            .await
-            .context("Couldn't reach GitHub")?;
-        let status = response.status().as_u16();
-        let body = response.text().await.context("GitHub's answer was cut off")?;
-        anyhow::Ok((status, body))
+        retry_transfer(async || {
+            let response = client
+                .get(&url)
+                // GitHub rejects API requests without a user agent.
+                .header(reqwest::header::USER_AGENT, format!("Rust-Toolbox/{current}"))
+                .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .send()
+                .await
+                .context("Couldn't reach GitHub")?;
+            if matches!(response.status().as_u16(), 408 | 500 | 502 | 503 | 504) {
+                response.error_for_status_ref()?;
+            }
+            let status = response.status().as_u16();
+            let body = response.text().await.context("GitHub's answer was cut off")?;
+            anyhow::Ok((status, body))
+        }).await
     })?;
     match status {
         200 => {}
@@ -151,6 +198,7 @@ fn interpret(current: &str, body: &str, fallback_page: &str, trusted: &[&str]) -
     #[derive(serde::Deserialize)]
     struct GitHubRelease {
         tag_name: String,
+        body: Option<String>,
         #[serde(default)]
         html_url: String,
         #[serde(default)]
@@ -187,7 +235,59 @@ fn interpret(current: &str, body: &str, fallback_page: &str, trusted: &[&str]) -
         }),
         _ => None,
     };
-    Ok(UpdateCheck::Available(Release { latest, page, package }))
+    let notes = release_summary(release.body.as_deref().unwrap_or_default());
+    Ok(UpdateCheck::Available(Release { latest, page, notes, package }))
+}
+
+// Render a bounded plain-text excerpt. Only the validated release page is clickable.
+fn release_summary(body: &str) -> String {
+    let mut items = Vec::new();
+    let mut code = false;
+    for line in body.lines().map(str::trim) {
+        if line.starts_with("~~~") || line.starts_with("```") {
+            code = !code;
+            continue;
+        }
+        if code || line.is_empty() || line.starts_with(['<', '!', '|']) {
+            continue;
+        }
+        if line.starts_with('#') {
+            let section = line.trim_start_matches('#').trim().to_ascii_lowercase();
+            if matches!(section.as_str(), "installation" | "downloads" | "how to install" | "full changelog") {
+                break;
+            }
+            continue;
+        }
+        let line = line.trim_start_matches(['-', '*', '+', '>', ' ']);
+        let mut plain = String::new();
+        let mut chars = line.chars().peekable();
+        while let Some(ch) = chars.next() {
+            match ch {
+                ']' if chars.peek() == Some(&'(') => {
+                    for next in chars.by_ref() {
+                        if next == ')' { break; }
+                    }
+                }
+                '[' | ']' | '*' | '`' => {}
+                _ if !ch.is_control() => plain.push(ch),
+                _ => {}
+            }
+        }
+        let text = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+        if text.is_empty() || text.starts_with("http") || text.starts_with("Full Changelog") {
+            continue;
+        }
+        items.push(text);
+        if items.len() == 3 { break; }
+    }
+    let text = items.join("  •  ");
+    if text.is_empty() {
+        return "No summary was provided. See the release page for details.".into();
+    }
+    if text.chars().count() <= 240 { return text; }
+    let short = text.chars().take(239).collect::<String>();
+    let end = short.rfind(' ').filter(|&pos| pos > 160).unwrap_or(short.len());
+    format!("{}…", short[..end].trim_end_matches([' ', '•']))
 }
 
 /// Accepts `https://github.com/OWNER/REPO`, with or without a trailing

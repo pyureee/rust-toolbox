@@ -1,6 +1,71 @@
 use super::*;
 
 impl SettingsWindow {
+    fn class_picker(&self, class_section: usize, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.colors;
+        let entity = cx.entity();
+        let button = div()
+            .id("macro-class-picker")
+            .relative()
+            .child(
+                gpui::canvas(
+                    move |bounds, _, cx| {
+                        entity.update(cx, |view, cx| {
+                            if view.picker_bounds != bounds {
+                                view.picker_bounds = bounds;
+                                if view.picker_open {
+                                    cx.notify();
+                                }
+                            }
+                        });
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .w(px(336.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .rounded(px(9.))
+            .border_1()
+            .border_color(tint(p.accent, if self.picker_open { 0xff } else { 0xc0 }))
+            .bg(tint(p.accent, if self.picker_open { 0x44 } else { 0x2c }))
+            .hover(move |b| b.bg(tint(p.accent, 0x44)).border_color(rgb(p.accent)))
+            .h(px(48.))
+            .px(px(15.))
+            .gap(px(13.))
+            .cursor_pointer()
+            .child(div().text_size(px(12.)).font_weight(FontWeight::BOLD)
+                .text_color(rgb(p.ink)).child("CLASS"))
+            .child(div().h(px(22.)).w(px(1.)).bg(tint(p.accent, 0xa0)))
+            .child(div().flex_1().text_size(px(18.)).font_weight(FontWeight::BOLD)
+                .text_color(rgb(p.ink))
+                .child(self.selected_class.clone().unwrap_or_else(|| "Select class".into())))
+            .child(div().text_size(px(13.)).child(if self.picker_open { "▲" } else { "▼" }))
+            .on_click(cx.listener(|view, _, _, cx| {
+                if view.finish_edit(cx) && view.can_leave_action(cx) {
+                    view.picker_open = !view.picker_open;
+                    if view.picker_open {
+                        view.classes = view.controller.lock().unwrap().macro_classes();
+                    }
+                    cx.notify();
+                }
+            }));
+        div().relative().w(px(336.)).flex_shrink_0().child(button)
+            .when(self.picker_open, |d| d.child(self.class_menu(class_section, cx)))
+    }
+
+    #[cfg(feature = "ui-verify")]
+    pub(crate) fn preview_class(&mut self, open: bool) {
+        let name = "Lancer";
+        self.selected_class = Some(name.to_owned());
+        self.class_fields = self.controller.lock().unwrap().macro_fields(name).unwrap();
+        self.picker_open = open;
+        self.scroll.set_offset(gpui::point(px(0.), px(-292.)));
+    }
+
     pub(super) fn classes_section(
         &self,
         mut index: usize,
@@ -22,48 +87,7 @@ impl SettingsWindow {
                 .child(div().text_sm().child("No class macros installed."))
                 .into_any_element()];
         }
-        let entity = cx.entity();
-        let picker = div()
-            .id("macro-class-picker")
-            .relative()
-            .child(
-                gpui::canvas(
-                    move |bounds, _, cx| {
-                        entity.update(cx, |view, _| view.picker_bounds = bounds);
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .inset_0(),
-            )
-            .w(px(252.))
-            .flex()
-            .items_center()
-            .justify_between()
-            .rounded(px(9.))
-            .border_1()
-            .border_color(tint(p.accent, 0x86))
-            .bg(tint(p.accent, 0x12))
-            .px_3()
-            .py_2()
-            .text_sm()
-            .cursor_pointer()
-            .child(
-                self.selected_class
-                    .clone()
-                    .unwrap_or_else(|| "Select Class".into()),
-            )
-            .child(if self.picker_open { "▲" } else { "▼" })
-            .on_click(cx.listener(|view, _, _, cx| {
-                if view.finish_edit(cx) && view.can_leave_action(cx) {
-                    view.picker_open = !view.picker_open;
-                    if view.picker_open {
-                        view.classes = view.controller.lock().unwrap().macro_classes();
-                    }
-                    cx.notify();
-                }
-            }));
-        section = section.child(picker);
+        section = section.child(self.class_picker(class_section, cx));
         let mut items = Vec::new();
         if self.class_fields["macro.names"].is_object() {
             let key_disabled = self.data["toggleRepeaterKeyEnabled"] == false;
@@ -114,14 +138,16 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let p = self.colors;
-        let target = self.picker_bounds;
+
         let mut menu = div()
             .id("macro-class-menu")
             .occlude()
+            .max_h(px(388.))
+            .overflow_y_scroll()
             .shadow_lg()
             .flex()
             .flex_col()
-            .w(px(252.))
+            .w(px(336.))
             .rounded(px(9.))
             .border_1()
             .border_color(tint(p.accent, 0x90))
@@ -129,7 +155,7 @@ impl SettingsWindow {
             .text_color(rgb(p.ink))
             .on_mouse_down_out(
                 cx.listener(move |view, event: &gpui::MouseDownEvent, _, cx| {
-                    if !target.contains(&event.position) {
+                    if !view.picker_bounds.contains(&event.position) {
                         view.picker_open = false;
                         cx.notify();
                     }
@@ -141,19 +167,21 @@ impl SettingsWindow {
             menu = menu.child(
                 div()
                     .id(SharedString::from(format!("choose-{class}")))
-                    .text_sm()
-                    .px_2()
-                    .h(px(28.))
+                    .text_size(px(15.))
+                    .px_3()
+                    .justify_between()
+                    .h(px(29.))
                     .flex_shrink_0()
                     .flex()
                     .items_center()
                     .when(self.selected_class.as_ref() == Some(class), |row| {
-                        row.bg(tint(p.accent, 0x30))
+                        row.bg(tint(p.accent, 0x48)).font_weight(FontWeight::BOLD)
                     })
                     .rounded(px(5.))
                     .cursor_pointer()
-                    .hover(move |s| s.bg(tint(p.accent, 0x26)))
+                    .when(self.selected_class.as_ref() != Some(class), |row| row.hover(move |s| s.bg(tint(p.accent, 0x26))))
                     .child(name.clone())
+                    .when(self.selected_class.as_ref() == Some(class), |row| row.child("✓"))
                     .on_click(cx.listener(move |view, _, _, cx| {
                         let result = view.controller.lock().unwrap().macro_fields(&name);
                         match result {
@@ -183,15 +211,13 @@ impl SettingsWindow {
                     .child(msg.clone()),
             );
         }
-        // Paint outside the scrolling list so it can open above a low button.
+        // Position relative to the picker in this frame, including during resize.
         let popup = gpui::anchored()
-            .attach(target, gpui::Anchor::BottomLeft)
-            .offset(gpui::point(px(0.), px(4.)))
             .snap_to_window_with_margin(px(8.))
             .child(menu);
         div()
             .absolute()
-            .top_0()
+            .top(px(52.))
             .left_0()
             .child(gpui::deferred(popup).with_priority(2))
     }

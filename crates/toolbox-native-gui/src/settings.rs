@@ -104,7 +104,6 @@ fn field_label(module: &str, key: &str) -> String {
             return (*name).into();
         }
         match key {
-            "pingRenewTimer" => return "Ping Renew Timer".into(),
             "maxPingCacheSize" => return "Max Ping Cache Size".into(),
             "maxAcceptedJitter" => return "Max Accepted Jitter".into(),
             _ => {}
@@ -119,7 +118,6 @@ const PR_SETTINGS: &[(&str, &str)] = &[
     ("jaunt", "Jaunt"),
     ("printPing", "Print Ping"),
     ("printJitter", "Print Jitter"),
-    ("usingVPN", "Using VPN"),
     ("fakePing", "Fake Ping"),
     ("bpr", "Boss Ping Remover"),
     ("predictAttack", "Predict Attack"),
@@ -422,6 +420,12 @@ impl SettingsWindow {
                     .as_deref()
                     .filter(|_| self.class_fields.get(key).is_some())
                 {
+                    // Only the On switch can start editing an unbound, inactive row.
+                    if let Some(id) = key.strip_prefix("macro.key.") {
+                        if self.class_fields[format!("macro.repeat.{id}")] != true {
+                            return c.set_macro_field(class, &format!("macro.bind.{id}"), value);
+                        }
+                    }
                     c.set_macro_field(class, key, value)
                 } else {
                     c.set_setting(&self.id, key, value)
@@ -707,14 +711,16 @@ impl SettingsWindow {
             })
             .unwrap_or_else(|| field_label(&self.id, key));
         let controls = if let (Some(id), Some(item), Some(field)) = (skill, list_item, &binding) {
+            let assigning = self.editing.as_ref() == Some(field);
+            let enabled = value == true || assigning;
             div()
                 .flex()
                 .flex_shrink_0()
                 .items_center()
                 .gap(px(7.))
                 .child(self.macro_button(id, item, cx))
-                .child(self.control(field, &self.class_fields[field], index, false, cx))
-                .child(self.control(key, value, index + 1, locked, cx))
+                .child(self.control(field, &self.class_fields[field], index, !enabled, cx))
+                .child(self.control(key, &Value::Bool(enabled), index + 1, locked, cx))
                 .into_any_element()
         } else if let Some(plugin) = self.block_plugin(key) {
             div()
@@ -1038,7 +1044,7 @@ impl Render for SettingsWindow {
             )
             .child(div().text_xs().text_color(rgb(p.muted)).child(
                 if is_macro {
-                    "Options save automatically. Use Save Macro to apply skill actions."
+                    "Turn on a skill to assign its key. Use Save Macro to apply skill actions."
                 } else if Controller::mod_settings_apply_on_game_start(&self.id) {
                     "Changes save automatically. They apply the next time TERA starts, once every TERA client is closed."
                 } else {
@@ -1084,6 +1090,7 @@ impl Render for SettingsWindow {
                     .flatten()
                     .filter(|(key, value)| {
                         !(is_macro && key.as_str() == "ahkPath")
+                            && !(is_pr && matches!(key.as_str(), "usingVPN" | "pingRenewTimer"))
                             && Section::for_field(key, value) == section
                     })
                     .map(|(key, value)| (key.clone(), value))
@@ -1177,9 +1184,7 @@ impl Render for SettingsWindow {
             } else {
                 list.into_any_element()
             })
-            .when(self.picker_open, |root| {
-                root.child(self.class_menu(class_section, cx))
-            })
+
     }
 }
 
@@ -1213,7 +1218,7 @@ mod tests {
         );
         assert_eq!(
             PR_SETTINGS.iter().map(|p| p.0).collect::<Vec<_>>(),
-            ["enabled", "block", "jaunt", "printPing", "printJitter", "usingVPN",
+            ["enabled", "block", "jaunt", "printPing", "printJitter",
              "fakePing", "bpr", "predictAttack"]
         );
         assert_eq!(
@@ -1221,7 +1226,6 @@ mod tests {
             ["easy_ohs", "lancer_auto_block.enabled", "zerk_auto_block.enabled",
              "lancer_entry_precast.enabled"]
         );
-        assert_eq!(field_label("ping-remover-legacy", "usingVPN"), "Using VPN");
         assert_eq!(field_label("ping-remover-legacy", "maxAcceptedJitter"), "Max Accepted Jitter");
         for (key, expected) in [
             ("block", "Smooth Block"),

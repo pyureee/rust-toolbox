@@ -1036,7 +1036,7 @@ fn reload_and_unload_load_while_logged_in_hydrates_tables_and_preserves_state() 
             "maxPingCacheSize": 10,
             "maxAcceptedJitter": 350,
             "fakePing": false,
-            "usingVPN": true,
+            "usingVPN": false, // Legacy opt-out must no longer select the TCP sampler.
             "pingRenewTimer": 100
         }))
         .unwrap(),
@@ -1197,6 +1197,7 @@ fn reload_and_unload_load_while_logged_in_hydrates_tables_and_preserves_state() 
         .into_iter()
         .map(str::to_owned)
         .collect();
+    let ping_service = services.ping.clone();
     let manager = Manager::new(root, available, deps, runtime.clone(), chat, wall, services);
     manager.load("library", &mut dispatch).unwrap();
     manager.load("ping", &mut dispatch).unwrap();
@@ -1329,6 +1330,17 @@ fn reload_and_unload_load_while_logged_in_hydrates_tables_and_preserves_state() 
     assert!(effects_alt["talents"].get("3001").is_none());
     assert!(effects_alt["skillPolishing"].get("4001").is_none());
     assert!(effects_alt["abnormality"].get("100201").is_none());
+
+    // With no Pinger module, a lost first probe must not stop sampling.
+    send_pkt(&mut dispatch, "S_SPAWN_ME", json!({"gameId":222}));
+    dispatch.emitted_packets.clear();
+    for ms in [1200, 7200] {
+        advance_to(&runtime, &mut dispatch, &time, ms);
+        assert!(emitted_names(&mut dispatch).iter().any(|n| n == "C_REQUEST_GAMESTAT_PING"));
+    }
+    advance_to(&runtime, &mut dispatch, &time, 7356);
+    send_pkt(&mut dispatch, "S_RESPONSE_GAMESTAT_PONG", json!({}));
+    assert_eq!(ping_service.lock().unwrap().as_ref().unwrap().values().0, 156.);
 
     manager.shutdown(&mut dispatch).unwrap();
     runtime.shutdown(&mut dispatch);

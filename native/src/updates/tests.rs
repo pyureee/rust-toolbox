@@ -101,6 +101,7 @@ struct FakeGitHub {
     base: String,
     files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     requests: Arc<Mutex<Vec<String>>>,
+    interrupt: Arc<Mutex<Option<String>>>,
 }
 
 impl FakeGitHub {
@@ -109,6 +110,8 @@ impl FakeGitHub {
         let base = format!("http://{}", listener.local_addr().unwrap());
         let files: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::default();
         let requests: Arc<Mutex<Vec<String>>> = Arc::default();
+        let interrupt = Arc::new(Mutex::new(None));
+        let once = interrupt.clone();
         let (served, seen) = (files.clone(), requests.clone());
         std::thread::spawn(move || {
             for stream in listener.incoming() {
@@ -134,10 +137,16 @@ impl FakeGitHub {
                     "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     body.len()
                 );
-                let _ = stream.write_all(&body);
+                let mut pending = once.lock().unwrap();
+                if pending.as_ref() == Some(&path) {
+                    *pending = None;
+                    let _ = stream.write_all(&body[..body.len() / 2]);
+                } else {
+                    let _ = stream.write_all(&body);
+                }
             }
         });
-        Self { base, files, requests }
+        Self { base, files, requests, interrupt }
     }
 
     fn serve(&self, path: &str, body: impl Into<Vec<u8>>) {
@@ -217,6 +226,42 @@ fn found(github: &FakeGitHub, current: &str) -> Release {
         UpdateCheck::Available(release) => release,
         other => panic!("expected a newer release, got {other:?}"),
     }
+}
+
+#[test]
+fn recovers_from_partial_archive_without_reusing_bad_bytes() {
+    let (private, public) = generate_key().unwrap();
+    let github = FakeGitHub::start();
+    let pkg = package("0.2.0", &[(APP_FILE, "updated")], &private);
+    github.publish("v0.2.0", pkg.path());
+    *github.interrupt.lock().unwrap() = Some(format!("/download/{PACKAGE_ARCHIVE}"));
+    let install = installed_copy();
+    let release = found(&github, "0.1.0");
+    let mut starts = 0;
+    stage::stage_with(install.path(), "0.1.0", &release, &public, &mut |done, _| {
+        if done == 0 { starts += 1; }
+    }).unwrap();
+    assert_eq!(starts, 2);
+    assert_eq!(staged_version(install.path()).as_deref(), Some("0.2.0"));
+}
+
+#[test]
+fn retries_are_bounded_and_permanent_errors_fail_immediately() {
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let mut calls = 0;
+    let result: Result<()> = rt.block_on(retry_transfer(async || {
+        calls += 1;
+        Err(IncompleteTransfer.into())
+    }));
+    assert!(result.is_err());
+    assert_eq!(calls, 3);
+    let mut calls = 0;
+    let result: Result<()> = rt.block_on(retry_transfer(async || {
+        calls += 1;
+        bail!("bad signature")
+    }));
+    assert!(result.is_err());
+    assert_eq!(calls, 1);
 }
 
 #[test]
@@ -426,4 +471,49 @@ fn launcher_lock_is_exclusive() {
     assert!(lock_launcher(root).is_none());
     drop(first);
     assert!(lock_launcher(root).is_some());
+}
+
+#[test]
+fn retries_a_stalled_response_body() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/archive", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        for n in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 1024];
+            assert!(stream.read(&mut request).unwrap() > 0);
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\na").unwrap();
+            if n == 0 {
+                std::thread::sleep(Duration::from_millis(500));
+            } else {
+                stream.write_all(b"b").unwrap();
+            }
+        }
+    });
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .read_timeout(Duration::from_millis(200))
+            .build().unwrap();
+        let mut calls = 0;
+        let bytes = retry_transfer(async || {
+            calls += 1;
+            let response = client.get(&url).send().await?;
+            Ok(response.bytes().await?)
+        }).await.unwrap();
+        assert_eq!(calls, 2);
+        assert_eq!(bytes.as_ref(), b"ab");
+    });
+    server.join().unwrap();
+}
+
+#[test]
+fn release_notes_are_short_plain_text() {
+    let body = "## Changes\n- **Faster** startup\n- Fix [latency](https://example.org)\n## Installation\nDownload the installer";
+    let json = serde_json::json!({"tag_name":"v0.3.0","body":body}).to_string();
+    let UpdateCheck::Available(r) = interpret("0.2.0", &json, "page", &[]).unwrap() else { panic!() };
+    assert_eq!(r.notes, "Faster startup  •  Fix latency");
+    assert!(release_summary("").contains("No summary"));
+    assert!(release_summary(&"界".repeat(500)).chars().count() <= 240);
 }

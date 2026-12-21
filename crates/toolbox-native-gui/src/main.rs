@@ -321,7 +321,7 @@ fn main() {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(700))
                     .await;
-                // A real check and download: wait (up to a minute) for it to finish.
+                // A real release metadata check: wait (up to a minute) for it to finish.
                 for _ in 0..240 {
                     if !review_live_update
                         || !handle.update(cx, |view, _, _| view.update_busy()).unwrap_or(false)
