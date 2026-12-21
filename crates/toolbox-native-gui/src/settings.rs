@@ -219,7 +219,7 @@ fn preview(key: &str, value: &Value) -> String {
         Value::Array(list) => count_label(list.len(), "item", "items"),
         Value::Object(object) => count_label(object.len(), "entry", "entries"),
         Value::Null => "Not set".into(),
-        Value::String(s) if s.is_empty() && key.starts_with("macro.key.") => "Set Key".into(),
+        Value::String(s) if s.is_empty() && key.starts_with("macro.key.") => "Key".into(),
         Value::String(s) if key.starts_with("macro.key.") || key == "macro.toggle" => s
             .split('+')
             .map(|part| match part.to_ascii_lowercase().as_str() {
@@ -714,7 +714,15 @@ impl SettingsWindow {
                 .min_w(px(if compact { 78. } else { 92. }))
                 .flex_shrink_0()
                 .justify_between()
-                .child(div().text_sm().child(if on { "On" } else { "Off" }))
+                .child(div().text_sm().child(if key.starts_with("macro.repeat.") {
+                    "Repeater"
+                } else if key.starts_with("macro.active.") {
+                    "Macro"
+                } else if on {
+                    "On"
+                } else {
+                    "Off"
+                }))
                 .child(
                     div()
                         .w(px(35.))
@@ -787,8 +795,8 @@ impl SettingsWindow {
                 .items_center()
                 .gap(px(7.))
                 .child(self.macro_button(id, item, cx))
-                .child(self.control(field, &self.class_fields[field], index, !enabled, cx))
-                .child(self.control(key, &Value::Bool(enabled), index + 1, locked, cx))
+                .child(self.control(key, &Value::Bool(enabled), index, locked, cx))
+                .child(self.control(field, &self.class_fields[field], index + 1, !enabled, cx))
                 .into_any_element()
         } else if let Some(plugin) = self.block_plugin(key) {
             div()
@@ -1364,7 +1372,7 @@ mod tests {
         );
         assert_eq!(preview("macro.key.1", &json!("shift+q")), "Shift+Q");
         assert_eq!(preview("macro.key.1", &json!("left-click")), "LMB");
-        assert_eq!(preview("macro.key.1", &json!("")), "Set Key");
+        assert_eq!(preview("macro.key.1", &json!("")), "Key");
         assert_eq!(
             field_label("macro-maker", "macro.toggle"),
             "Repeater Toggle Key"

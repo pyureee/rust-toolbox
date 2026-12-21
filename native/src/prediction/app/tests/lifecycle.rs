@@ -1849,3 +1849,560 @@ fn gunner_abnormalities_passivity_gating_level_conflict_and_cooldown_cdr_and_typ
     );
     g.close(&mut r.dispatch).unwrap();
 }
+
+fn settle(r: &mut Rig, elapsed: u64) {
+    for _ in 0..16 {
+        r.advance(elapsed);
+    }
+}
+
+#[test]
+fn gunner_pb_fast_cancel_double_forward_does_not_triple_cast_via_needs_end4() {
+    let Some((mut r, g)) = gunner() else { return; };
+    r.packet(
+        "S_ITEMLIST",
+        json!({
+            "gameId": 111,
+            "container": 14,
+            "pocket": 0,
+            "first": true,
+            "more": false,
+            "size": 1,
+            "money": 0,
+            "items": [{"id": 1, "slot": 1, "dbid": 10, "hasEtching": false, "crystals": [], "passivitySet": 0, "passivitySets": []}]
+        }),
+        false,
+    );
+    *r.records.lock().unwrap() = json!({
+        "abnormality": {
+            "10152000": {"id": 10152000, "kind": 10152000, "level": 1, "time": "2000", "infinity": false, "bySkillCategory": [], "AbnormalityEffect": []},
+            "10152001": {"id": 10152001, "kind": 10152001, "level": 1, "time": "2000", "infinity": false, "bySkillCategory": [], "AbnormalityEffect": [{"type": "261", "method": "2", "value": "91004"}]}
+        }
+    });
+    r.dispatch.emitted_packets.clear();
+
+    // Gunner aspd is 100/100 = 1.0: pendingStartTime (200) opens at 200ms, fast_pb (300)+10 fires at 310ms.
+    // 1. Cast PB #1 (40801 forward).
+    assert!(r
+        .packet(
+            "C_START_SKILL",
+            json!({"skill": 40801, "loc": {"x": 1, "y": 2, "z": 3}, "dest": {"x": 0, "y": 0, "z": 0}, "w": 1, "moving": false, "continue": false}),
+            false,
+        )
+        .is_none());
+    settle(&mut r, 20);
+    assert_eq!(r.host.kernel.core.action_snap().last_stage_skill, 40801);
+
+    // 2. Fast-cancel PB #1 into Skill A (51010 Arcane Barrage, type 24 pendingType 1, pending=0)
+    //    before fast_pb applies 10152000/10152001 at 20 + 310 = 330ms.
+    settle(&mut r, 230);
+    assert!(r
+        .packet(
+            "C_START_SKILL",
+            json!({"skill": 51010, "loc": {"x": 1, "y": 2, "z": 3}, "dest": {"x": 0, "y": 0, "z": 0}, "w": 1, "moving": false, "continue": false}),
+            false,
+        )
+        .is_none());
+    settle(&mut r, 260);
+    assert_eq!(r.host.kernel.core.action_snap().last_stage_skill, 51010);
+    assert!(
+        !r.host.kernel.effects.has_abnormality(10152000, false),
+        "fast-cancelling PB #1 before fast_pb timer must keep 10152000 absent"
+    );
+
+    // 3. Cast PB #2 (40801) from Skill A -> chains into 40830 (2nd forward PB).
+    settle(&mut r, 280);
+    assert!(r
+        .packet(
+            "C_START_SKILL",
+            json!({"skill": 40801, "loc": {"x": 1, "y": 2, "z": 3}, "dest": {"x": 0, "y": 0, "z": 0}, "w": 1, "moving": false, "continue": false}),
+            false,
+        )
+        .is_none());
+    settle(&mut r, 310);
+    assert_eq!(r.host.kernel.core.action_snap().last_stage_skill, 40830);
+
+    // 4. Fast-cancel PB #2 (40830) into Skill B (51010) before server confirms 40830.
+    settle(&mut r, 520);
+    assert!(r
+        .packet(
+            "C_START_SKILL",
+            json!({"skill": 51010, "loc": {"x": 1, "y": 2, "z": 3}, "dest": {"x": 0, "y": 0, "z": 0}, "w": 1, "moving": false, "continue": false}),
+            false,
+        )
+        .is_none());
+    settle(&mut r, 550);
+    assert_eq!(r.host.kernel.core.action_snap().last_stage_skill, 51010);
+    r.dispatch.emitted_packets.clear();
+
+    // 5. Server confirms PB #2 (S_ACTION_END(51010, type 4) + S_ACTION_STAGE(40830, stage 0)).
+    //    Legacy needs_end4 replay used to interrupt 51010 and cast a 3rd forward 40830 here.
+    assert!(r
+        .packet(
+            "S_ACTION_END",
+            json!({"gameId": 111, "skill": {"id": 51010, "type": 1}, "type": 4, "id": 9001, "loc": {"x": 1, "y": 2, "z": 3}, "w": 1}),
+            false,
+        )
+        .is_none());
+    assert!(r
+        .packet(
+            "S_ACTION_STAGE",
+            json!({"gameId": 111, "skill": {"id": 40830, "type": 1}, "stage": 0, "speed": 1, "id": 9002, "loc": {"x": 1, "y": 2, "z": 3}, "w": 1}),
+            false,
+        )
+        .is_none());
+    let emitted = take(&mut r);
+    assert!(
+        !emitted
+            .iter()
+            .any(|(n, p)| n == "S_ACTION_STAGE" && id(&p["skill"]) == 40830),
+        "Gunner server S_ACTION_STAGE(40830) after end type 4 must not replay a 3rd PB: {emitted:?}"
+    );
+    assert!(
+        !emitted
+            .iter()
+            .any(|(n, p)| n == "S_ACTION_END" && id(&p["skill"]) == 51010),
+        "Gunner server S_ACTION_STAGE(40830) must not cancel active Skill B: {emitted:?}"
+    );
+    assert_eq!(r.host.kernel.core.action_snap().last_stage_skill, 51010);
+    g.close(&mut r.dispatch).unwrap();
+}
+
+#[test]
+fn gunner_pb_type261_string_category_fires_on_local_and_server_expiry_not_early_end() {
+    let Some((mut r, g)) = gunner() else { return; };
+    r.packet(
+        "S_ITEMLIST",
+        json!({
+            "gameId": 111,
+            "container": 14,
+            "pocket": 0,
+            "first": true,
+            "more": false,
+            "size": 1,
+            "money": 0,
+            "items": [{"id": 1, "slot": 1, "dbid": 10, "hasEtching": false, "crystals": [], "passivitySet": 0, "passivitySets": []}]
+        }),
+        false,
+    );
+    r.packet(
+        "S_SKILL_LIST",
+        json!({"skills": [{"id": 40800, "active": true}]}),
+        false,
+    );
+    // Live datacenter XML stores AbnormalityEffect.value (and sometimes type/method/time) as strings.
+    *r.records.lock().unwrap() = json!({
+        "abnormality": {
+            "10152000": {"id": 10152000, "kind": 10152000, "level": 1, "time": "2000", "infinity": false, "bySkillCategory": [], "AbnormalityEffect": []},
+            "10152001": {"id": 10152001, "kind": 10152001, "level": 1, "time": "2000", "infinity": false, "bySkillCategory": [], "AbnormalityEffect": [{"type": "261", "method": "2", "value": "91004"}]}
+        }
+    });
+    r.dispatch.emitted_packets.clear();
+
+    // A. Locally started 10152001 expiring naturally triggers 15000ms PB cooldown across all linked variants.
+    r.packet(
+        "S_ACTION_STAGE",
+        json!({"gameId": 111, "skill": 40801, "stage": 0, "speed": 1, "id": 31, "loc": {"x": 1, "y": 2, "z": 3}}),
+        true,
+    );
+    settle(&mut r, 315); // fast_pb delay (300 / 1.0) + 10ms -> 10152000 & 10152001 apply locally
+    assert!(r.host.kernel.effects.has_abnormality(10152000, false));
+    assert!(r.host.kernel.effects.has_abnormality(10152001, false));
+    // Confirm 10152001 from server so reconcile(false) keeps it alive until natural 2000ms expiry.
+    r.packet(
+        "S_ABNORMALITY_BEGIN",
+        json!({"target": 111, "source": 111, "id": 10152001, "duration": 2000, "stacks": 1}),
+        false,
+    );
+    r.dispatch.emitted_packets.clear();
+    settle(&mut r, 2320); // 10152001 expires naturally after 2000ms
+    let emitted = take(&mut r);
+    let cd_skills: Vec<(u32, i64)> = emitted
+        .iter()
+        .filter(|(n, _)| n == "S_START_COOLTIME_SKILL")
+        .map(|(_, p)| (id(&p["skill"]), p["cooldown"].as_i64().unwrap()))
+        .collect();
+    assert_eq!(
+        cd_skills,
+        vec![
+            (40800, 15000),
+            (40801, 15000),
+            (40802, 15000),
+            (40803, 15000),
+            (40830, 15000),
+            (40804, 15000),
+        ],
+        "string value \"91004\" on 10152001 must trigger PB cooldown on natural expiry"
+    );
+    // Subsequent PB cast must be rejected while cooldown is active.
+    r.packet(
+        "S_ACTION_END",
+        json!({"gameId": 111, "skill": 40801, "type": 0, "id": 31, "loc": {"x": 1, "y": 2, "z": 3}}),
+        true,
+    );
+    r.dispatch.emitted_packets.clear();
+    assert!(r
+        .packet(
+            "C_START_SKILL",
+            json!({"skill": 40801, "loc": {"x": 1, "y": 2, "z": 3}, "dest": {"x": 0, "y": 0, "z": 0}, "w": 1, "moving": false, "continue": false}),
+            false,
+        )
+        .is_none());
+    settle(&mut r, 2350);
+    let blocked = take(&mut r);
+    assert!(
+        blocked.iter().any(|(n, _)| n == "S_CANNOT_START_SKILL"),
+        "PB cast after 10152001 expiry must be blocked: {blocked:?}"
+    );
+    assert!(
+        !blocked.iter().any(|(n, _)| n == "S_ACTION_STAGE"),
+        "PB cast after 10152001 expiry must not start an action stage: {blocked:?}"
+    );
+
+    // Clear cooldown for sub-case B.
+    settle(&mut r, 2600);
+    r.packet(
+        "S_DECREASE_COOLTIME_SKILL",
+        json!({"skill": 40800, "cooldown": 0}),
+        false,
+    );
+    r.packet(
+        "S_DECREASE_COOLTIME_SKILL",
+        json!({"skill": 40801, "cooldown": 0}),
+        false,
+    );
+    r.dispatch.emitted_packets.clear();
+
+    // B. Early S_ACTION_END removal must NOT trigger type 261 cooldown AND must NOT resurrect 10152000/10152001.
+    r.packet(
+        "S_ABNORMALITY_BEGIN",
+        json!({"target": 111, "source": 111, "id": 10152000, "duration": 2000, "stacks": 1}),
+        false,
+    );
+    r.packet(
+        "S_ABNORMALITY_BEGIN",
+        json!({"target": 111, "source": 111, "id": 10152001, "duration": 2000, "stacks": 1}),
+        false,
+    );
+    settle(&mut r, 2700);
+    r.dispatch.emitted_packets.clear();
+    r.packet(
+        "S_ACTION_END",
+        json!({"gameId": 111, "skill": 40801, "type": 4, "id": 31, "loc": {"x": 1, "y": 2, "z": 3}}),
+        true,
+    );
+    settle(&mut r, 2705);
+    let early = take(&mut r);
+    assert!(
+        !early.iter().any(|(n, _)| n == "S_START_COOLTIME_SKILL"),
+        "early S_ACTION_END removal of 10152001 must not trigger type 261 cooldown: {early:?}"
+    );
+    assert!(!r.host.kernel.effects.has_abnormality(10152000, false));
+    assert!(!r.host.kernel.effects.has_abnormality(10152001, false));
+    // Advance well past packet_buffer(100) (= 260ms): Asura skips reconcile(true) on S_ACTION_END.
+    settle(&mut r, 3100);
+    let after_buf = take(&mut r);
+    assert!(
+        !after_buf.iter().any(|(n, p)| n == "S_ABNORMALITY_BEGIN"
+            && [10152000, 10152001].contains(&id(&p["id"]))),
+        "Gunner S_ACTION_END must not resurrect 10152000/10152001 via reconcile(true): {after_buf:?}"
+    );
+    assert!(!r.host.kernel.effects.has_abnormality(10152000, false));
+    assert!(!r.host.kernel.effects.has_abnormality(10152001, false));
+
+    // C. Server-started 10152001 (duration reduced by ping+jitter = 1940ms) MUST still fire type 261 on natural expiry.
+    settle(&mut r, 3200);
+    r.packet(
+        "S_ABNORMALITY_BEGIN",
+        json!({"target": 111, "source": 111, "id": 10152001, "duration": 2000, "stacks": 1}),
+        false,
+    );
+    r.dispatch.emitted_packets.clear();
+    settle(&mut r, 3200 + 1945);
+    let srv_exp = take(&mut r);
+    assert!(
+        srv_exp
+            .iter()
+            .any(|(n, p)| n == "S_START_COOLTIME_SKILL" && id(&p["skill"]) == 40800),
+        "server-started 10152001 expiring after ping+jitter-adjusted duration must trigger PB cooldown: {srv_exp:?}"
+    );
+
+    // D. If server S_START_COOLTIME_SKILL(40800) already arrived before 10152001 expires,
+    //    type 261 must not overwrite and subsequently wipe it via finish_reset (even if S_SKILL_LIST holds 40801).
+    settle(&mut r, 6000);
+    r.packet(
+        "S_SKILL_LIST",
+        json!({"skills": [{"id": 40801, "active": true}]}),
+        false,
+    );
+    r.packet(
+        "S_ABNORMALITY_BEGIN",
+        json!({"target": 111, "source": 111, "id": 10152001, "duration": 2000, "stacks": 1}),
+        false,
+    );
+    settle(&mut r, 7500);
+    r.packet(
+        "S_START_COOLTIME_SKILL",
+        json!({"skill": 40800, "cooldown": 15000}),
+        false,
+    );
+    r.dispatch.emitted_packets.clear();
+    settle(&mut r, 6000 + 1945);
+    let already_cd = take(&mut r);
+    assert!(
+        !already_cd.iter().any(|(n, _)| n == "S_START_COOLTIME_SKILL"),
+        "type 261 must skip when linked 40800 is already on cooldown: {already_cd:?}"
+    );
+    settle(&mut r, 6000 + 2200); // past packet_buffer(0)
+    assert!(
+        r.host.kernel.core.is_on_cooldown(40800, None).unwrap(),
+        "existing server 40800 cooldown must stay intact"
+    );
+    g.close(&mut r.dispatch).unwrap();
+}
+
+#[test]
+fn gunner_pb_stale_reconcile_from_first_cast_does_not_kill_second_cast_buffs() {
+    let Some((mut r, g)) = gunner() else { return; };
+    *r.records.lock().unwrap() = json!({
+        "abnormality": {
+            "10152000": {"id": 10152000, "kind": 10152000, "level": 1, "time": "2000", "infinity": false, "bySkillCategory": [], "AbnormalityEffect": []},
+            "10152001": {"id": 10152001, "kind": 10152001, "level": 1, "time": "2000", "infinity": false, "bySkillCategory": [], "AbnormalityEffect": [{"type": "261", "method": "2", "value": "91004"}]}
+        }
+    });
+
+    // Scenario 1: PB #1 applies 10152000/10152001 locally at 310ms (arming reconcile(false) at 310 + 260 = 570ms),
+    // gets cancelled at 320ms, and PB #2 (40830) starts at 330ms (arming PB #2 buffs at 640ms).
+    r.packet(
+        "S_ACTION_STAGE",
+        json!({"gameId": 111, "skill": 40801, "stage": 0, "speed": 1, "id": 41, "loc": {"x": 1, "y": 2, "z": 3}}),
+        true,
+    );
+    settle(&mut r, 315);
+    assert!(r.host.kernel.effects.has_abnormality(10152000, false));
+    assert!(r.host.kernel.effects.has_abnormality(10152001, false));
+
+    settle(&mut r, 320);
+    r.packet(
+        "S_ACTION_END",
+        json!({"gameId": 111, "skill": 40801, "type": 4, "id": 41, "loc": {"x": 1, "y": 2, "z": 3}}),
+        true,
+    );
+    settle(&mut r, 325);
+    assert!(!r.host.kernel.effects.has_abnormality(10152000, false));
+    assert!(!r.host.kernel.effects.has_abnormality(10152001, false));
+
+    settle(&mut r, 330);
+    r.packet(
+        "S_ACTION_STAGE",
+        json!({"gameId": 111, "skill": 40830, "stage": 0, "speed": 1, "id": 42, "loc": {"x": 1, "y": 2, "z": 3}}),
+        true,
+    );
+    r.dispatch.emitted_packets.clear();
+
+    // Advance past PB #1's stale reconcile deadline (575ms) while PB #2's timers are still pending (640ms).
+    settle(&mut r, 585);
+    let mid = take(&mut r);
+    assert!(
+        !mid.iter().any(|(n, p)| n == "S_ABNORMALITY_END"
+            && [10152000, 10152001].contains(&id(&p["id"]))),
+        "PB #1 stale reconcile must not emit S_ABNORMALITY_END or cancel PB #2 pending timers: {mid:?}"
+    );
+    // Advance to PB #2's apply time (640ms) -> PB #2 buffs must fire intact!
+    settle(&mut r, 645);
+    assert!(
+        r.host.kernel.effects.has_abnormality(10152000, false),
+        "PB #2's 10152000 timer must survive PB #1's stale reconcile"
+    );
+    assert!(
+        r.host.kernel.effects.has_abnormality(10152001, false),
+        "PB #2's 10152001 timer must survive PB #1's stale reconcile"
+    );
+
+    // Scenario 2: PB #2's buffs ALREADY started (at fast pb=210ms -> 210 + 10 = 220ms)
+    // before PB #1's stale reconcile fires (+260ms).
+    settle(&mut r, 3000);
+    r.host
+        .kernel
+        .commands
+        .execute(&mut r.dispatch, &["pb".into(), "210".into()])
+        .unwrap();
+    r.packet(
+        "S_ACTION_STAGE",
+        json!({"gameId": 111, "skill": 40801, "stage": 0, "speed": 1, "id": 43, "loc": {"x": 1, "y": 2, "z": 3}}),
+        true,
+    );
+    settle(&mut r, 3225); // PB #1 applies at 3220 -> reconcile(false) at 3485
+    assert!(r.host.kernel.effects.has_abnormality(10152000, false));
+    settle(&mut r, 3230);
+    r.packet(
+        "S_ACTION_END",
+        json!({"gameId": 111, "skill": 40801, "type": 4, "id": 43, "loc": {"x": 1, "y": 2, "z": 3}}),
+        true,
+    );
+    settle(&mut r, 3235);
+    r.packet(
+        "S_ACTION_STAGE",
+        json!({"gameId": 111, "skill": 40830, "stage": 0, "speed": 1, "id": 44, "loc": {"x": 1, "y": 2, "z": 3}}),
+        true,
+    );
+    settle(&mut r, 3460); // PB #2 applies at 3455 (< 3485!)
+    assert!(r.host.kernel.effects.has_abnormality(10152000, false));
+    assert!(r.host.kernel.effects.has_abnormality(10152001, false));
+    r.dispatch.emitted_packets.clear();
+    settle(&mut r, 3500); // PB #1's stale reconcile fires at 3485
+    assert!(
+        r.host.kernel.effects.has_abnormality(10152000, false),
+        "PB #1's stale reconcile must not end PB #2's active 10152000"
+    );
+    assert!(
+        r.host.kernel.effects.has_abnormality(10152001, false),
+        "PB #1's stale reconcile must not end PB #2's active 10152001"
+    );
+    g.close(&mut r.dispatch).unwrap();
+}
+
+#[test]
+fn gunner_server_change_skill_cooldown_40800_blocks_40801_and_40830_without_cross_blocking_71131() {
+    let Some((mut r, g)) = gunner() else { return; };
+    r.packet(
+        "S_ITEMLIST",
+        json!({
+            "gameId": 111,
+            "container": 14,
+            "pocket": 0,
+            "first": true,
+            "more": false,
+            "size": 1,
+            "money": 0,
+            "items": [{"id": 1, "slot": 1, "dbid": 10, "hasEtching": false, "crystals": [], "passivitySet": 0, "passivitySets": []}]
+        }),
+        false,
+    );
+    r.dispatch.emitted_packets.clear();
+
+    // Server puts change-skill 40800 on cooldown (populates cooldown_fast[40800] & [4], not 40801/40830).
+    r.packet(
+        "S_START_COOLTIME_SKILL",
+        json!({"skill": 40800, "cooldown": 15000}),
+        false,
+    );
+    r.dispatch.emitted_packets.clear();
+
+    // 1. Standalone C_START_SKILL(40801) must be rejected with S_CANNOT_START_SKILL.
+    assert!(r
+        .packet(
+            "C_START_SKILL",
+            json!({"skill": 40801, "loc": {"x": 1, "y": 2, "z": 3}, "dest": {"x": 0, "y": 0, "z": 0}, "w": 1, "moving": false, "continue": false}),
+            false,
+        )
+        .is_none());
+    settle(&mut r, 25);
+    let standalone = take(&mut r);
+    assert!(
+        standalone.iter().any(|(n, _)| n == "S_CANNOT_START_SKILL"),
+        "40800 server cooldown must block standalone 40801: {standalone:?}"
+    );
+    assert!(
+        !standalone.iter().any(|(n, _)| n == "S_ACTION_STAGE"),
+        "40800 server cooldown must not animate 40801: {standalone:?}"
+    );
+
+    // 2. Chained C_START_SKILL(40801 -> 40830) out of 51010 must also be rejected
+    //    (advance past bugfix's S_CANNOT_START_SKILL dedupe window of packet_buffer(0)=160ms).
+    settle(&mut r, 250);
+    r.packet(
+        "S_ACTION_STAGE",
+        json!({"gameId": 111, "skill": 51010, "stage": 0, "speed": 1, "id": 51, "loc": {"x": 1, "y": 2, "z": 3}}),
+        true,
+    );
+    r.dispatch.emitted_packets.clear();
+    assert!(r
+        .packet(
+            "C_START_SKILL",
+            json!({"skill": 40801, "loc": {"x": 1, "y": 2, "z": 3}, "dest": {"x": 0, "y": 0, "z": 0}, "w": 1, "moving": false, "continue": false}),
+            false,
+        )
+        .is_none());
+    settle(&mut r, 280);
+    let chained = take(&mut r);
+    assert!(
+        chained.iter().any(|(n, _)| n == "S_CANNOT_START_SKILL"),
+        "40800 server cooldown must block chained 40830: {chained:?}"
+    );
+    assert!(
+        !chained
+            .iter()
+            .any(|(n, p)| n == "S_ACTION_STAGE" && id(&p["skill"]) == 40830),
+        "40800 server cooldown must not animate 40830: {chained:?}"
+    );
+
+    // 3. Clearing 40800 cooldown allows PB again.
+    r.packet(
+        "S_ACTION_END",
+        json!({"gameId": 111, "skill": 51010, "type": 0, "id": 51, "loc": {"x": 1, "y": 2, "z": 3}}),
+        true,
+    );
+    r.packet(
+        "S_DECREASE_COOLTIME_SKILL",
+        json!({"skill": 40800, "cooldown": 0}),
+        false,
+    );
+    r.dispatch.emitted_packets.clear();
+    assert!(r
+        .packet(
+            "C_START_SKILL",
+            json!({"skill": 40801, "loc": {"x": 1, "y": 2, "z": 3}, "dest": {"x": 0, "y": 0, "z": 0}, "w": 1, "moving": false, "continue": false}),
+            false,
+        )
+        .is_none());
+    settle(&mut r, 315);
+    let cleared = take(&mut r);
+    assert!(
+        cleared
+            .iter()
+            .any(|(n, p)| n == "S_ACTION_STAGE" && id(&p["skill"]) == 40801),
+        "PB 40801 must work again once 40800 cooldown is cleared: {cleared:?}"
+    );
+
+    // 4. Separate change-skill owners in the same family stay isolated:
+    //    Burst Fire (71100) cooldown blocks 71101, but must NOT block Mod Burst Fire (71131 -> owner 71130).
+    r.packet(
+        "S_START_COOLTIME_SKILL",
+        json!({"skill": 71100, "cooldown": 12000}),
+        false,
+    );
+    let bf_res = r
+        .host
+        .evaluate(|e| {
+            e.can_cast_plan(
+                &crate::prediction::skills::resolve::Plan::new(71101).flag("noAction", true),
+                crate::prediction::skills::evaluate::Request {
+                    by_grant: false,
+                    press: None,
+                    original: Some(71101),
+                },
+            )
+        })
+        .unwrap();
+    assert_eq!(bf_res, Some(-12), "71100 cooldown must block 71101");
+    let mod_bf_res = r
+        .host
+        .evaluate(|e| {
+            e.can_cast_plan(
+                &crate::prediction::skills::resolve::Plan::new(71131).flag("noAction", true),
+                crate::prediction::skills::evaluate::Request {
+                    by_grant: false,
+                    press: None,
+                    original: Some(71131),
+                },
+            )
+        })
+        .unwrap();
+    assert_ne!(
+        mod_bf_res,
+        Some(-12),
+        "71100 cooldown must not cross-block Mod Burst Fire 71131 (owner 71130)"
+    );
+    g.close(&mut r.dispatch).unwrap();
+}

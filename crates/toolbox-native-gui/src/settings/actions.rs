@@ -3,12 +3,12 @@ use serde_json::json;
 
 const CONDITIONS: [&str; 2] = ["enableIfAbnormality", "disableIfAbnormality"];
 const INPUTS: [(&str, &str, &str); 6] = [
-    ("key", "Key", "e.g. F2"),
+    ("key", "Triggered Key on Action", "e.g. F2"),
     ("skillSubId", "Skill Sub-ID", "(optional)"),
-    ("duration", "Duration (ms)", "500"),
-    ("interval", "Interval (ms)", "20"),
-    ("delay", "Delay (ms)", "0"),
-    ("abnormalityId", "Abnormality ID", "Enter ID"),
+    ("duration", "Duration of Key Repeats (ms)", "500"),
+    ("interval", "Interval of Key Repeats (ms)", "20"),
+    ("delay", "Delay before Action Starts (ms)", "0"),
+    ("abnormalityId", "Buff ID", "Enter ID"),
 ];
 
 pub(super) struct Editor {
@@ -296,7 +296,9 @@ impl SettingsWindow {
 
     fn macro_input(&self, e: &Editor, idx: usize, cx: &App) -> impl IntoElement {
         let p = self.colors;
-        let disabled = (!e.repeat && matches!(idx, 2 | 3)) || (idx == 5 && e.condition.is_none());
+        let disabled = (idx == 1 && e.press)
+            || (!e.repeat && matches!(idx, 2 | 3))
+            || (idx == 5 && e.condition.is_none());
         let off = self.class_fields[format!("macro.active.{}", e.skill)] == false;
         let mut field = div()
             .min_w_0()
@@ -325,16 +327,36 @@ impl SettingsWindow {
             .flex_1()
             .min_w_0()
             .flex()
-            .when(idx != 5, |d| d.flex_col().gap(px(1.)))
+            // Long labels wrap; keep the fields of one row aligned at the bottom.
+            .when(idx != 5, |d| d.flex_col().justify_between().gap(px(1.)))
             .when(idx == 5, |d| d.items_center().gap_2())
             .when(disabled, |d| d.opacity(0.38))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(p.muted))
-                    .child(INPUTS[idx].1),
-            )
+            .child(self.field_label(INPUTS[idx].1))
             .child(field)
+    }
+
+    fn field_label(&self, text: &'static str) -> impl IntoElement {
+        div()
+            .flex_shrink_0()
+            .text_xs()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(rgb(self.colors.ink))
+            .child(text)
+    }
+
+    fn labeled_choice(
+        &self,
+        label: &'static str,
+        choice: impl IntoElement,
+    ) -> impl IntoElement {
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(1.))
+            .child(self.field_label(label))
+            .child(div().flex().child(choice))
     }
 
     pub(super) fn action_panel(
@@ -349,17 +371,9 @@ impl SettingsWindow {
         let header = div()
             .flex()
             .items_center()
-            .justify_between()
             .pt_1()
             .border_t_1()
             .border_color(p.line())
-            .child(
-                div()
-                    .text_size(px(14.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(p.ink))
-                    .child("Macro Settings"),
-            )
             .child(self.control(&active, &self.class_fields[&active], index, false, cx));
         let mut panel = div().relative().flex().flex_col().gap(px(4.));
         let actions = &self.class_fields[format!("macro.actions.{}", editor.skill)];
@@ -442,17 +456,23 @@ impl SettingsWindow {
                 div()
                     .flex()
                     .gap_2()
-                    .child(self.choice(
-                        "trigger",
-                        ["onPress", "onCast"],
-                        Some(usize::from(!editor.press)),
-                        cx,
+                    .child(self.labeled_choice(
+                        "Run Macro:",
+                        self.choice(
+                            "trigger",
+                            ["onPress", "onCast"],
+                            Some(usize::from(!editor.press)),
+                            cx,
+                        ),
                     ))
-                    .child(self.choice(
-                        "kind",
-                        ["keyRepeat", "keyTap"],
-                        Some(usize::from(!editor.repeat)),
-                        cx,
+                    .child(self.labeled_choice(
+                        "Action",
+                        self.choice(
+                            "kind",
+                            ["keyRepeat", "keyTap"],
+                            Some(usize::from(!editor.repeat)),
+                            cx,
+                        ),
                     )),
             )
             .child(
@@ -472,18 +492,28 @@ impl SettingsWindow {
             )
             .child(div().flex().child(self.choice(
                 "condition",
-                ["Enable if Abnormality", "Disable if Abnormality"],
+                ["Enable if Buff Active", "Disable if Buff Active"],
                 editor.condition,
                 cx,
             )))
             .child(div().flex().child(self.macro_input(editor, 5, cx)))
             .child(
+                // Only a repeating action can be stopped by the next cast.
                 div()
+                    .relative()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().text_sm().child("Stop on Next Cast"))
-                    .child(self.choice("stop", ["On", "Off"], Some(usize::from(!editor.stop)), cx)),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(self.field_label("Stop keyRepeat after casting a skill")),
+                    )
+                    .child(self.choice("stop", ["On", "Off"], Some(usize::from(!editor.stop)), cx))
+                    .when(!editor.repeat, |d| {
+                        d.opacity(0.38).child(div().absolute().inset_0().occlude())
+                    }),
             )
             .when(off, |d| {
                 d.opacity(0.38).child(div().absolute().inset_0().occlude())

@@ -1,5 +1,5 @@
 //! Local abnormality prediction, server reconciliation and attack-speed/category effects.
-use super::host::{flat_u64, id, number as n, options, Host};
+use super::host::{flat_u64, id, number as n, numeric_u32, options, Host};
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use std::{
@@ -138,7 +138,7 @@ impl Abnormalities {
                         let forced = effect.forced;
                         let also_applied =
                             begins.is_some_and(|arr| arr.iter().any(|apply| apply.id == id));
-                        if raw_delay == 0. && !also_applied {
+                        if host.kernel.library.job() != 9 && raw_delay == 0. && !also_applied {
                             state.state.lock().unwrap().stage_consumes.insert(
                                 id,
                                 StageConsume {
@@ -353,7 +353,7 @@ impl Abnormalities {
                         let no_timer = effect.no_timer;
                         let timer_state = state.clone();
                         let timer = host.timer(delay, move |host, dispatch| {
-                            if !forced {
+                            if !forced && host.kernel.library.job() != 9 {
                                 timer_state.reconcile(host, id, true)?;
                             }
                             timer_state.end(host, dispatch, id)
@@ -383,7 +383,7 @@ impl Abnormalities {
                     let id = id(&event["id"]);
                     let abnormality = host.kernel.effects.abnormality_entry(id, false);
                     let now = host.now() as f64;
-                    if abnormality.is_none() {
+                    if abnormality.is_none() && host.kernel.library.job() != 9 {
                         let pending_consume =
                             state.state.lock().unwrap().stage_consumes.get(&id).copied();
                         if let Some(consume) = pending_consume.filter(|c| now < c.until) {
@@ -645,12 +645,14 @@ impl Abnormalities {
     fn reconcile(self: &Arc<Self>, host: &Host, id: u32, removed: bool) -> Result<()> {
         let server = host.kernel.effects.abnormality_entry(id, true);
         let local = host.kernel.effects.abnormality_entry(id, false);
+        let started_at = host.now() as f64;
         let state = self.clone();
         host.timer(host.kernel.packet_buffer(100.),move|host,dispatch|{
             let next_server=host.kernel.effects.abnormality_entry(id,true);let next_local=host.kernel.effects.abnormality_entry(id,false);
             let server_changed=match(server,next_server){(None,Some(_))=>true,(Some(old),Some(new))=>new.time>old.time,_=>false};
             if !removed && server_changed || removed && server.is_some() && next_server.is_none() || removed && server.is_none() && next_server.is_none(){return Ok(());}
             if !removed && local.is_some() && next_local.is_none(){return Ok(());}
+            if host.kernel.library.job() == 9 && !removed && !next_local.is_some_and(|a| a.time <= started_at) {return Ok(());}
             if !removed{
                 state.cancel(host,id);state.state.lock().unwrap().begins.remove(&id);
                 state.send_reconciled(host,dispatch,"S_ABNORMALITY_END",id,&json!({"target":host.kernel.library.game_id(),"id":id}))?;return Ok(());
@@ -891,8 +893,8 @@ pub fn install_effects(
                         .unwrap_or(1.)
                 };
                 for effect in data["AbnormalityEffect"].as_array().into_iter().flatten() {
-                    let kind = id(&effect["type"]);
-                    let method = id(&effect["method"]);
+                    let kind = numeric_u32(&effect["type"]).unwrap_or(0);
+                    let method = numeric_u32(&effect["method"]).unwrap_or(0);
                     let job = host.kernel.library.job();
                     if kind == 210 && ![0, 9].contains(&job) {
                         continue;

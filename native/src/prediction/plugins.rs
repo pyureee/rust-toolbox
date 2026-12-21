@@ -1,6 +1,6 @@
 //! Compiled packet plugins. Construction remains separate from whole-mod
 //! registration until the emulation actor and class plugins are complete.
-use super::host::{apply_distance, distance, id, number as n, options, Host};
+use super::host::{apply_distance, distance, id, number as n, numeric_u32, options, Host};
 use anyhow::Result;
 use serde_json::{json, Value};
 use std::{
@@ -1254,7 +1254,9 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .any(|e| id(&e["type"]) == 261 && id(&e["method"]) == 2);
+                .any(|e| {
+                    numeric_u32(&e["type"]) == Some(261) && numeric_u32(&e["method"]) == Some(2)
+                });
             if !has_type_261_m2 {
                 return Ok(None);
             }
@@ -1262,7 +1264,17 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
                 return Ok(None);
             };
             let elapsed = host.now() as f64 - active.time;
-            if elapsed + 5. < n(&data["time"]) {
+            let raw_dur = n(&data["time"]);
+            let expected = if !active.fake
+                && active.duration.is_finite()
+                && active.duration >= 0.
+                && active.duration < raw_dur
+            {
+                active.duration
+            } else {
+                raw_dur
+            };
+            if elapsed + 5. < expected {
                 return Ok(None);
             }
             let skills = host.kernel.core.skill_list_shared();
@@ -1273,29 +1285,39 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
                 .filter_map(|(k, _)| k.parse::<u32>().ok())
                 .collect();
             for effect in data["AbnormalityEffect"].as_array().into_iter().flatten() {
-                if id(&effect["type"]) != 261 {
+                if numeric_u32(&effect["type"]) != Some(261) {
                     continue;
                 }
-                let target_category = id(&effect["value"]);
+                let Some(target_category) = numeric_u32(&effect["value"]) else {
+                    continue;
+                };
                 for &skill_id in &numeric_skills {
-                    if host.kernel.core.is_on_cooldown(skill_id, None)? {
-                        continue;
-                    }
-                    if host
+                    if !host
                         .kernel
                         .tables
                         .typed(skill_id)
                         .is_some_and(|t| t.categories.contains(&target_category))
                     {
-                        emulate_gunner_cooldown_with_fallback(
-                            host,
-                            dispatch,
-                            &abnorm_cd_state,
-                            skill_id,
-                            host.now() as f64,
-                            None,
-                        )?;
+                        continue;
                     }
+                    let mut already_on_cd = false;
+                    for linked_id in gunner_linked_skills(host, skill_id) {
+                        if host.kernel.core.is_on_cooldown(linked_id, None)? {
+                            already_on_cd = true;
+                            break;
+                        }
+                    }
+                    if already_on_cd {
+                        continue;
+                    }
+                    emulate_gunner_cooldown_with_fallback(
+                        host,
+                        dispatch,
+                        &abnorm_cd_state,
+                        skill_id,
+                        host.now() as f64,
+                        None,
+                    )?;
                 }
             }
             Ok(None)
@@ -1340,24 +1362,11 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
 }
 fn gunner_linked_skills(host: &Host, skill: u32) -> Vec<u32> {
     let mut linked = vec![skill];
-    let apply = info(host, skill, "applyCooldown");
-    if !crate::settings::truthy(&apply) {
+    let Some(typed) = host.kernel.tables.typed(skill) else {
         return linked;
-    }
+    };
     let level = (skill / 100) % 100;
-    for pair in apply
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-    {
-        let mut parts = pair.split('-');
-        let Some(base) = parts.next().and_then(|s| s.parse::<u32>().ok()) else {
-            continue;
-        };
-        let Some(sub) = parts.next().and_then(|s| s.parse::<u32>().ok()) else {
-            continue;
-        };
+    for &(base, sub) in typed.apply_cooldown.iter() {
         linked.push(base * 10000 + level * 100 + sub);
     }
     linked

@@ -797,8 +797,28 @@ impl Evaluate<'_> {
                 }
             }
         }
-        if !ignore_cooldown && (self.frame.cooldown)(skill, request.original)? {
-            return Ok(Some(-12));
+        if !ignore_cooldown {
+            if (self.frame.cooldown)(skill, request.original)? {
+                return Ok(Some(-12));
+            }
+            if self.job() == 9 {
+                let family = skill / 10000;
+                let level = (skill / 100) % 100;
+                for &(base, sub) in typed.apply_cooldown.iter() {
+                    if base != family {
+                        continue;
+                    }
+                    let owner = base * 10000 + level * 100 + sub;
+                    if owner == skill {
+                        continue;
+                    }
+                    if self.tables.typed(owner).is_some_and(|t| t.type_id == 40)
+                        && (self.frame.cooldown)(owner, Some(owner))?
+                    {
+                        return Ok(Some(-12));
+                    }
+                }
+            }
         }
         if !typed.no_need_weapon && !self.player_has_weapon() {
             return Ok(Some(-13));

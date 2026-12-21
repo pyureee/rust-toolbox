@@ -1711,7 +1711,8 @@ impl Emulator {
             self.adopt(dispatch, event.clone())?;
             return Ok(Some(false));
         }
-        if event["stage"] == 0
+        if host.kernel.library.job() != 9
+            && event["stage"] == 0
             && action.server_end_type == 4
             && !host.evaluate(|e| Ok(e.is_chain(action.server_end_skill, skill)))?
             && (action.last_end_type != 4 || action.last_stage_skill != skill)
@@ -2449,7 +2450,7 @@ impl Emulator {
                             && (action.in_special_action
                                 || action.last_stage_skill_type == 2
                                 || !host.enabled(Some(action.last_stage_skill))?);
-                        let needs_end4 = stage == 0 && action.server_end_type == 4;
+                        let needs_end4 = job != 9 && stage == 0 && action.server_end_type == 4;
                         if !is_ninja_reconciled && !needs_adopt && !needs_end4 {
                             return Ok(Some(false));
                         }

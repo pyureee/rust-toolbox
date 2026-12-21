@@ -158,6 +158,7 @@ pub struct TypedSkill {
     pub cooldown_cooltime: Option<f64>,
     pub cooldown_base: Option<f64>,
     pub cooldown_delay: f64,
+    pub apply_cooldown: Box<[(u32, u32)]>,
     pub last_hit: Option<f64>,
     pub arrow_chain: Option<u32>,
     pub connect_next_skill: Option<u32>,
@@ -534,6 +535,14 @@ impl TypedSkill {
             .then(|| cooltime_field.host_number())
             .or_else(|| (!global_field.nullish()).then(|| global_field.host_number()));
         let cooldown_delay = cooldown_field.get("delay").host_number();
+        let apply_cooldown = v
+            .get("applyCooldown")
+            .array(|item| {
+                let pair = item.text()?;
+                let (b, s) = pair.split_once('-')?;
+                Some((b.parse::<u32>().ok()?, s.parse::<u32>().ok()?))
+            })
+            .unwrap_or_default();
         let abnormality_redirect = v
             .get("abnormalityRedirect")
             .array(|entry| Some((entry.get("id").id(), entry.get("skill").id())))
@@ -632,6 +641,7 @@ impl TypedSkill {
             cooldown_cooltime,
             cooldown_base,
             cooldown_delay,
+            apply_cooldown,
             last_hit: v.get("lastHit").numeric(),
             arrow_chain,
             connect_next_skill: v.get("connectNextSkill").num_id(),
@@ -1223,6 +1233,7 @@ mod tests {
         assert_eq!(a.cooldown_cooltime.map(f64::to_bits), b.cooldown_cooltime.map(f64::to_bits));
         assert_eq!(a.cooldown_base.map(f64::to_bits), b.cooldown_base.map(f64::to_bits));
         assert_eq!(a.cooldown_delay.to_bits(), b.cooldown_delay.to_bits());
+        assert_eq!(a.apply_cooldown, b.apply_cooldown);
         assert_eq!(a.abnormality_apply.len(), b.abnormality_apply.len());
         for (x, y) in a.abnormality_apply.iter().zip(b.abnormality_apply.iter()) {
             assert_eq!(x.id, y.id);
@@ -1341,6 +1352,7 @@ mod tests {
                 "timeRate": 1.25,
                 "resource": {"st": 50},
                 "cooldown": {"maxStack": 3},
+                "applyCooldown": ["1-0", "1-30"],
                 "cancels": {"front": 100, "rearStartTime": 200, "rearEndTime": 500, "pendingStartTime": 150, "pendingEndTime": 450, "move": 300},
                 "animLength": [400, 600],
                 "targeting": [120, 340],

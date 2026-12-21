@@ -181,6 +181,7 @@ mod tests {
                     from_cell.cooldown_base.map(f64::to_bits),
                     "{race}/{k}"
                 );
+                assert_eq!(from_val.apply_cooldown, from_cell.apply_cooldown, "{race}/{k}");
                 assert_eq!(
                     from_val.abnormality_apply.len(),
                     from_cell.abnormality_apply.len(),

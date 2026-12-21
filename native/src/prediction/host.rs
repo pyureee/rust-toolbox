@@ -57,6 +57,23 @@ pub fn id(value: &Value) -> u32 {
         .or_else(|| value.as_f64().map(|id| id as u32))
         .unwrap_or(0)
 }
+pub(super) fn numeric_u32(value: &Value) -> Option<u32> {
+    let value = value.get("id").unwrap_or(value);
+    if let Some(id) = value.as_u64() {
+        return u32::try_from(id).ok();
+    }
+    if let Some(id) = value.as_f64() {
+        return (id.is_finite() && id.fract() == 0.0 && id >= 0.0 && id <= u32::MAX as f64)
+            .then_some(id as u32);
+    }
+    let text = value.as_str()?.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let id = crate::js_number::number_string(text);
+    (id.is_finite() && id.fract() == 0.0 && id >= 0.0 && id <= u32::MAX as f64)
+        .then_some(id as u32)
+}
 pub fn number(value: &Value) -> f64 {
     if value.is_null() {
         f64::NAN
