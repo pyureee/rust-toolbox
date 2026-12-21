@@ -1516,6 +1516,9 @@ pub(crate) fn install(
     }
     let close = graph.clone();
     let pending = loader.clone();
+    let gunner_loader: Arc<std::sync::Mutex<Option<super::data::GunnerDataLoader>>> =
+        Arc::new(std::sync::Mutex::new(None));
+    let gunner_loader_unload = gunner_loader.clone();
     let records_for_unload = records.clone();
     let library_for_unload = library.clone();
     let kernel_for_unload = kernel.clone();
@@ -1538,12 +1541,19 @@ pub(crate) fn install(
                 cache.effects = Some(effects_state);
             }
             pending.lock().unwrap().take();
+            gunner_loader_unload.lock().unwrap().take();
             close.close(dispatch)
         },
     )?;
     let poll = graph.clone();
     let bank = services.settings.clone();
     let cache_poll = services.pr_cache.clone();
+    let records_for_gunner = records.clone();
+    let library_for_gunner = library.clone();
+    let kernel_for_gunner = kernel.clone();
+    let queries_for_gunner = client.queries.clone();
+    let client_id_for_gunner = client.client_id;
+    let owner_for_gunner = owner.clone();
     let last_rev = std::sync::atomic::AtomicU64::new(bank.mod_config_revision("ping-remover-legacy"));
     Ok(crate::ports::Port {
         owner: owner.clone(),
@@ -1566,6 +1576,35 @@ pub(crate) fn install(
                         Ok(false) => {}
                         Err(err) => {
                             loader_err = Some(err);
+                        }
+                    }
+                }
+            }
+            if records_for_gunner.loaded()
+                && !records_for_gunner.gunner_data_loaded()
+                && library_for_gunner.job() == 9
+            {
+                let mut guard = gunner_loader.lock().unwrap();
+                if guard.is_none() {
+                    if let Ok(started) = super::data::GunnerDataLoader::start(
+                        records_for_gunner.clone(),
+                        queries_for_gunner.clone(),
+                        client_id_for_gunner,
+                        owner_for_gunner.clone(),
+                    ) {
+                        *guard = Some(started);
+                    }
+                }
+                if let Some(active) = guard.as_mut() {
+                    match active.poll() {
+                        Ok(true) => {
+                            *guard = None;
+                            kernel_for_gunner.effects.sync_gunner_gear_passivities();
+                            kernel_for_gunner.effects.invalidate_cache();
+                        }
+                        Ok(false) => {}
+                        Err(_) => {
+                            *guard = None;
                         }
                     }
                 }
@@ -1746,6 +1785,8 @@ impl Graph {
         super::plugins::install_items(&host, dispatch)?;
         super::plugins::install_lockons(&host, dispatch)?;
         super::plugins::install_projectiles(&host, dispatch)?;
+        super::plugins::install_fast_pb(&host, dispatch)?;
+        super::plugins::install_gunner_gear_passivities(&host, dispatch)?;
         super::plugins::install_recall(&host, dispatch)?;
         let lancer = super::lancer_entry::Entry::install(&host, dispatch, hits.clone(), keyboard)?;
         lancer_binding
@@ -1831,6 +1872,7 @@ impl Graph {
     pub fn reload_settings(&self, dispatch: &mut Dispatch) -> Result<()> {
         let was_enabled = self.emulator.host.kernel.settings.enabled();
         self.emulator.host.kernel.settings.reload_from_disk()?;
+        super::plugins::apply_fast_pb_speed(&self.emulator.host)?;
         let now_enabled = self.emulator.host.kernel.settings.enabled();
         self.handle_enabled_transition(dispatch, was_enabled, now_enabled)
     }
@@ -1866,6 +1908,7 @@ impl Graph {
         h.lancer_auto.close(host);
         h.zerk_auto.close(host);
         self.movement.close(host);
+        host.kernel.commands.remove("pb");
         h.log.close(host);
         host.close_timers();
         if let Err(error) = host.kernel.close(dispatch) {

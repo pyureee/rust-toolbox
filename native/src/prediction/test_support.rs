@@ -136,11 +136,17 @@ impl Rig {
         let query_shared_backend=records_backend.clone();
         let npc_backend=records_backend.clone();
         let abnormal_backend=records_backend.clone();
+        let passivity_backend=records_backend.clone();
+        let crystal_backend=records_backend.clone();
+        let item_backend=records_backend.clone();
         let knockdown_backend=records_backend.clone();
         let lookup = records.clone();
         let lookup_shared = records.clone();
         let npc_lookup = records.clone();
         let abnormal = records.clone();
+        let passivity_lookup = records.clone();
+        let crystal_lookup = records.clone();
+        let item_lookup = records.clone();
         let kernel = Kernel::build(
             root,
             &mut runtime,
@@ -177,6 +183,45 @@ impl Rig {
                         .get(id.to_string())
                         .cloned()
                         .map(Arc::new)
+                }),
+                passivity: Arc::new(move |id| {
+                    if let Some(records)=&*passivity_backend.lock().unwrap(){return records.passivity_shared(id);}
+                    passivity_lookup.lock().unwrap()["passivity"]
+                        .get(id.to_string())
+                        .cloned()
+                        .map(Arc::new)
+                }),
+                crystal_passivities: Arc::new(move |id| {
+                    if let Some(records)=&*crystal_backend.lock().unwrap(){return records.crystal_passivities(id);}
+                    crystal_lookup.lock().unwrap()["crystalInfo"]
+                        .get(id.to_string())
+                        .and_then(Value::as_array)
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|v| {
+                                    v.as_u64()
+                                        .map(|n| n as u32)
+                                        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                }),
+                item_passivities: Arc::new(move |id| {
+                    if let Some(records)=&*item_backend.lock().unwrap(){return records.item_passivities(id);}
+                    item_lookup.lock().unwrap()["itemInfo"]
+                        .get(id.to_string())
+                        .and_then(Value::as_array)
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|v| {
+                                    v.as_u64()
+                                        .map(|n| n as u32)
+                                        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default()
                 }),
                 knockdown: Arc::new(move|job,skill|knockdown_backend.lock().unwrap().as_ref().is_some_and(|records|records.is_knockdown(job,skill))),
             }),

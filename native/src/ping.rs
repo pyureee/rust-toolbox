@@ -30,6 +30,7 @@ struct State {
 pub struct Ping {
     state: Mutex<State>,
     ping_bits: AtomicU64,
+    avg_bits: AtomicU64,
     jitter_bits: AtomicU64,
     max_ping_cache_size_bits: AtomicU64,
     max_accepted_jitter_bits: AtomicU64,
@@ -82,6 +83,7 @@ impl Ping {
                 started: None,
             }),
             ping_bits: AtomicU64::new(ping.to_bits()),
+            avg_bits: AtomicU64::new(ping.to_bits()),
             jitter_bits: AtomicU64::new(jitter.to_bits()),
             max_ping_cache_size_bits: AtomicU64::new(30.0f64.to_bits()),
             max_accepted_jitter_bits: AtomicU64::new(f64::NAN.to_bits()),
@@ -100,7 +102,12 @@ impl Ping {
         state.ping = ping;
         state.jitter = jitter;
         self.ping_bits.store(ping.to_bits(), Ordering::Release);
+        self.avg_bits.store(ping.to_bits(), Ordering::Release);
         self.jitter_bits.store(jitter.to_bits(), Ordering::Release);
+    }
+    #[inline]
+    pub fn avg(&self) -> f64 {
+        f64::from_bits(self.avg_bits.load(Ordering::Acquire))
     }
     #[inline]
     pub fn values(&self) -> (f64, f64) {
@@ -120,7 +127,13 @@ impl Ping {
             state.samples.remove(0);
         }
         state.ping = state.samples.iter().copied().fold(f64::INFINITY, minimum);
+        let avg = if state.samples.is_empty() {
+            state.ping
+        } else {
+            state.samples.iter().sum::<f64>() / state.samples.len() as f64
+        };
         self.ping_bits.store(state.ping.to_bits(), Ordering::Release);
+        self.avg_bits.store(avg.to_bits(), Ordering::Release);
     }
     fn cancel(&self) {
         let timer = self.state.lock().unwrap().timer.take();
@@ -145,7 +158,13 @@ impl Ping {
                     let drop_count = state.samples.len() - keep;
                     state.samples.drain(0..drop_count);
                     state.ping = state.samples.iter().copied().fold(f64::INFINITY, minimum);
+                    let avg = if state.samples.is_empty() {
+                        state.ping
+                    } else {
+                        state.samples.iter().sum::<f64>() / state.samples.len() as f64
+                    };
                     self.ping_bits.store(state.ping.to_bits(), Ordering::Release);
+                    self.avg_bits.store(avg.to_bits(), Ordering::Release);
                 }
             }
         }
@@ -352,6 +371,7 @@ pub(crate) fn install(
             started: None,
         }),
         ping_bits: AtomicU64::new(0.0f64.to_bits()),
+        avg_bits: AtomicU64::new(0.0f64.to_bits()),
         jitter_bits: AtomicU64::new(0.0f64.to_bits()),
         max_ping_cache_size_bits: AtomicU64::new(max_ping_cache_size.to_bits()),
         max_accepted_jitter_bits: AtomicU64::new(max_accepted_jitter.to_bits()),
@@ -529,6 +549,12 @@ pub(crate) fn install(
                 state.ping = p;
                 restored.ping_bits.store(p.to_bits(), Ordering::Release);
             }
+            let avg = if state.samples.is_empty() {
+                state.ping
+            } else {
+                state.samples.iter().sum::<f64>() / state.samples.len() as f64
+            };
+            restored.avg_bits.store(avg.to_bits(), Ordering::Release);
             if let Some(j) = value["jitter"].as_f64() {
                 state.jitter = j;
                 restored.jitter_bits.store(j.to_bits(), Ordering::Release);

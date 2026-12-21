@@ -173,3 +173,96 @@ fn table_loading_and_template_counts_respect_data_readiness_lobby_and_each_actua
     runtime.shutdown(&mut dispatch);
     assert_eq!(runtime.resource_counts(), (0, 0, 0, 0));
 }
+
+#[test]
+fn skill_manager_loads_embedded_asura_gunner_overwriting_disk_legacy_while_keeping_other_classes() {
+    let Some(root) = toolbox_native::test_env::reference_dir() else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let pr_dir = tmp.path();
+    let gunner_dir = pr_dir.join("skills/female/elin");
+    let warrior_dir = pr_dir.join("skills/male/human");
+    std::fs::create_dir_all(&gunner_dir).unwrap();
+    std::fs::create_dir_all(&warrior_dir).unwrap();
+    std::fs::write(
+        pr_dir.join("skills.json"),
+        serde_json::to_vec(&json!({"gunner": {"1": {"0": false}}, "warrior": {}})).unwrap(),
+    )
+    .unwrap();
+    // Write a 1-skill legacy decoy Gunner.json and a 1-skill Warrior.json.
+    std::fs::write(
+        gunner_dir.join("Gunner.json"),
+        serde_json::to_vec(&json!({"10100": {"type": "normal", "typeId": 1, "animLength": [100], "categories": []}})).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        warrior_dir.join("Warrior.json"),
+        serde_json::to_vec(&json!({"10100": {"type": "normal", "typeId": 1, "animLength": [100], "categories": []}})).unwrap(),
+    )
+    .unwrap();
+
+    let catalog = Arc::new(ProtocolCatalog::load(&root.join("data"), "pc", 100).unwrap());
+    let mut dispatch = Dispatch::new(
+        catalog,
+        Arc::new(PaddingTable::default()),
+        376012,
+        100,
+        2,
+        "pc",
+        true,
+    );
+    let mut runtime = Runtime::default();
+    let owner = runtime.load("library", Scope::Network(1)).unwrap();
+    let library = Library::install(&mut runtime, &owner, &mut dispatch, Arc::new(|| 0)).unwrap();
+    let ready = Arc::new(AtomicBool::new(true));
+    let error = Arc::new(Mutex::new(None::<String>));
+    let users = Arc::new(Mutex::new(json!({
+        "10110": {"class": "Gunner", "race": "elin", "gender": "female"},
+        "10101": {"class": "Warrior", "race": "human", "gender": "male"}
+    })));
+    let templates = Arc::new(Templates::default());
+    let tables = Arc::new(Tables::default());
+    let owner = runtime.load("skills", Scope::Network(1)).unwrap();
+    let manager = Manager::install(
+        pr_dir,
+        tables.clone(),
+        library,
+        provider(ready, users, error),
+        templates,
+        &mut runtime,
+        &owner,
+        &mut dispatch,
+        Arc::new(|_| {}),
+    )
+    .unwrap();
+
+    // Gunner loads the 758-skill embedded Asura table + Asura skill config (not disk decoy).
+    packet(
+        &mut dispatch,
+        "S_LOGIN",
+        14,
+        json!({"gameId": 111, "templateId": 10110, "name": "G"}),
+    );
+    assert_eq!(tables.count(), 758);
+    assert!(!tables.disabled(10100), "Asura Gunner config enables 10100");
+    assert!(tables.contains(9909900), "Asura extra Gunner skill present");
+    assert_eq!(
+        tables.field_value(20101, "cooldown").unwrap()["cooltime"],
+        json!(65000)
+    );
+
+    // Non-Gunner (Warrior) still loads from disk unchanged.
+    packet(
+        &mut dispatch,
+        "S_LOGIN",
+        14,
+        json!({"gameId": 112, "templateId": 10101, "name": "W"}),
+    );
+    assert_eq!(tables.count(), 1);
+    assert!(tables.contains(10100));
+    assert!(!tables.contains(9909900));
+
+    manager.close();
+    runtime.shutdown(&mut dispatch);
+}

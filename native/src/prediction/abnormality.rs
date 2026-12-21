@@ -189,6 +189,7 @@ impl Abnormalities {
                     state.state.lock().unwrap().pending_ends.remove(&skill);
                 }
                 if let Some(begins) = begins {
+                    let is_gunner = host.kernel.library.job() == 9;
                     state
                         .state
                         .lock()
@@ -199,6 +200,28 @@ impl Abnormalities {
                         .clear();
                     for effect in begins {
                         let id = effect.id;
+                        if is_gunner {
+                            if let Some(req_pass) = effect.required_passivity {
+                                if !host.kernel.effects.has_passivity_id(req_pass) {
+                                    continue;
+                                }
+                            }
+                            let Some(data) =
+                                host.kernel.record_shared("abnormality", &id.to_string())
+                            else {
+                                continue;
+                            };
+                            let target_level = n(&data["level"]);
+                            let blocked_by_level = host
+                                .kernel
+                                .effects
+                                .abnormalities_with_kind(&data["kind"])
+                                .into_iter()
+                                .any(|(_, active_level)| active_level > target_level);
+                            if blocked_by_level {
+                                continue;
+                            }
+                        }
                         let delay = effect.delay
                             / if effect.fixed {
                                 speed_fixed
@@ -217,8 +240,9 @@ impl Abnormalities {
                         if delay <= 2147483647. {
                             let forced = effect.forced;
                             let duration = effect.duration;
+                            let timer_delay = if is_gunner { delay + 10. } else { delay };
                             let timer_state = state.clone();
-                            let timer = host.timer(delay, move |host, dispatch| {
+                            let timer = host.timer(timer_delay, move |host, dispatch| {
                                 if !forced {
                                     timer_state.reconcile(host, id, false)?;
                                 }
@@ -458,11 +482,37 @@ impl Abnormalities {
                 if !host.enabled(None)? {
                     return Ok(None);
                 }
+                let now = host.now() as f64;
+                if host.kernel.library.job() == 9 {
+                    let (in_ends, in_begins) = {
+                        let state = state.state.lock().unwrap();
+                        (
+                            state.ends.get(&id).is_some_and(|until| *until > now),
+                            state.begins.get(&id).is_some_and(|until| *until > now),
+                        )
+                    };
+                    if in_ends {
+                        if host
+                            .kernel
+                            .effects
+                            .abnormality_entry(id, false)
+                            .is_some_and(|a| !a.fake)
+                        {
+                            return Ok(None);
+                        }
+                        return Ok(Some(false));
+                    }
+                    if in_begins {
+                        return Ok(Some(false));
+                    }
+                    state.cancel(host, id);
+                    return Ok(None);
+                }
                 let blocked = {
                     let state = state.state.lock().unwrap();
                     let blocked = [&state.ends, &state.begins]
                         .into_iter()
-                        .any(|map| map.get(&id).is_some_and(|until| *until > host.now() as f64));
+                        .any(|map| map.get(&id).is_some_and(|until| *until > now));
                     blocked
                 };
                 if blocked {
@@ -553,9 +603,24 @@ impl Abnormalities {
             .kernel
             .record_shared("abnormality", &id.to_string())
             .with_context(|| format!("Missing abnormality {id}"))?;
+        let is_gunner = host.kernel.library.job() == 9;
+        if is_gunner {
+            let target_level = n(&data["level"]);
+            for (active_id, active_level) in host
+                .kernel
+                .effects
+                .abnormalities_with_kind(&data["kind"])
+            {
+                if active_id != id && active_level <= target_level {
+                    self.end(host, dispatch, active_id)?;
+                }
+            }
+        }
         let abnormality = host.kernel.effects.abnormality_entry(id, false);
         let duration = if let Some(d) = duration {
             d
+        } else if is_gunner && crate::settings::truthy(&data["infinity"]) {
+            2_147_483_647.
         } else if crate::settings::truthy(&data["time"]) {
             n(&data["time"])
         } else {
@@ -828,7 +893,8 @@ pub fn install_effects(
                 for effect in data["AbnormalityEffect"].as_array().into_iter().flatten() {
                     let kind = id(&effect["type"]);
                     let method = id(&effect["method"]);
-                    if kind == 210 && host.kernel.library.job() != 0 {
+                    let job = host.kernel.library.job();
+                    if kind == 210 && ![0, 9].contains(&job) {
                         continue;
                     }
                     if kind == 24 {
@@ -837,7 +903,13 @@ pub fn install_effects(
                         }
                         let player = host.kernel.library.player_shared();
                         let value = match method {
-                            2 => n(&effect["value"]) * stacks,
+                            2 => {
+                                if job == 9 {
+                                    n(&effect["value"])
+                                } else {
+                                    n(&effect["value"]) * stacks
+                                }
+                            }
                             3 => ((n(&effect["value"]) - 1.) * n(&player["attackSpeed"]) + 0.5)
                                 .floor(),
                             _ => continue,

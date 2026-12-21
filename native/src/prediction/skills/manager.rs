@@ -229,6 +229,9 @@ impl Manager {
             for part in [gender, race, class] {
                 component(part)?;
             }
+            if class == "Gunner" {
+                return super::asura_gunner::load_packed(gender, race);
+            }
             let base = self.root.join("skills").canonicalize()?;
             let path = base
                 .join(gender)
@@ -261,12 +264,15 @@ impl Manager {
             return Ok(());
         }
         let class = user["class"].as_str().unwrap().to_lowercase();
-        let config = self
-            .config
-            .get(&class)
-            .filter(|value| crate::settings::truthy(value))
-            .cloned()
-            .unwrap_or_else(|| json!({}));
+        let config = if class == "gunner" {
+            super::asura_gunner::skill_config()
+        } else {
+            self.config
+                .get(&class)
+                .filter(|value| crate::settings::truthy(value))
+                .cloned()
+                .unwrap_or_else(|| json!({}))
+        };
         {
             let state = self.state.lock().unwrap();
             if state.closed || state.revision != revision || !self.owner.is_active() {

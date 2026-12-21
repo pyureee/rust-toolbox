@@ -140,12 +140,13 @@ impl Movement {
                     if !host.enabled(Some(skill))? {
                         return Ok(None);
                     }
+                    let is_gunner = host.kernel.library.job() == 9;
                     let needs_arrow = stage_num == 0
                         && host.kernel.core.last_latest_name().as_deref().is_some_and(|name| {
                             matches!(
                                 name,
                                 "C_START_COMBO_INSTANT_SKILL" | "C_START_INSTANCE_SKILL"
-                            )
+                            ) || (is_gunner && name == "C_START_INSTANCE_SKILL_EX")
                         });
                     let needs_special = host.kernel.tables.typed(skill).is_some_and(|t| {
                         (stage_num == 0 && (t.is_dash || t.is_catch_back))
@@ -352,12 +353,18 @@ impl Movement {
         if !host.enabled(Some(skill))? {
             return Ok(());
         }
+        let is_gunner = host.kernel.library.job() == 9;
+        let last_name = if event["stage"] == 0 {
+            host.kernel.core.last_latest_name()
+        } else {
+            None
+        };
         if event["stage"] == 0
-            && host.kernel.core.last_latest_name().as_deref().is_some_and(|name| {
+            && last_name.as_deref().is_some_and(|name| {
                 matches!(
                     name,
                     "C_START_COMBO_INSTANT_SKILL" | "C_START_INSTANCE_SKILL"
-                )
+                ) || (is_gunner && name == "C_START_INSTANCE_SKILL_EX")
             })
         {
             let last = host.kernel.core.last_latest_shared();
@@ -381,6 +388,34 @@ impl Movement {
                         .as_object_mut()
                         .context("Missing instant-start request")?
                         .extend(event.as_object().cloned().unwrap_or_default());
+                    reply["actionId"] = event["id"].clone();
+                    host.send(dispatch, "S_INSTANCE_ARROW", reply)?;
+                    Ok(())
+                })?;
+            }
+            if is_gunner
+                && last_name.as_deref() == Some("C_START_INSTANCE_SKILL_EX")
+                && !crate::settings::truthy(&last["targets"])
+                && crate::settings::truthy(&last["dest"])
+                && crate::settings::truthy(&last["projectile"])
+            {
+                let event = event.clone();
+                let request = last.clone();
+                host.timer(3., move |host, dispatch| {
+                    if !host.enabled(Some(skill))? {
+                        return Ok(());
+                    }
+                    let current = host.kernel.core.action_snap();
+                    if !current.in_action || current.last_stage_id != action {
+                        return Ok(());
+                    }
+                    let mut reply = (*request).clone();
+                    let dest = request["dest"].clone();
+                    reply
+                        .as_object_mut()
+                        .context("Missing instant-start-ex request")?
+                        .extend(event.as_object().cloned().unwrap_or_default());
+                    reply["endpoints"] = json!([dest]);
                     reply["actionId"] = event["id"].clone();
                     host.send(dispatch, "S_INSTANCE_ARROW", reply)?;
                     Ok(())

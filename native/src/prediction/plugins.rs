@@ -624,138 +624,171 @@ pub fn install_lockons(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
     )?;
     Ok(())
 }
-const PROJECTILE_TTL_MS: u64 = 10_000;
-#[derive(Default)]
-struct ProjectileState {
-    next: u64,
-    pending: Vec<PendingProjectile>,
+/// Disabled to match `ping-remover-asura/libs/plugins/projectiles.js` (immediate `return;`).
+pub fn install_projectiles(_host: &Host, _dispatch: &mut Dispatch) -> Result<()> {
+    Ok(())
 }
-struct PendingProjectile {
-    fake: u64,
-    base: u32,
-    created: u64,
-    real: Option<Value>,
-    ended: bool,
-    early_hits: Vec<Value>,
-}
-impl ProjectileState {
-    fn prune(&mut self, now: u64) {
-        self.pending
-            .retain(|entry| now.saturating_sub(entry.created) <= PROJECTILE_TTL_MS);
+
+/// Applies `fast_pb.js` abnormality timing overrides for Gunner Point Blank (`40801/40802/40830`).
+pub fn apply_fast_pb_speed(host: &Host) -> Result<()> {
+    if host.kernel.library.job() != 9 {
+        return Ok(());
     }
+    let pb = host.kernel.settings.pb();
+    for skill_id in [40801u32, 40802, 40830] {
+        if !host.kernel.tables.contains(skill_id) {
+            continue;
+        }
+        host.kernel.tables.edit(skill_id, |skill| {
+            if let Some(entries) = skill["abnormalityApply"].as_array_mut() {
+                for entry in entries {
+                    let abnorm_id = id(&entry["id"]);
+                    if [10152000, 10152001].contains(&abnorm_id) {
+                        entry["fixed"] = json!(false);
+                        entry["delay"] = json!(pb);
+                    }
+                }
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
 }
-pub fn install_projectiles(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
-    let state = Arc::new(Mutex::new(ProjectileState::default()));
+
+/// Ports `ping-remover-asura/libs/plugins/fast_pb.js` (`pr pb <210..420>`).
+pub fn install_fast_pb(host: &Host, _dispatch: &mut Dispatch) -> Result<()> {
+    let weak = host.downgrade();
+    host.kernel.commands.add(
+        "pb",
+        Arc::new(move |dispatch, args| {
+            let host = weak.upgrade()?;
+            let speed = args
+                .first()
+                .map(|arg| crate::js_number::number_string(arg))
+                .unwrap_or(f64::NAN);
+            if !speed.is_finite() {
+                return host
+                    .kernel
+                    .commands
+                    .message(dispatch, "Please enter a number to specify speed");
+            }
+            if !(210.0..=420.0).contains(&speed) {
+                return host
+                    .kernel
+                    .commands
+                    .message(dispatch, "PB speed should be between [210, 420]");
+            }
+            host.kernel.settings.mutate(|settings| {
+                settings["pb"] = json!(speed);
+            });
+            apply_fast_pb_speed(&host)?;
+            host.kernel.commands.message(
+                dispatch,
+                &format!(
+                    "PB speed has been set to {}ms",
+                    crate::js_number::display(speed)
+                ),
+            )
+        }),
+    );
+    let weak = host.downgrade();
+    host.runtime.clone().on(
+        &host.owner,
+        "prediction.skills.loaded",
+        false,
+        move |_, _, _| {
+            let Ok(host) = weak.upgrade() else {
+                return Ok(());
+            };
+            apply_fast_pb_speed(&host)
+        },
+    )?;
+    apply_fast_pb_speed(host)
+}
+
+/// Tracks Gunner crystal, gear, and etching passivities (`effects.js` lines 276–326)
+/// strictly when `job == 9`.
+pub fn install_gunner_gear_passivities(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
     host.hook_ro_for_job(
         dispatch,
         9,
-        "C_START_INSTANCE_SKILL",
-        options(-10., Some(false), Some(false)),
+        "S_ITEMLIST",
+        options(96., None, Some(false)),
         |host, dispatch, event, _| {
-            if !host.enabled(None)? {
-                return Ok(None);
+            let is_equipment = id(&event["container"]) == 14;
+            if is_equipment {
+                host.kernel.effects.clear_gunner_etchings();
             }
-            if skill(event) / 10000 == 7 && skill(event) % 100 == 3 {
-                host.send(
-                    dispatch,
-                    "S_CANNOT_START_SKILL",
-                    json!({"skill":event["skill"]}),
-                )?;
-                return Ok(Some(false));
+            host.kernel.effects.sync_gunner_gear_passivities();
+            if is_equipment
+                && dispatch.opcode_for_name("C_SHOW_ITEM_TOOLTIP_EX").is_some()
+            {
+                if let Ok((ver, _)) =
+                    dispatch.get_compiled_definition("C_SHOW_ITEM_TOOLTIP_EX", None)
+                {
+                    let player = host.kernel.library.player_shared();
+                    for item in event["items"].as_array().into_iter().flatten() {
+                        if [1, 4].contains(&id(&item["slot"]))
+                            && crate::settings::truthy(&item["hasEtching"])
+                        {
+                            let req = json!({
+                                "type": 21,
+                                "dbid": item["dbid"],
+                                "extraValue": 0,
+                                "compareWith": 0,
+                                "owner": {
+                                    "serverId": player["serverId"],
+                                    "playerId": player["playerId"],
+                                    "name": player["name"],
+                                },
+                            });
+                            let _ = crate::packet::send_ref(
+                                dispatch,
+                                "C_SHOW_ITEM_TOOLTIP_EX",
+                                ver,
+                                &req,
+                            );
+                        }
+                    }
+                }
             }
             Ok(None)
         },
     )?;
-    let shared = state.clone();
-    host.hook_ro_for_job(dispatch,9,"S_ACTION_STAGE",options(100.,Some(true),Some(false)),move|host,dispatch,event,_|{
-        if !host.me(event,"gameId") || !host.enabled(None)?{return Ok(None);}
-        let skill=skill(event);let is43=skill/10000==43 && [1,3,30,50].contains(&(skill%100));
-        if !is43 && skill/10000!=6{return Ok(None);}
-        let now=host.now();
-        let fake={let mut state=shared.lock().unwrap();state.prune(now);state.next=state.next.checked_add(1).ok_or_else(||anyhow::anyhow!("Projectile ID exhausted"))?;state.next};
-        let last=host.kernel.core.last_latest_shared();
-        host.send(dispatch,"S_START_USER_PROJECTILE",json!({"gameId":host.kernel.library.game_id(),"templateId":host.kernel.library.template_id(),"id":fake,"skill":if is43{430120}else{61120},"loc":event["loc"],"dest":last["dest"],"speed":800,"distance":475,"projectileSpeed":1}))?;
-        shared.lock().unwrap().pending.push(PendingProjectile{fake,base:skill/10000,created:now,real:None,ended:false,early_hits:vec![]});Ok(None)
-    })?;
-    let shared = state.clone();
-    host.hook_cow_for_job(
-        dispatch,
-        9,
-        "C_HIT_USER_PROJECTILE",
-        options(-5., Some(false), Some(false)),
-        move |host, _, event, _| {
-            let mut state = shared.lock().unwrap();
-            state.prune(host.now());
-            let Some(index) = state
-                .pending
-                .iter()
-                .position(|entry| Some(entry.fake) == event["id"].as_u64())
-            else {
-                return Ok(None);
-            };
-            let is_end = crate::settings::truthy(&event["end"]);
-            if let Some(real) = state.pending[index]
-                .real
-                .clone()
-                .filter(crate::settings::truthy)
-            {
-                if is_end {
-                    state.pending.remove(index);
-                }
-                Arc::make_mut(event)["id"] = real;
-                return Ok(Some(true));
-            }
-            let entry = &mut state.pending[index];
-            entry.early_hits.push((**event).clone());
-            if is_end {
-                entry.ended = true;
-            }
-            Ok(Some(false))
-        },
-    )?;
-    let shared = state.clone();
-    host.hook_ro_for_job(
-        dispatch,
-        9,
-        "S_START_USER_PROJECTILE",
-        options(-5., Some(false), Some(false)),
-        move |host, dispatch, event, _| {
-            let base = skill(event) / 10000;
-            if !host.me(event, "gameId")
-                || !host.enabled(Some(skill(event)))?
-                || ![6, 43].contains(&base)
-            {
-                return Ok(None);
-            }
-            let early_hits = {
-                let mut state = shared.lock().unwrap();
-                state.prune(host.now());
-                let Some(index) = state
-                    .pending
-                    .iter()
-                    .position(|pending| pending.base == base && pending.real.is_none())
-                else {
-                    return Ok(None);
-                };
-                let hits = std::mem::take(&mut state.pending[index].early_hits);
-                if state.pending[index].ended {
-                    state.pending.remove(index);
-                } else {
-                    state.pending[index].real = Some(event["id"].clone());
-                }
-                hits
-            };
-            for mut hit in early_hits {
-                hit["id"] = event["id"].clone();
-                host.send(dispatch, "C_HIT_USER_PROJECTILE", hit)?;
-            }
-            Ok(Some(false))
-        },
-    )?;
-    host.reset_hooks(dispatch, move |_, _| {
-        state.lock().unwrap().pending.clear();
-        Ok(())
-    })?;
+    if dispatch.opcode_for_name("S_SHOW_ITEM_TOOLTIP").is_some() {
+        if let Ok((ver, _)) = dispatch.get_compiled_definition("S_SHOW_ITEM_TOOLTIP", None) {
+            let host_clone = host.clone();
+            host.runtime.clone().hook_parsed_readonly(
+                &host.owner,
+                dispatch,
+                "S_SHOW_ITEM_TOOLTIP",
+                ver,
+                options(95., None, Some(false)),
+                move |_, fields, _, _| {
+                    if host_clone.kernel.library.job() != 9 {
+                        return None;
+                    }
+                    let mut ids = [0u32; 3];
+                    let mut len = 0usize;
+                    for key in ["etching1", "etching2", "etching3"] {
+                        if let Some(val) = fields
+                            .get(key)
+                            .and_then(FieldValue::as_u64)
+                            .map(|v| v as u32)
+                            .filter(|&v| v != 0)
+                        {
+                            ids[len] = val;
+                            len += 1;
+                        }
+                    }
+                    if len > 0 {
+                        host_clone.kernel.effects.record_gunner_etchings(&ids[..len]);
+                    }
+                    None
+                },
+            )?;
+        }
+    }
     Ok(())
 }
 #[derive(Default)]
@@ -942,6 +975,7 @@ struct PendingReset {
 #[derive(Default)]
 struct Cooldowns {
     timer: Option<u64>,
+    gunner_timers: BTreeMap<u32, u64>,
     next: u64,
     pending: BTreeMap<u64, PendingReset>,
 }
@@ -957,7 +991,12 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
                     return Ok(None);
                 }
                 let (ping, jitter) = host.kernel.ping.values();
-                let adjust = (ping - jitter - 5.).max(0.);
+                let offset = if host.kernel.library.job() == 9 {
+                    15.
+                } else {
+                    5.
+                };
+                let adjust = (ping - jitter - offset).max(0.);
                 let mutable = Arc::make_mut(event);
                 for key in ["cooldown", "nextStackCooldown"] {
                     mutable[key] = json!((n(&mutable[key]) - adjust).max(0.));
@@ -966,20 +1005,25 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
             },
         )?;
     }
+    let crest_state = state.clone();
     host.hook_ro(
         dispatch,
         "S_CREST_MESSAGE",
         options(-100., None, Some(false)),
-        |host, dispatch, event, _| {
-            if event["type"] == 6
-                && host.enabled(None)?
-                && host.kernel.core.is_on_cooldown(skill(event), None)?
-            {
-                host.send(
-                    dispatch,
-                    "S_DECREASE_COOLTIME_SKILL",
-                    json!({"skill":event["skill"],"cooldown":0}),
-                )?;
+        move |host, dispatch, event, _| {
+            if event["type"] == 6 && host.enabled(None)? {
+                let skill_id = skill(event);
+                if host.kernel.library.job() == 9 {
+                    let timer = crest_state.lock().unwrap().gunner_timers.remove(&skill_id);
+                    host.cancel(timer);
+                }
+                if host.kernel.core.is_on_cooldown(skill_id, None)? {
+                    host.send(
+                        dispatch,
+                        "S_DECREASE_COOLTIME_SKILL",
+                        json!({"skill":event["skill"],"cooldown":0}),
+                    )?;
+                }
             }
             Ok(None)
         },
@@ -1030,6 +1074,55 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
                 (stage_num, skill, local)
             };
             if stage_num != 0 || !host.enabled(None)? {
+                return Ok(None);
+            }
+            if host.kernel.library.job() == 9 {
+                let prev = shared.lock().unwrap().gunner_timers.remove(&skill);
+                host.cancel(prev);
+                if !host.enabled(Some(skill))? {
+                    return Ok(None);
+                }
+                let Some(typed) = host.kernel.tables.typed(skill) else {
+                    return Ok(None);
+                };
+                if typed.cooldown_cooltime.is_none() {
+                    return Ok(None);
+                }
+                let applied = host.kernel.effects.applied_typed(skill)?;
+                let action = host.kernel.core.action_snap();
+                let delay = typed.cooldown_delay / action.speed_real;
+                let (ping, jitter) = host.kernel.ping.values();
+                if applied.reset && ping + jitter >= delay {
+                    return Ok(None);
+                }
+                let adjusted_action_time =
+                    host.now() as f64 - host.action_stage_delay(skill) as f64;
+                let state = shared.clone();
+                let timer = host.timer(delay, move |host, dispatch| {
+                    if n(&cooldown(host, skill / 10000, true)["time"]) > adjusted_action_time {
+                        return Ok(());
+                    }
+                    let action = host.kernel.core.action_snap();
+                    if !action.in_action
+                        || action.last_stage_id != local
+                        || host
+                            .kernel
+                            .tables
+                            .typed(skill)
+                            .is_some_and(|t| t.is_moving_defence)
+                    {
+                        return Ok(());
+                    }
+                    emulate_gunner_cooldown_with_fallback(
+                        host,
+                        dispatch,
+                        &state,
+                        skill,
+                        adjusted_action_time,
+                        Some(applied),
+                    )
+                })?;
+                shared.lock().unwrap().gunner_timers.insert(skill, timer);
                 return Ok(None);
             }
             host.cancel(shared.lock().unwrap().timer.take());
@@ -1138,6 +1231,76 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
             Ok(())
         },
     )?;
+    // Asura abnormality_effects.js type 261 method 2: trigger category cooldowns
+    // at order 90 (READ_DESTINATION_FAKE_PRE_CLASS, before Effects removes the entry).
+    let abnorm_cd_state = state.clone();
+    host.hook_ro_for_job(
+        dispatch,
+        9,
+        "S_ABNORMALITY_END",
+        options(90., Some(true), Some(false)),
+        move |host, dispatch, event, _| {
+            if !host.me(event, "target") || !host.enabled(None)? {
+                return Ok(None);
+            }
+            let abnorm_id = id(&event["id"]);
+            let Some(data) = host
+                .kernel
+                .record_shared("abnormality", &abnorm_id.to_string())
+            else {
+                return Ok(None);
+            };
+            let has_type_261_m2 = data["AbnormalityEffect"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|e| id(&e["type"]) == 261 && id(&e["method"]) == 2);
+            if !has_type_261_m2 {
+                return Ok(None);
+            }
+            let Some(active) = host.kernel.effects.abnormality_entry(abnorm_id, false) else {
+                return Ok(None);
+            };
+            let elapsed = host.now() as f64 - active.time;
+            if elapsed + 5. < n(&data["time"]) {
+                return Ok(None);
+            }
+            let skills = host.kernel.core.skill_list_shared();
+            let numeric_skills: Vec<u32> = skills["skills"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(k, _)| k.parse::<u32>().ok())
+                .collect();
+            for effect in data["AbnormalityEffect"].as_array().into_iter().flatten() {
+                if id(&effect["type"]) != 261 {
+                    continue;
+                }
+                let target_category = id(&effect["value"]);
+                for &skill_id in &numeric_skills {
+                    if host.kernel.core.is_on_cooldown(skill_id, None)? {
+                        continue;
+                    }
+                    if host
+                        .kernel
+                        .tables
+                        .typed(skill_id)
+                        .is_some_and(|t| t.categories.contains(&target_category))
+                    {
+                        emulate_gunner_cooldown_with_fallback(
+                            host,
+                            dispatch,
+                            &abnorm_cd_state,
+                            skill_id,
+                            host.now() as f64,
+                            None,
+                        )?;
+                    }
+                }
+            }
+            Ok(None)
+        },
+    )?;
     for name in ["S_LOGIN", "S_RETURN_TO_LOBBY"] {
         let clear = state.clone();
         let weak = host.downgrade();
@@ -1148,18 +1311,23 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
             options(0., None, Some(false)),
             move |_, _| {
                 if let Ok(host) = weak.upgrade() {
-                    let (timer, pending_timers) = {
+                    let (timer, gunner_timers, pending_timers) = {
                         let mut state = clear.lock().unwrap();
                         let timer = state.timer.take();
+                        let gunner_timers: Vec<_> =
+                            std::mem::take(&mut state.gunner_timers).into_values().collect();
                         let pending_timers: Vec<_> = state
                             .pending
                             .values_mut()
                             .filter_map(|entry| entry.timer.take())
                             .collect();
                         state.pending.clear();
-                        (timer, pending_timers)
+                        (timer, gunner_timers, pending_timers)
                     };
                     host.cancel(timer);
+                    for timer in gunner_timers {
+                        host.cancel(Some(timer));
+                    }
                     for timer in pending_timers {
                         host.cancel(Some(timer));
                     }
@@ -1167,6 +1335,102 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
                 None
             },
         )?;
+    }
+    Ok(())
+}
+fn gunner_linked_skills(host: &Host, skill: u32) -> Vec<u32> {
+    let mut linked = vec![skill];
+    let apply = info(host, skill, "applyCooldown");
+    if !crate::settings::truthy(&apply) {
+        return linked;
+    }
+    let level = (skill / 100) % 100;
+    for pair in apply
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        let mut parts = pair.split('-');
+        let Some(base) = parts.next().and_then(|s| s.parse::<u32>().ok()) else {
+            continue;
+        };
+        let Some(sub) = parts.next().and_then(|s| s.parse::<u32>().ok()) else {
+            continue;
+        };
+        linked.push(base * 10000 + level * 100 + sub);
+    }
+    linked
+}
+fn emulate_gunner_cooldown_with_fallback(
+    host: &Host,
+    dispatch: &mut Dispatch,
+    state: &Arc<Mutex<Cooldowns>>,
+    skill: u32,
+    action_time: f64,
+    applied_effects: Option<super::effects::AppliedEffects>,
+) -> Result<()> {
+    let applied = match applied_effects {
+        Some(a) => a,
+        None => host.kernel.effects.applied_typed(skill)?,
+    };
+    let Some(typed) = host.kernel.tables.typed(skill) else {
+        return Ok(());
+    };
+    let mut base_cooldown = typed.cooldown_base.unwrap_or(f64::NAN);
+    let base_skill_id = (skill / 100) * 100;
+    if let Some(base_typed) = host.kernel.tables.typed(base_skill_id) {
+        if base_typed.type_id == 40 {
+            if let Some(cd) = base_typed.cooldown_base {
+                base_cooldown = cd;
+            }
+        }
+    }
+    if !base_cooldown.is_finite() {
+        return Ok(());
+    }
+    let final_cooldown = (base_cooldown
+        * (1. - applied.passive_cooldown_rate).max(0.1)
+        * (1. - applied.abnorm_cooldown_rate).max(0.1))
+    .round();
+    let mut predicted = Vec::new();
+    for id in gunner_linked_skills(host, skill) {
+        host.send(
+            dispatch,
+            "S_START_COOLTIME_SKILL",
+            json!({"skill": id, "cooldown": final_cooldown}),
+        )?;
+        let owner = host
+            .kernel
+            .core
+            .cooldown_data(id, false)
+            .map(|entry| Arc::downgrade(&entry));
+        predicted.push(PredictedCooldown { skill: id, owner });
+    }
+    let key = {
+        let mut guard = state.lock().unwrap();
+        guard.next = guard
+            .next
+            .checked_add(1)
+            .ok_or_else(|| anyhow::anyhow!("Cooldown owner exhausted"))?;
+        let key = guard.next;
+        guard.pending.insert(
+            key,
+            PendingReset {
+                linked: predicted,
+                source: skill / 10000,
+                timestamp: action_time,
+                timer: None,
+            },
+        );
+        key
+    };
+    let pending = state.clone();
+    let timer = host.timer(host.kernel.packet_buffer(0.), move |host, dispatch| {
+        finish_reset(host, dispatch, &pending, key)
+    })?;
+    if let Some(entry) = state.lock().unwrap().pending.get_mut(&key) {
+        entry.timer = Some(timer);
     }
     Ok(())
 }

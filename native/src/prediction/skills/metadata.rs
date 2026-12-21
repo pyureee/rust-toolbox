@@ -67,6 +67,12 @@ pub struct TypedAbnormApply {
     pub fixed: bool,
     pub forced: bool,
     pub duration: Option<f64>,
+    pub required_passivity: Option<u32>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypedAsuraChain {
+    pub cat: Box<[u32]>,
+    pub skill: u32,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct TypedAbnormConsume {
@@ -150,6 +156,7 @@ pub struct TypedSkill {
     pub resource_st: f64,
     pub cooldown_max_stack: f64,
     pub cooldown_cooltime: Option<f64>,
+    pub cooldown_base: Option<f64>,
     pub cooldown_delay: f64,
     pub last_hit: Option<f64>,
     pub arrow_chain: Option<u32>,
@@ -176,6 +183,7 @@ pub struct TypedSkill {
     pub abnormality_redirect_to_me: Box<[Value]>,
     pub abnormality_redirect_to_me_ids: Box<[u32]>,
     pub chains: Box<[(u32, TypedChainEntry)]>,
+    pub asura_chains: Box<[TypedAsuraChain]>,
     pub connect_skills: Box<[((u32, u32), u32)]>,
     pub applied_effects: TypedSkillEffects,
 }
@@ -383,6 +391,13 @@ impl TypedSkill {
         Some(&self.chains[idx].1)
     }
     #[inline]
+    pub fn asura_chain(&self, current_categories: &[u32]) -> Option<u32> {
+        self.asura_chains
+            .iter()
+            .find(|entry| entry.cat.iter().all(|c| current_categories.contains(c)))
+            .map(|entry| entry.skill)
+    }
+    #[inline]
     pub fn connect_skill(&self, base: u32, sub: u32) -> Option<u32> {
         let idx = self
             .connect_skills
@@ -482,12 +497,14 @@ impl TypedSkill {
             .get("abnormalityApply")
             .array(|effect| {
                 let dur = effect.get("duration");
+                let req_pass = effect.get("requiredPassivity");
                 Some(TypedAbnormApply {
                     id: effect.get("id").host_id(),
                     delay: effect.get("delay").host_number(),
                     fixed: effect.get("fixed").truth(),
                     forced: effect.get("forced").truth(),
                     duration: dur.truth().then(|| dur.host_number()),
+                    required_passivity: req_pass.num_id().filter(|&id| id != 0),
                 })
             })
             .unwrap_or_default();
@@ -511,7 +528,11 @@ impl TypedSkill {
             .unwrap_or_default();
         let cooldown_field = v.get("cooldown");
         let cooltime_field = cooldown_field.get("cooltime");
+        let global_field = cooldown_field.get("global");
         let cooldown_cooltime = cooltime_field.truth().then(|| cooltime_field.host_number());
+        let cooldown_base = (!cooltime_field.nullish())
+            .then(|| cooltime_field.host_number())
+            .or_else(|| (!global_field.nullish()).then(|| global_field.host_number()));
         let cooldown_delay = cooldown_field.get("delay").host_number();
         let abnormality_redirect = v
             .get("abnormalityRedirect")
@@ -545,6 +566,17 @@ impl TypedSkill {
             }
         });
         chains_vec.sort_unstable_by_key(|&(k, _)| k);
+        let asura_chains = v
+            .get("chains")
+            .array(|entry| {
+                let cat = entry
+                    .get("cat")
+                    .array(|c| c.numeric().map(|n| n as u32))
+                    .unwrap_or_default();
+                let skill = entry.get("skill").num_id()?;
+                Some(TypedAsuraChain { cat, skill })
+            })
+            .unwrap_or_default();
         let mut connect_vec: Vec<((u32, u32), u32)> = Vec::new();
         v.get("connectSkills").visit_object(|key, val| {
             if let Some((b, s)) = key.split_once('-') {
@@ -598,6 +630,7 @@ impl TypedSkill {
             resource_st: v.get("resourceUsage").get("st").number(),
             cooldown_max_stack: cooldown_field.get("maxStack").number(),
             cooldown_cooltime,
+            cooldown_base,
             cooldown_delay,
             last_hit: v.get("lastHit").numeric(),
             arrow_chain,
@@ -624,6 +657,7 @@ impl TypedSkill {
             abnormality_redirect_to_me,
             abnormality_redirect_to_me_ids,
             chains: chains_vec.into_boxed_slice(),
+            asura_chains,
             connect_skills: connect_vec.into_boxed_slice(),
             applied_effects,
         }
@@ -1187,6 +1221,7 @@ mod tests {
         assert_eq!(a.is_catch_back_or_short_tel, b.is_catch_back_or_short_tel);
         assert_eq!(a.is_moving_defence, b.is_moving_defence);
         assert_eq!(a.cooldown_cooltime.map(f64::to_bits), b.cooldown_cooltime.map(f64::to_bits));
+        assert_eq!(a.cooldown_base.map(f64::to_bits), b.cooldown_base.map(f64::to_bits));
         assert_eq!(a.cooldown_delay.to_bits(), b.cooldown_delay.to_bits());
         assert_eq!(a.abnormality_apply.len(), b.abnormality_apply.len());
         for (x, y) in a.abnormality_apply.iter().zip(b.abnormality_apply.iter()) {
@@ -1195,6 +1230,7 @@ mod tests {
             assert_eq!(x.fixed, y.fixed);
             assert_eq!(x.forced, y.forced);
             assert_eq!(x.duration.map(f64::to_bits), y.duration.map(f64::to_bits));
+            assert_eq!(x.required_passivity, y.required_passivity);
         }
         assert_eq!(a.abnormality_consume_stage.len(), b.abnormality_consume_stage.len());
         for (x, y) in a.abnormality_consume_stage.iter().zip(b.abnormality_consume_stage.iter()) {
@@ -1285,6 +1321,7 @@ mod tests {
                 _ => panic!("chain variant mismatch"),
             }
         }
+        assert_eq!(a.asura_chains, b.asura_chains);
         assert_eq!(a.connect_skills, b.connect_skills);
     }
 

@@ -90,19 +90,15 @@ fn legacy_root() -> Option<std::path::PathBuf> {
 
 fn gunner() -> Option<(Rig, Arc<Graph>)> {
     let (mut r, g) = setup(9)?;
-    let root = legacy_root()?;
-    let reference = crate::test_env::docs_json("native-prediction-full-reference.json")?;
-    *r.records.lock().unwrap() = json!({"abnormality":reference["scenarios"][9]["records"]});
-    let table = crate::prediction::skills::table::parse(
-        &std::fs::read(root.join("skills/female/elin/Gunner.json")).unwrap(),
-    )
-    .unwrap();
-    let config: Value =
-        serde_json::from_slice(&std::fs::read(root.join("skills.json")).unwrap()).unwrap();
+    if let Some(reference) = crate::test_env::docs_json("native-prediction-full-reference.json") {
+        *r.records.lock().unwrap() = json!({"abnormality":reference["scenarios"][9]["records"]});
+    }
+    let table = crate::prediction::skills::asura_gunner::load_value("female", "elin").unwrap();
+    let config = crate::prediction::skills::asura_gunner::skill_config();
     r.host
         .kernel
         .tables
-        .replace(table, config["gunner"].clone())
+        .replace(table, config)
         .unwrap();
     r.host
         .runtime
@@ -389,82 +385,62 @@ fn recall_tracks_action_id_unlocks_across_disable_and_discards_deferred_on_disab
 }
 
 #[test]
-fn gunner_projectiles_isolate_individual_shots_pass_unmatched_and_expire_abandoned() {
-    fn stage(r: &mut Rig, action: u32) -> u64 {
-        r.packet(
-            "S_ACTION_STAGE",
-            json!({"gameId":111,"skill":61101,"stage":0,"speed":1,"id":action,"loc":{"x":1,"y":2,"z":3}}),
-            true,
-        );
-        take(r)
-            .into_iter()
-            .find(|(n, _)| n == "S_START_USER_PROJECTILE")
-            .unwrap()
-            .1["id"]
-            .as_u64()
-            .unwrap()
-    }
-    fn server_proj(r: &mut Rig, real: u64) -> bool {
-        r.packet(
+fn gunner_projectiles_are_disabled_matching_asura() {
+    // Matches ping-remover-asura/libs/plugins/projectiles.js (immediate `return;`):
+    // no synthetic S_START_USER_PROJECTILE, no C_START_INSTANCE_SKILL 7xx03 block,
+    // and server projectiles pass through untouched.
+    let Some((mut r, g)) = gunner() else { return; };
+    r.packet(
+        "S_ACTION_STAGE",
+        json!({"gameId":111,"skill":61101,"stage":0,"speed":1,"id":71,"loc":{"x":1,"y":2,"z":3}}),
+        true,
+    );
+    assert!(
+        !names(&mut r)
+            .iter()
+            .any(|n| n == "S_START_USER_PROJECTILE"),
+        "Asura disables fake Gunner projectile synthesis"
+    );
+    let server_forwarded = r
+        .packet(
             "S_START_USER_PROJECTILE",
-            json!({"gameId":111,"skill":61120,"id":real,"loc":{"x":1,"y":2,"z":3}}),
+            json!({"gameId":111,"skill":61120,"id":9001,"loc":{"x":1,"y":2,"z":3}}),
             false,
         )
-        .is_some()
-    }
-
-    // 1. Unmatched server projectile passes through visibly.
-    let Some((mut r, g)) = gunner() else { return; };
-    assert_eq!((server_proj(&mut r, 9001), names(&mut r)), (true, vec![]));
-    g.close(&mut r.dispatch).unwrap();
-
-    // 2. Two early hits match their individual server confirmations.
-    let Some((mut r, g)) = gunner() else { return; };
-    let a = stage(&mut r, 71);
-    let b = stage(&mut r, 72);
-    assert_ne!(a, b);
-    for fake in [a, b] {
-        assert!(r
-            .packet("C_HIT_USER_PROJECTILE", json!({"id":fake,"end":true}), false)
-            .is_none());
-    }
-    let mut batches = vec![];
-    for real in [9001, 9002] {
-        assert!(!server_proj(&mut r, real));
-        batches.push(
-            take(&mut r)
-                .into_iter()
-                .filter(|(n, _)| n == "C_HIT_USER_PROJECTILE")
-                .map(|(_, p)| p["id"].as_u64().unwrap())
-                .collect::<Vec<_>>(),
-        );
-    }
-    assert_eq!(batches, vec![vec![9001], vec![9002]]);
-    g.close(&mut r.dispatch).unwrap();
-
-    // 3. Second confirmation never overwrites first confirmed shot.
-    let Some((mut r, g)) = gunner() else { return; };
-    let a = stage(&mut r, 71);
-    assert!(!server_proj(&mut r, 9001));
-    let b = stage(&mut r, 72);
-    assert!(!server_proj(&mut r, 9002));
-    let mut routed = vec![];
-    for fake in [a, b] {
-        let bytes = r.packet("C_HIT_USER_PROJECTILE", json!({"id":fake,"end":true}), false);
-        routed.push(bytes.map(|p| {
-            decode(&mut r, "C_HIT_USER_PROJECTILE", &p)["id"]
-                .as_u64()
-                .unwrap()
-        }));
-    }
-    assert_eq!(routed, vec![Some(9001), Some(9002)]);
-    g.close(&mut r.dispatch).unwrap();
-
-    // 4. Abandoned prediction expires after TTL so a later real shot passes through.
-    let Some((mut r, g)) = gunner() else { return; };
-    let _abandoned = stage(&mut r, 73);
-    r.advance(11_000);
-    assert!(server_proj(&mut r, 9005), "expired entry stole a later server projectile");
+        .is_some();
+    assert!(server_forwarded, "server Gunner projectile must pass through");
+    r.packet(
+        "S_ACTION_END",
+        json!({"gameId":111,"skill":61101,"id":71,"type":0,"loc":{"x":1,"y":2,"z":3}}),
+        true,
+    );
+    r.advance(0);
+    r.host
+        .kernel
+        .tables
+        .edit(71003, |v| {
+            v["noNeedWeapon"] = json!(true);
+            Ok(())
+        })
+        .unwrap();
+    r.dispatch.emitted_packets.clear();
+    let _ = r.packet(
+        "C_START_INSTANCE_SKILL",
+        json!({"skill":71003,"loc":{"x":1,"y":2,"z":3},"w":1,"targets":[],"endpoints":[]}),
+        false,
+    );
+    assert!(
+        !names(&mut r).iter().any(|n| n == "S_CANNOT_START_SKILL"),
+        "Asura does not block Gunner 7xx03 instance skill in projectiles plugin"
+    );
+    r.advance(25);
+    r.advance(26);
+    let emitted = names(&mut r);
+    assert!(
+        emitted.iter().any(|n| n == "C_START_INSTANCE_SKILL")
+            && emitted.iter().any(|n| n == "S_ACTION_STAGE"),
+        "Asura allows Gunner 7xx03 to emulate normally, got: {emitted:?}"
+    );
     g.close(&mut r.dispatch).unwrap();
 }
 
@@ -1344,4 +1320,532 @@ fn reload_and_unload_load_while_logged_in_hydrates_tables_and_preserves_state() 
 
     manager.shutdown(&mut dispatch).unwrap();
     runtime.shutdown(&mut dispatch);
+}
+
+#[test]
+fn gunner_fast_pb_command_validation_override_and_disk_reload() {
+    let Some((mut r, g)) = gunner() else { return; };
+    r.chat.settings.toggle("silent_mode", false).unwrap();
+    r.packet("S_SPAWN_ME", json!({"gameId": 111}), false);
+    r.advance(0);
+    r.advance(2000);
+    r.dispatch.emitted_packets.clear();
+
+    // Default fallback when `pb` is absent in config.json is 300ms (fast_pb.js).
+    let pb_delay = |r: &Rig, skill: u32| -> Vec<(u32, bool, f64)> {
+        r.host
+            .kernel
+            .tables
+            .typed(skill)
+            .unwrap()
+            .abnormality_apply
+            .iter()
+            .filter(|e| [10152000, 10152001].contains(&e.id))
+            .map(|e| (e.id, e.fixed, e.delay))
+            .collect()
+    };
+    for skill in [40801, 40802, 40830] {
+        assert_eq!(
+            pb_delay(&r, skill),
+            vec![(10152000, false, 300.0), (10152001, false, 300.0)]
+        );
+    }
+
+    // Invalid inputs rejected with Asura's exact messages.
+    r.host
+        .kernel
+        .commands
+        .execute(&mut r.dispatch, &["pb".into(), "abc".into()])
+        .unwrap();
+    assert!(r
+        .chat
+        .logs()
+        .last()
+        .unwrap()
+        .contains("Please enter a number to specify speed"));
+
+    for bad in ["209", "421"] {
+        r.host
+            .kernel
+            .commands
+            .execute(&mut r.dispatch, &["pb".into(), bad.into()])
+            .unwrap();
+        assert!(r
+            .chat
+            .logs()
+            .last()
+            .unwrap()
+            .contains("PB speed should be between [210, 420]"));
+    }
+
+    // Valid speed updates setting + all three PB skills immediately.
+    r.host
+        .kernel
+        .commands
+        .execute(&mut r.dispatch, &["pb".into(), "245".into()])
+        .unwrap();
+    assert!(r
+        .chat
+        .logs()
+        .last()
+        .unwrap()
+        .contains("PB speed has been set to 245ms"));
+    assert_eq!(r.host.kernel.settings.pb(), 245.0);
+    for skill in [40801, 40802, 40830] {
+        assert_eq!(
+            pb_delay(&r, skill),
+            vec![(10152000, false, 245.0), (10152001, false, 245.0)]
+        );
+    }
+
+    // Disk reload updates PB speed live on reload_settings.
+    let config_path = r.root().join("config.json");
+    std::fs::write(
+        &config_path,
+        serde_json::to_vec_pretty(&json!({
+            "enabled": true, "block": true, "jaunt": true, "debug": false,
+            "dash": 25, "delay": 0, "pb": 210
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    g.reload_settings(&mut r.dispatch).unwrap();
+    assert_eq!(r.host.kernel.settings.pb(), 210.0);
+    assert_eq!(
+        pb_delay(&r, 40801),
+        vec![(10152000, false, 210.0), (10152001, false, 210.0)]
+    );
+
+    g.close(&mut r.dispatch).unwrap();
+    assert!(
+        !r.host.kernel.commands.names().iter().any(|n| n == "pb"),
+        "pb command must be removed on close"
+    );
+}
+
+#[test]
+fn gunner_instance_skill_ex_emits_instance_arrow_while_non_gunner_unchanged() {
+    let Some((mut r, g)) = gunner() else { return; };
+    r.packet(
+        "C_START_INSTANCE_SKILL_EX",
+        json!({
+            "skill": 61101,
+            "projectile": 777,
+            "loc": {"x": 1, "y": 2, "z": 3},
+            "dest": {"x": 45, "y": 55, "z": 6},
+            "w": 1
+        }),
+        false,
+    );
+    r.dispatch.emitted_packets.clear();
+    r.packet(
+        "S_ACTION_STAGE",
+        json!({"gameId": 111, "skill": 61101, "stage": 0, "speed": 1, "id": 88, "loc": {"x": 1, "y": 2, "z": 3}}),
+        true,
+    );
+    // Drain the 0ms cooldown timer tick and then the 3ms S_INSTANCE_ARROW timer tick.
+    r.advance(0);
+    r.advance(4);
+    let arrow = take(&mut r)
+        .into_iter()
+        .find(|(n, _)| n == "S_INSTANCE_ARROW")
+        .expect("Gunner C_START_INSTANCE_SKILL_EX must synthesize S_INSTANCE_ARROW")
+        .1;
+    assert_eq!(id(&arrow["actionId"]), 88);
+    assert_eq!(arrow["endpoints"][0]["x"], json!(45.0));
+    assert_eq!(arrow["endpoints"][0]["y"], json!(55.0));
+    g.close(&mut r.dispatch).unwrap();
+
+    // Non-Gunner does NOT synthesize S_INSTANCE_ARROW from C_START_INSTANCE_SKILL_EX dest/projectile.
+    let Some((mut r, g)) = setup(0) else { return; };
+    r.packet(
+        "C_START_INSTANCE_SKILL_EX",
+        json!({
+            "skill": 10100,
+            "projectile": 777,
+            "loc": {"x": 1, "y": 2, "z": 3},
+            "dest": {"x": 45, "y": 55, "z": 6},
+            "w": 1
+        }),
+        false,
+    );
+    r.dispatch.emitted_packets.clear();
+    r.packet(
+        "S_ACTION_STAGE",
+        json!({"gameId": 111, "skill": 10100, "stage": 0, "speed": 1, "id": 89, "loc": {"x": 1, "y": 2, "z": 3}}),
+        true,
+    );
+    r.advance(0);
+    r.advance(4);
+    assert!(!names(&mut r).iter().any(|n| n == "S_INSTANCE_ARROW"));
+    g.close(&mut r.dispatch).unwrap();
+}
+
+#[test]
+fn gunner_asura_chains_redirect_backtrack_arrow_and_mana_missile_charge_end() {
+    let Some((mut r, g)) = gunner() else { return; };
+
+    // 1. Mana Missiles (90100, typeId=25): delay=0 on press=true, wiggle=ping.avg (50), no targeting.
+    let delay_90100 = r
+        .host
+        .evaluate(|e| {
+            assert_eq!(e.wiggle(), 50.0);
+            e.skill_delay(
+                90100,
+                crate::prediction::skills::evaluate::Request {
+                    by_grant: false,
+                    press: Some(true),
+                    original: None,
+                },
+            )
+        })
+        .unwrap();
+    assert_eq!(delay_90100, 0);
+
+    // 2. Natural chain on 430101 from a skill with categories [91043, 10090] -> 430190 + S_CONNECT_SKILL_ARROW(430190).
+    // Seed a running Gunner skill whose categories include [91043, 10090] and pendingStartTime=0.
+    r.host
+        .kernel
+        .tables
+        .edit(10100, |v| {
+            v["categories"] = json!([91043, 10090]);
+            v["cancels"]["pendingStartTime"] = json!(0);
+            v["cancels"]["pendingEndTime"] = json!(5000);
+            Ok(())
+        })
+        .unwrap();
+    r.host
+        .kernel
+        .tables
+        .edit(430101, |v| {
+            v["noNeedWeapon"] = json!(true);
+            Ok(())
+        })
+        .unwrap();
+    r.host
+        .kernel
+        .tables
+        .edit(430190, |v| {
+            v["noNeedWeapon"] = json!(true);
+            Ok(())
+        })
+        .unwrap();
+    r.host
+        .kernel
+        .tables
+        .edit(430131, |v| {
+            v["noNeedWeapon"] = json!(true);
+            Ok(())
+        })
+        .unwrap();
+    r.packet(
+        "S_ACTION_STAGE",
+        json!({"gameId": 111, "skill": 10100, "stage": 0, "speed": 1, "id": 10, "loc": {"x": 1, "y": 2, "z": 3}}),
+        true,
+    );
+    r.dispatch.emitted_packets.clear();
+    assert!(r
+        .packet(
+            "C_START_SKILL",
+            json!({"skill": 430101, "loc": {"x": 1, "y": 2, "z": 3}, "dest": {"x": 0, "y": 0, "z": 0}, "w": 1, "moving": false, "continue": false}),
+            false,
+        )
+        .is_none());
+    r.advance(25);
+    let emitted = take(&mut r);
+    let arrow = emitted
+        .iter()
+        .find(|(n, _)| n == "S_CONNECT_SKILL_ARROW")
+        .expect("Asura Gunner 430101 chain must emit S_CONNECT_SKILL_ARROW")
+        .1
+        .clone();
+    assert_eq!(id(&arrow["skill"]), 430190);
+    assert_eq!(r.host.kernel.tables.arrow(430190).unwrap().skill, 430190);
+
+    // 3. Abnormality redirect (10152331: 430101 -> 430131) without natural chain sets abn=true, skips arrow!
+    r.packet(
+        "S_ABNORMALITY_BEGIN",
+        json!({"target": 111, "source": 111, "id": 10152331, "duration": 5000, "stacks": 1}),
+        false,
+    );
+    r.host
+        .kernel
+        .tables
+        .edit(10100, |v| {
+            v["categories"] = json!([1]);
+            Ok(())
+        })
+        .unwrap();
+    r.packet(
+        "S_ACTION_STAGE",
+        json!({"gameId": 111, "skill": 10100, "stage": 0, "speed": 1, "id": 11, "loc": {"x": 1, "y": 2, "z": 3}}),
+        true,
+    );
+    r.dispatch.emitted_packets.clear();
+    assert!(r
+        .packet(
+            "C_START_SKILL",
+            json!({"skill": 430101, "loc": {"x": 1, "y": 2, "z": 3}, "dest": {"x": 0, "y": 0, "z": 0}, "w": 1, "moving": false, "continue": false}),
+            false,
+        )
+        .is_none());
+    r.advance(60);
+    let emitted = take(&mut r);
+    assert!(
+        !emitted.iter().any(|(n, _)| n == "S_CONNECT_SKILL_ARROW"),
+        "abn redirect without chain must not emit S_CONNECT_SKILL_ARROW"
+    );
+    assert!(
+        emitted
+            .iter()
+            .any(|(n, p)| n == "S_ACTION_STAGE" && id(&p["skill"]) == 430131),
+        "redirected 430131 must start directly: {emitted:?}"
+    );
+
+    // 4. Redirect backtrack within <= 500ms of already-running 430131 reverts to original 430101 (type=6, code=666).
+    // 430131's own abnormalityConsume.stage clears 10152331 at delay=0, so re-apply the redirect buff
+    // (as a local/predicted buff) while 430131 is still active to exercise Asura's redirectHistory backtrack branch.
+    r.packet(
+        "S_ABNORMALITY_BEGIN",
+        json!({"target": 111, "source": 111, "id": 10152331, "duration": 5000, "stacks": 1}),
+        true,
+    );
+    let plan = r
+        .host
+        .evaluate(|e| {
+            e.new_skill(
+                430101,
+                crate::prediction::skills::evaluate::Request {
+                    by_grant: false,
+                    press: None,
+                    original: Some(430101),
+                },
+            )
+        })
+        .unwrap();
+    assert_eq!(plan.skill, Some(430101));
+    assert_eq!(plan.kind, Some(6));
+    assert_eq!(plan.code, Some(666));
+    assert!(!plan.has("chain"));
+    assert!(plan.has("abn"));
+
+    // 5. Gunner Mana Missiles charge release emits S_ACTION_END(type=44) before S_GRANT_SKILL.
+    r.host
+        .kernel
+        .tables
+        .edit(90100, |v| {
+            v["noNeedWeapon"] = json!(true);
+            Ok(())
+        })
+        .unwrap();
+    r.host
+        .kernel
+        .tables
+        .edit(90110, |v| {
+            v["noNeedWeapon"] = json!(true);
+            Ok(())
+        })
+        .unwrap();
+    r.packet(
+        "S_ACTION_STAGE",
+        json!({"gameId": 111, "skill": 90100, "stage": 0, "speed": 1, "id": 12, "loc": {"x": 1, "y": 2, "z": 3}}),
+        true,
+    );
+    r.advance(200);
+    r.dispatch.emitted_packets.clear();
+    assert!(r
+        .packet(
+            "C_PRESS_SKILL",
+            json!({"skill": 90100, "press": false, "loc": {"x": 1, "y": 2, "z": 3}, "w": 1}),
+            false,
+        )
+        .is_none());
+    r.advance(250);
+    r.advance(251);
+    let seq = take(&mut r);
+    let end_idx = seq
+        .iter()
+        .position(|(n, p)| n == "S_ACTION_END" && id(&p["skill"]) == 90100 && p["type"] == 44);
+    let grant_idx = seq.iter().position(|(n, _)| n == "S_GRANT_SKILL");
+    assert!(
+        matches!((end_idx, grant_idx), (Some(e), Some(gr)) if e < gr),
+        "Gunner charge release must emit S_ACTION_END(44) before S_GRANT_SKILL, got: {seq:?}"
+    );
+    g.close(&mut r.dispatch).unwrap();
+}
+
+#[test]
+fn gunner_abnormalities_passivity_gating_level_conflict_and_cooldown_cdr_and_type261() {
+    let Some((mut r, g)) = gunner() else { return; };
+    *r.records.lock().unwrap() = json!({
+        "abnormality": {
+            "30030": {"id": 30030, "kind": 500, "level": 2, "time": 5000, "infinity": false, "bySkillCategory": [], "AbnormalityEffect": []},
+            "30031": {"id": 30031, "kind": 500, "level": 3, "time": 5000, "infinity": false, "bySkillCategory": [], "AbnormalityEffect": []},
+            "30032": {"id": 30032, "kind": 500, "level": 1, "time": 5000, "infinity": false, "bySkillCategory": [], "AbnormalityEffect": []},
+            "77701": {"id": 77701, "kind": 501, "level": 1, "time": 0, "infinity": true, "bySkillCategory": [91041], "AbnormalityEffect": [{"type": 208, "value": 0.9}]},
+            "77702": {"id": 77702, "kind": 502, "level": 1, "time": 1000, "infinity": false, "bySkillCategory": [91041], "AbnormalityEffect": [{"type": 210, "method": 0, "value": 0}, {"type": 261, "method": 2, "value": 91041}]}
+        },
+        "passivity": {
+            "88801": {"id": 88801, "type": 71, "prob": 1, "condition": 0, "conditionCategory": [91041], "value": 0.8}
+        },
+        "crystalInfo": {
+            "99901": [88801]
+        },
+        "itemInfo": {}
+    });
+
+    // 1. requiredPassivity (30007 on skill 30100 -> abnormality 30030): skipped when absent!
+    r.packet(
+        "S_ACTION_STAGE",
+        json!({"gameId": 111, "skill": 30100, "stage": 0, "speed": 1, "id": 20, "loc": {"x": 1, "y": 2, "z": 3}}),
+        true,
+    );
+    r.dispatch.emitted_packets.clear();
+    r.advance(20);
+    assert!(
+        !names(&mut r).iter().any(|n| n == "S_ABNORMALITY_BEGIN"),
+        "30030 must not apply without requiredPassivity 30007"
+    );
+
+    // Enable glyph 30007 + put lower-level same-kind 30032 active -> applying 30030 ends 30032 and fires at delay+10ms!
+    r.packet(
+        "S_CREST_INFO",
+        json!({"crests": [{"id": 30007, "enable": true}]}),
+        false,
+    );
+    r.packet(
+        "S_ABNORMALITY_BEGIN",
+        json!({"target": 111, "source": 111, "id": 30032, "duration": 5000, "stacks": 1}),
+        false,
+    );
+    r.dispatch.emitted_packets.clear();
+    r.packet(
+        "S_ACTION_STAGE",
+        json!({"gameId": 111, "skill": 30100, "stage": 0, "speed": 1, "id": 21, "loc": {"x": 1, "y": 2, "z": 3}}),
+        true,
+    );
+    r.advance(25);
+    assert!(
+        !names(&mut r).iter().any(|n| n == "S_ABNORMALITY_BEGIN"),
+        "delay+10 means 30030 has not fired at +5ms"
+    );
+    r.advance(35);
+    let emitted = take(&mut r);
+    assert!(
+        emitted
+            .iter()
+            .any(|(n, p)| n == "S_ABNORMALITY_END" && id(&p["id"]) == 30032),
+        "equal/lower level same-kind 30032 must be ended before 30030 begins: {emitted:?}"
+    );
+    assert!(
+        emitted
+            .iter()
+            .any(|(n, p)| n == "S_ABNORMALITY_BEGIN" && id(&p["id"]) == 30030),
+        "30030 must begin at delay+10ms when requiredPassivity is active: {emitted:?}"
+    );
+
+    // Higher-level same-kind 30031 blocks 30030!
+    r.packet(
+        "S_ABNORMALITY_BEGIN",
+        json!({"target": 111, "source": 111, "id": 30031, "duration": 5000, "stacks": 1}),
+        false,
+    );
+    r.dispatch.emitted_packets.clear();
+    r.packet(
+        "S_ACTION_STAGE",
+        json!({"gameId": 111, "skill": 30100, "stage": 0, "speed": 1, "id": 22, "loc": {"x": 1, "y": 2, "z": 3}}),
+        true,
+    );
+    r.advance(60);
+    assert!(
+        !names(&mut r).iter().any(|n| n == "S_ABNORMALITY_BEGIN"),
+        "higher-level same-kind 30031 must block 30030"
+    );
+
+    // 2. Effect 210 allowed on Gunner (S_SKILL_CATEGORY disabled on fake BEGIN, re-enabled on fake END)
+    //    and Effect 261 method 2 triggers category cooldown on fake END after full duration.
+    r.packet(
+        "S_SKILL_LIST",
+        json!({"skills": [{"id": 410101, "active": true}]}),
+        false,
+    );
+    r.dispatch.emitted_packets.clear();
+    r.packet(
+        "S_ABNORMALITY_BEGIN",
+        json!({"target": 111, "source": 0, "id": 77702, "duration": 1000, "stacks": 1}),
+        true,
+    );
+    let cat_off = take(&mut r);
+    assert!(
+        cat_off
+            .iter()
+            .any(|(n, p)| n == "S_SKILL_CATEGORY" && id(&p["category"]) == 91041 && p["enabled"] == false),
+        "Gunner must emit S_SKILL_CATEGORY(false) for type 210: {cat_off:?}"
+    );
+
+    // Equip crystal 99901 (passivity 88801 => 20% CDR on cat 91041) + abnorm 77701 (10% CDR on cat 91041).
+    r.packet(
+        "S_ITEMLIST",
+        json!({
+            "gameId": 111,
+            "container": 14,
+            "pocket": 0,
+            "first": true,
+            "more": false,
+            "size": 1,
+            "money": 0,
+            "items": [{"id": 1, "slot": 1, "dbid": 10, "hasEtching": false, "crystals": [99901], "passivitySet": 0, "passivitySets": []}]
+        }),
+        false,
+    );
+    r.packet(
+        "S_ABNORMALITY_BEGIN",
+        json!({"target": 111, "source": 0, "id": 77701, "duration": 2147483647, "stacks": 1}),
+        false,
+    );
+    r.advance(1100);
+    r.dispatch.emitted_packets.clear();
+    // Fake S_ABNORMALITY_END for 77702 after >= 1000ms triggers type 210 enable AND type 261 cooldown on 410101!
+    // Base cooldown of 410101 is 80000ms; 80000 * 0.8 * 0.9 = 57600ms, plus applyCooldown ["41-0","41-2","41-30"].
+    r.packet(
+        "S_ABNORMALITY_END",
+        json!({"target": 111, "id": 77702}),
+        true,
+    );
+    let end_pkts = take(&mut r);
+    assert!(
+        end_pkts
+            .iter()
+            .any(|(n, p)| n == "S_SKILL_CATEGORY" && id(&p["category"]) == 91041 && p["enabled"] == true),
+        "Gunner must re-enable S_SKILL_CATEGORY on type 210 end: {end_pkts:?}"
+    );
+    let cd_skills: Vec<(u32, i64)> = end_pkts
+        .iter()
+        .filter(|(n, _)| n == "S_START_COOLTIME_SKILL")
+        .map(|(_, p)| (id(&p["skill"]), p["cooldown"].as_i64().unwrap()))
+        .collect();
+    assert_eq!(
+        cd_skills,
+        vec![
+            (410101, 57600),
+            (410100, 57600),
+            (410102, 57600),
+            (410130, 57600),
+        ],
+        "Gunner type 261 cooldown must apply passiveCooldownRate * abnormCooldownRate and level-based applyCooldown"
+    );
+
+    // 3. Real S_START_COOLTIME_SKILL reduction on Gunner uses ping - jitter - 15 (50 - 10 - 15 = 25).
+    let raw = r
+        .packet(
+            "S_START_COOLTIME_SKILL",
+            json!({"skill": 150100, "cooldown": 8000}),
+            false,
+        )
+        .unwrap();
+    assert_eq!(
+        decode(&mut r, "S_START_COOLTIME_SKILL", &raw)["cooldown"],
+        json!(7975)
+    );
+    g.close(&mut r.dispatch).unwrap();
 }

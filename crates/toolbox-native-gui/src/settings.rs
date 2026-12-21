@@ -106,6 +106,7 @@ fn field_label(module: &str, key: &str) -> String {
         match key {
             "maxPingCacheSize" => return "Max Ping Cache Size".into(),
             "maxAcceptedJitter" => return "Max Accepted Jitter".into(),
+            "pb" => return "Gunner PB Speed (ms)".into(),
             _ => {}
         }
     }
@@ -347,9 +348,20 @@ impl SettingsWindow {
                                         .map(|error| (key.clone(), error));
                                 } else {
                                     view.error = view.field(key).and_then(|old| {
-                                        parse_value(old, text)
-                                            .err()
-                                            .map(|error| (key.clone(), error))
+                                        let parsed = match parse_value(old, text) {
+                                            Ok(v) => v,
+                                            Err(error) => return Some((key.clone(), error)),
+                                        };
+                                        if view.id == "ping-remover-legacy" && key == "pb" {
+                                            let n = parsed.as_f64().unwrap_or(f64::NAN);
+                                            if !(210.0..=420.0).contains(&n) {
+                                                return Some((
+                                                    key.clone(),
+                                                    "PB speed should be between 210 and 420.".into(),
+                                                ));
+                                            }
+                                        }
+                                        None
                                     });
                                 }
                                 cx.notify();
@@ -513,6 +525,15 @@ impl SettingsWindow {
             };
             match parse_value(old, &self.input.read(cx).text) {
                 Ok(value) => {
+                    if self.id == "ping-remover-legacy" && key == "pb" {
+                        let n = value.as_f64().unwrap_or(f64::NAN);
+                        if !(210.0..=420.0).contains(&n) {
+                            self.error =
+                                Some((key, "PB speed should be between 210 and 420.".into()));
+                            cx.notify();
+                            return false;
+                        }
+                    }
                     if !self.persist(&key, value, cx) {
                         return false;
                     }

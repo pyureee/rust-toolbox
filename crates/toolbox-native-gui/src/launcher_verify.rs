@@ -254,9 +254,8 @@ pub async fn exercise_launcher(
         view.tab = Tab::Mods;
         view.filter_text.clear();
         view.filter.update(cx, |field, cx| field.set_text(String::new(), cx));
+        view.mod_settings("macro-maker", cx);
         view.mod_settings("dynamic-day", cx);
-        // The launcher also accepts settings requests from the engine.
-        view.mod_settings("auto-banker", cx);
     })?;
     settle(handle, cx).await;
     ensure!(
@@ -264,9 +263,9 @@ pub async fn exercise_launcher(
             && view.mod_settings_tab.as_ref().is_some_and(|tab| tab.id == "dynamic-day")
             && view.day_data.is_some()
             && view.filtered().iter().any(|module| module.id == "dynamic-day"))?,
-        "Dynamic Day should be in My Mods and should keep the single tab"
+        "Dynamic Day should replace Macro Maker in the settings tab"
     );
-    checks.push("Dynamic Day is listed in My Mods; second settings request is ignored");
+    checks.push("Dynamic Day replaces Macro Maker in the single settings tab");
     ensure!(
         handle.update(cx, |view, _, _| view
             .day_data
@@ -412,21 +411,9 @@ pub async fn exercise_launcher(
             .update_dynamic_day(original_day.as_object().unwrap().clone());
         result?;
         view.reload_dynamic_day(cx);
-        view.close_mod_settings(cx);
-        view.mod_settings("auto-banker", cx);
-        ensure!(view.tab == Tab::ModSettings
-            && view.mod_settings_tab.as_ref().is_some_and(|page| page.id == "auto-banker" && page.editor.is_some()),
-            "Auto Banker settings did not open inside the launcher");
-        view.tab = Tab::Mods;
-        view.mod_settings("dynamic-day", cx);
-        ensure!(view.mod_settings_tab.as_ref().is_some_and(|page| page.id == "auto-banker"),
-            "Leaving the tab allowed another settings page to open");
-        view.close_mod_settings(cx);
-        ensure!(view.tab == Tab::Mods && view.mod_settings_tab.is_none(),
-            "Closing Auto Banker did not free the single settings slot");
-        Ok::<_, anyhow::Error>(())
+        verify_settings_switch(view, cx)
     })??;
-    checks.push("Auto Banker uses the shared tab; closing allows another mod settings page");
+    checks.push("My Mods reopens the same editor and replaces it when another mod is selected");
     let saved: serde_json::Value =
         serde_json::from_slice(&std::fs::read(root.join("desktop-ui.json"))?)?;
     ensure!(
@@ -446,4 +433,58 @@ pub async fn exercise_launcher(
         )?,
     )?;
     Ok(())
+}
+
+fn verify_settings_switch(view: &mut Launcher, cx: &mut Context<Launcher>) -> anyhow::Result<()> {
+    use anyhow::ensure;
+    view.tab = Tab::Mods;
+    view.mod_settings("macro-maker", cx);
+    let editor = view.mod_settings_tab.as_ref()
+        .filter(|page| page.id == "macro-maker")
+        .and_then(|page| page.editor.clone())
+        .ok_or_else(|| anyhow::anyhow!("Macro Maker did not replace the previous settings page"))?;
+    view.tab = Tab::Mods;
+    view.mod_settings("macro-maker", cx);
+    ensure!(view.tab == Tab::ModSettings && view.mod_settings_tab.as_ref()
+        .is_some_and(|page| page.editor.as_ref() == Some(&editor)), "Same editor was recreated");
+    view.tab = Tab::Mods;
+    view.mod_settings("auto-boss-cards", cx);
+    ensure!(view.tab == Tab::ModSettings && view.mod_settings_tab.as_ref()
+        .is_some_and(|page| page.id == "auto-boss-cards" && page.editor.is_some()),
+        "Auto Boss Cards did not replace Macro Maker");
+    view.mod_settings("dynamic-day", cx);
+    ensure!(view.mod_settings_tab.as_ref().is_some_and(|page| page.id == "dynamic-day" && page.editor.is_none()),
+        "Dynamic Day did not replace Auto Boss Cards");
+    view.close_mod_settings(cx);
+    ensure!(view.tab == Tab::Mods && view.mod_settings_tab.is_none(), "Closing should return to My Mods");
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn settings_switch_replaces_the_previous_page() -> anyhow::Result<()> {
+    use std::fs;
+    let root = std::env::temp_dir().join(format!("toolbox-settings-switch-{}", std::process::id()));
+    fs::create_dir(&root)?;
+    let packaged = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../release");
+    for name in ["profile.json", "camera-control.json", "module-catalog.json", "desktop-ui.json"] {
+        fs::copy(packaged.join("defaults").join(name), root.join(name))?;
+    }
+    for name in ["macro-maker/config.json", "auto-boss-cards/config.json", "dynamic-day/settings.json"] {
+        let file = root.join("modules").join(name);
+        fs::create_dir_all(file.parent().unwrap())?;
+        fs::copy(packaged.join("modules").join(name), file)?;
+    }
+    let controller = Controller::open(&root)?;
+    let app = gpui::TestAppContext::single();
+    let result = app.update(|cx| {
+        let view = cx.new(|cx| Launcher::new(controller, true, cx));
+        view.update(cx, |view, cx| {
+            view.mod_settings("dynamic-day", cx);
+            verify_settings_switch(view, cx)
+        })
+    });
+    drop(app);
+    fs::remove_dir_all(root)?;
+    result
 }

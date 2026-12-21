@@ -319,6 +319,7 @@ pub struct Frame {
     pub last: LastFrame,
     pub position: PositionFrame,
     pub jitter: f64,
+    pub ping_avg: f64,
     pub patch: u32,
     pub toolbox: bool,
     pub cooldown: Arc<dyn Fn(u32, Option<u32>) -> Result<bool> + Send + Sync>,
@@ -635,18 +636,14 @@ impl Evaluate<'_> {
     pub fn speed_for(
         tables: &Tables,
         effects_store: &Effects,
-        patch: u32,
-        job: u32,
+        _patch: u32,
+        _job: u32,
         aspd: f64,
         skill: u32,
     ) -> Result<Speed> {
         let typed = tables.typed(skill);
         let effects = effects_store.applied_typed(skill)?;
-        let old_gunner = patch <= 93
-            && job == 9
-            && skill / 10000 == 5
-            && ![0, 10, 20].contains(&(skill % 100));
-        let mut real = if typed.as_ref().is_some_and(|t| t.fixed_speed) || old_gunner {
+        let mut real = if typed.as_ref().is_some_and(|t| t.fixed_speed) {
             1.
         } else {
             aspd
@@ -712,7 +709,7 @@ impl Evaluate<'_> {
             .context("Unknown skill delay metadata")?;
         let kind = typed.type_id;
         if kind == 29
-            || request.press == Some(true) && kind == 25
+            || (request.press == Some(true) && kind == 25 && self.job() != 9)
             || kind == 30 && typed.lockon
         {
             return Ok(30);
@@ -892,6 +889,9 @@ impl Evaluate<'_> {
         }
     }
     pub fn wiggle(&self) -> f64 {
+        if self.job() == 9 {
+            return self.frame.ping_avg;
+        }
         if self.frame.toolbox {
             80. + self.frame.jitter
         } else {
@@ -917,7 +917,11 @@ impl Evaluate<'_> {
         let skill = explicit.unwrap_or_else(|| self.current());
         let anim_all = self.animation_all(skill, 1., count)?;
         let typed = self.tables.typed(skill);
-        let targeting = typed.as_deref().map(|t| t.targeting.as_ref()).unwrap_or(&[]);
+        let targeting = if self.job() == 9 {
+            &[][..]
+        } else {
+            typed.as_deref().map(|t| t.targeting.as_ref()).unwrap_or(&[])
+        };
         let total_len = 2 + targeting.len();
         if total_len <= 16 {
             let mut candidates = [0.0f64; 16];

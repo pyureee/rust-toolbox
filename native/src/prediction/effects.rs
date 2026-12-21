@@ -21,6 +21,9 @@ use toolbox_core::{Dispatch, FieldValue, HookFilter, HookOptions};
 pub struct AppliedEffects {
     pub abnorm_speed: f64,
     pub passive_speed: f64,
+    pub abnorm_cooldown_value: f64,
+    pub abnorm_cooldown_rate: f64,
+    pub passive_cooldown_rate: f64,
     pub charge_speed: f64,
     pub lockon: f64,
     pub block: bool,
@@ -37,6 +40,9 @@ impl Default for AppliedEffects {
         Self {
             abnorm_speed: 1.,
             passive_speed: 1.,
+            abnorm_cooldown_value: 0.,
+            abnorm_cooldown_rate: 0.,
+            passive_cooldown_rate: 0.,
             charge_speed: 0.,
             lockon: 0.,
             block: false,
@@ -54,6 +60,9 @@ impl AppliedEffects {
     pub const UNSET: Self = Self {
         abnorm_speed: f64::NAN,
         passive_speed: f64::NAN,
+        abnorm_cooldown_value: f64::NAN,
+        abnorm_cooldown_rate: f64::NAN,
+        passive_cooldown_rate: f64::NAN,
         charge_speed: f64::NAN,
         lockon: f64::NAN,
         block: false,
@@ -69,6 +78,18 @@ impl AppliedEffects {
         Self {
             abnorm_speed: number(v.get("abnormSpeed")),
             passive_speed: number(v.get("passiveSpeed")),
+            abnorm_cooldown_value: v
+                .get("abnormCooldownValue")
+                .map(|x| number(Some(x)))
+                .unwrap_or(0.),
+            abnorm_cooldown_rate: v
+                .get("abnormCooldownRate")
+                .map(|x| number(Some(x)))
+                .unwrap_or(0.),
+            passive_cooldown_rate: v
+                .get("passiveCooldownRate")
+                .map(|x| number(Some(x)))
+                .unwrap_or(0.),
             charge_speed: number(v.get("chargeSpeed")),
             lockon: number(v.get("lockon")),
             block: truth(&v["block"]),
@@ -181,6 +202,8 @@ struct TypedState {
     glyphs: HashMap<Box<str>, bool>,
     buffs: HashMap<Box<str>, bool>,
     armor_rolls: HashMap<Box<str>, bool>,
+    gear_passivities: HashMap<Box<str>, bool>,
+    etching_passivities: HashMap<Box<str>, bool>,
     polishing: HashMap<Box<str>, bool>,
     talents: HashMap<Box<str>, Option<f64>>,
     info_abnorm_dirty: bool,
@@ -339,6 +362,9 @@ pub struct Effects {
     version: AtomicU64,
     passives_shared: OnceLock<Arc<dyn Fn() -> Arc<Value> + Send + Sync>>,
     passives_set: OnceLock<Arc<dyn Fn() -> Arc<HashSet<Box<str>>> + Send + Sync>>,
+    passivity_data: OnceLock<Arc<dyn Fn(u32) -> Option<Arc<Value>> + Send + Sync>>,
+    crystal_passivities: OnceLock<Arc<dyn Fn(u32) -> Vec<u32> + Send + Sync>>,
+    item_passivities: OnceLock<Arc<dyn Fn(u32) -> Vec<u32> + Send + Sync>>,
     tables: OnceLock<Arc<Tables>>,
     cache_key: OnceLock<Arc<dyn Fn() -> Option<(u64, u64)> + Send + Sync>>,
     applied_cache: Mutex<((u64, u64, u64), HashMap<u32, (Arc<Value>, AppliedEffects)>)>,
@@ -409,6 +435,9 @@ impl Effects {
             version: AtomicU64::new(0),
             passives_shared: OnceLock::new(),
             passives_set: OnceLock::new(),
+            passivity_data: OnceLock::new(),
+            crystal_passivities: OnceLock::new(),
+            item_passivities: OnceLock::new(),
             tables: OnceLock::new(),
             cache_key: OnceLock::new(),
             applied_cache: Mutex::new(((u64::MAX, u64::MAX, u64::MAX), HashMap::new())),
@@ -588,6 +617,113 @@ impl Effects {
         let _ = self.passives_set.set(passives_set);
         let _ = self.tables.set(tables);
         let _ = self.cache_key.set(cache_key);
+    }
+    pub fn bind_gunner_data(
+        &self,
+        passivity_data: Arc<dyn Fn(u32) -> Option<Arc<Value>> + Send + Sync>,
+        crystal_passivities: Arc<dyn Fn(u32) -> Vec<u32> + Send + Sync>,
+        item_passivities: Arc<dyn Fn(u32) -> Vec<u32> + Send + Sync>,
+    ) {
+        let _ = self.passivity_data.set(passivity_data);
+        let _ = self.crystal_passivities.set(crystal_passivities);
+        let _ = self.item_passivities.set(item_passivities);
+    }
+    pub fn invalidate_cache(&self) {
+        self.version.fetch_add(1, Ordering::AcqRel);
+    }
+    pub fn sync_gunner_gear_passivities(&self) {
+        if self.library.job() != 9 {
+            return;
+        }
+        let player = self.library.player_shared();
+        let mut next = HashMap::new();
+        if let Some(crystals_fn) = self.crystal_passivities.get() {
+            for crystal in player["inven"]["crystals"].as_array().into_iter().flatten() {
+                if let Some(cid) = crystal.as_u64().map(|v| v as u32) {
+                    for pid in crystals_fn(cid) {
+                        next.insert(pid.to_string().into_boxed_str(), true);
+                    }
+                }
+            }
+        }
+        if let Some(items_fn) = self.item_passivities.get() {
+            for item in player["inven"]["equipment"].as_array().into_iter().flatten() {
+                if let Some(iid) = item.as_u64().map(|v| v as u32) {
+                    for pid in items_fn(iid) {
+                        next.insert(pid.to_string().into_boxed_str(), true);
+                    }
+                }
+            }
+        }
+        self.typed.lock().unwrap().gear_passivities = next;
+        self.version.fetch_add(1, Ordering::AcqRel);
+    }
+    pub fn clear_gunner_etchings(&self) {
+        if self.library.job() != 9 {
+            return;
+        }
+        let mut typed = self.typed.lock().unwrap();
+        if !typed.etching_passivities.is_empty() {
+            typed.etching_passivities.clear();
+            drop(typed);
+            self.version.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+    pub fn record_gunner_etchings(&self, ids: &[u32]) {
+        if self.library.job() != 9 || ids.is_empty() {
+            return;
+        }
+        let mut typed = self.typed.lock().unwrap();
+        for &pid in ids {
+            if pid != 0 {
+                typed
+                    .etching_passivities
+                    .insert(pid.to_string().into_boxed_str(), true);
+            }
+        }
+        drop(typed);
+        self.version.fetch_add(1, Ordering::AcqRel);
+    }
+    pub fn has_passivity_id(&self, id: u32) -> bool {
+        let mut buf = [0u8; 12];
+        let key = fmt_u32_buf(id, &mut buf);
+        if let Some(getter) = self.passives_set.get() {
+            if getter().contains(key) {
+                return true;
+            }
+        } else if (self.view.passives)().get(key).is_some_and(truth) {
+            return true;
+        }
+        let state = self.typed.lock().unwrap();
+        state
+            .etching_passivities
+            .get(key)
+            .or_else(|| state.gear_passivities.get(key))
+            .or_else(|| state.armor_rolls.get(key))
+            .or_else(|| state.glyphs.get(key))
+            .or_else(|| state.buffs.get(key))
+            .copied()
+            .unwrap_or(false)
+    }
+    pub fn abnormalities_with_kind(&self, kind: &Value) -> Vec<(u32, f64)> {
+        if self.active_count.load(Ordering::Acquire) == 0 || kind.is_null() {
+            return Vec::new();
+        }
+        let mut matches = Vec::new();
+        for data in self.active_effects_shared().iter() {
+            let Some(data_kind) = data.get("kind") else {
+                continue;
+            };
+            let same_kind = if data_kind.is_number() && kind.is_number() {
+                number(Some(data_kind)) == number(Some(kind))
+            } else {
+                data_kind == kind
+            };
+            if same_kind {
+                matches.push((id(&data["id"]), number(data.get("level"))));
+            }
+        }
+        matches
     }
     fn sync_info_locked(info: &mut crate::snapshot_value::SnapshotValue, typed: &mut TypedState) {
         if !typed.info_abnorm_dirty {
@@ -910,6 +1046,16 @@ impl Effects {
                 return Some(value.clone());
             }
         }
+        if self.library.job() == 9 {
+            let typed = self.typed.lock().unwrap();
+            if let Some(&val) = typed
+                .etching_passivities
+                .get(key)
+                .or_else(|| typed.gear_passivities.get(key))
+            {
+                return Some(json!(val));
+            }
+        }
         let info = self.info.lock().unwrap();
         for table in ["armorRolls", "glyphs", "buffs"] {
             if let Some(value) = info[table].get(key) {
@@ -1162,7 +1308,11 @@ impl Effects {
         }
         drop(typed);
         drop(info);
-        self.version.fetch_add(1, Ordering::AcqRel);
+        if self.library.job() == 9 {
+            self.sync_gunner_gear_passivities();
+        } else {
+            self.version.fetch_add(1, Ordering::AcqRel);
+        }
     }
     fn abnormality_raw(
         &self,
@@ -1387,11 +1537,13 @@ impl Effects {
         {
             return Ok(None);
         }
+        let is_gunner = self.library.job() == 9;
         let mut out = AppliedEffects::default();
         let mut passives_loaded: Option<Arc<HashSet<Box<str>>>> = None;
-        let mut active_inline = [0u32; 32];
+        let mut active_inline = [(0u32, 1.0f64); 32];
         let mut active_inline_len = 0usize;
-        let mut active_overflow: Option<Vec<u32>> = None;
+        let mut active_overflow: Option<Vec<(u32, f64)>> = None;
+        let mut gunner_passivity_ids: Option<Vec<u32>> = None;
         {
             let state = self.typed.lock().unwrap();
             if !state.extra_abnormality.is_empty() {
@@ -1425,6 +1577,16 @@ impl Effects {
                             });
                             if passives.contains(key.as_ref()) {
                                 true
+                            } else if is_gunner {
+                                state
+                                    .etching_passivities
+                                    .get(key.as_ref())
+                                    .or_else(|| state.gear_passivities.get(key.as_ref()))
+                                    .or_else(|| state.armor_rolls.get(key.as_ref()))
+                                    .or_else(|| state.glyphs.get(key.as_ref()))
+                                    .or_else(|| state.buffs.get(key.as_ref()))
+                                    .copied()
+                                    .unwrap_or(false)
                             } else {
                                 state
                                     .armor_rolls
@@ -1471,26 +1633,70 @@ impl Effects {
                     .as_deref()
                     .map(|t| t.applied_effects.accounted_abnormals.as_ref())
                     .unwrap_or(&[]);
-                for &aid in state.abnormality.keys() {
+                for (&aid, entry) in &state.abnormality {
                     if accounted.contains(&aid) {
                         continue;
                     }
+                    let stacks = if entry.stacks.is_finite() {
+                        entry.stacks
+                    } else {
+                        1.0
+                    };
                     if active_inline_len < active_inline.len() {
-                        active_inline[active_inline_len] = aid;
+                        active_inline[active_inline_len] = (aid, stacks);
                         active_inline_len += 1;
                     } else {
-                        active_overflow.get_or_insert_with(Vec::new).push(aid);
+                        active_overflow
+                            .get_or_insert_with(Vec::new)
+                            .push((aid, stacks));
                     }
                 }
             }
+            if is_gunner && self.passivity_data.get().is_some() {
+                let passives = passives_loaded.get_or_insert_with(|| {
+                    if let Some(getter) = self.passives_set.get() {
+                        getter()
+                    } else {
+                        Arc::new(HashSet::new())
+                    }
+                });
+                let mut merged: HashMap<&str, bool> = HashMap::new();
+                for (k, &v) in &state.buffs {
+                    merged.insert(k.as_ref(), v);
+                }
+                for (k, &v) in &state.glyphs {
+                    merged.insert(k.as_ref(), v);
+                }
+                for (k, &v) in &state.armor_rolls {
+                    merged.insert(k.as_ref(), v);
+                }
+                for (k, &v) in &state.gear_passivities {
+                    merged.insert(k.as_ref(), v);
+                }
+                for (k, &v) in &state.etching_passivities {
+                    merged.insert(k.as_ref(), v);
+                }
+                for k in passives.iter() {
+                    merged.insert(k.as_ref(), true);
+                }
+                let ids: Vec<u32> = merged
+                    .into_iter()
+                    .filter(|(_, enabled)| *enabled)
+                    .filter_map(|(k, _)| k.parse::<u32>().ok())
+                    .collect();
+                if !ids.is_empty() {
+                    gunner_passivity_ids = Some(ids);
+                }
+            }
         }
+        let categories: &[u32] = skill_typed
+            .as_deref()
+            .map(|t| t.categories.as_ref())
+            .unwrap_or(&[]);
         if active_inline_len > 0 {
-            let categories: &[u32] = skill_typed
-                .as_deref()
-                .map(|t| t.categories.as_ref())
-                .unwrap_or(&[]);
+            let skill_type_id = skill_typed.as_deref().map(|t| t.type_id).unwrap_or(0);
             let overflow_slice = active_overflow.as_deref().unwrap_or(&[]);
-            for &aid in active_inline[..active_inline_len]
+            for &(aid, stacks) in active_inline[..active_inline_len]
                 .iter()
                 .chain(overflow_slice.iter())
             {
@@ -1511,15 +1717,56 @@ impl Effects {
                     continue;
                 }
                 for effect in data["AbnormalityEffect"].as_array().into_iter().flatten() {
+                    if !effect["type"].is_number() {
+                        continue;
+                    }
                     match number(effect.get("type")) {
-                        28.0 if effect["type"].is_number() => {
-                            out.dist *= number(effect.get("value"));
+                        28.0 => {
+                            if is_gunner {
+                                if !matches!(skill_type_id, 22 | 29) {
+                                    out.dist *= 1. - (1. - number(effect.get("value"))) * stacks;
+                                }
+                            } else {
+                                out.dist *= number(effect.get("value"));
+                            }
                         }
-                        29.0 | 236.0 if effect["type"].is_number() => {
+                        29.0 | 236.0 => {
                             out.charge_speed += number(effect.get("value")) - 1.;
+                        }
+                        208.0 if is_gunner => {
+                            out.abnorm_cooldown_rate +=
+                                (1. - number(effect.get("value"))) * stacks;
+                        }
+                        318.0 if is_gunner => {
+                            out.abnorm_cooldown_value += number(effect.get("value"));
                         }
                         _ => {}
                     }
+                }
+            }
+        }
+        if let (Some(ids), Some(passivity_fn)) = (gunner_passivity_ids, self.passivity_data.get()) {
+            for pid in ids {
+                let Some(data) = passivity_fn(pid) else {
+                    continue;
+                };
+                if number(data.get("prob")) != 1.0 || number(data.get("condition")) != 0.0 {
+                    continue;
+                }
+                let Some(cond_cats) = data["conditionCategory"].as_array() else {
+                    continue;
+                };
+                if !cond_cats.iter().any(|id| numeric(id, 0.))
+                    && !cond_cats.iter().any(|id| {
+                        categories
+                            .iter()
+                            .any(|category| numeric(id, f64::from(*category)))
+                    })
+                {
+                    continue;
+                }
+                if data["type"].is_number() && number(data.get("type")) == 71.0 {
+                    out.passive_cooldown_rate += 1. - number(data.get("value"));
                 }
             }
         }
@@ -1599,12 +1846,29 @@ impl Effects {
                                 Arc::new((self.view.passives)())
                             }
                         });
-                        passives
-                            .get(&effect_id)
-                            .or_else(|| info["armorRolls"].get(&effect_id))
-                            .or_else(|| info["glyphs"].get(&effect_id))
-                            .or_else(|| info["buffs"].get(&effect_id))
-                            .is_some_and(truth)
+                        if let Some(val) = passives.get(&effect_id) {
+                            truth(val)
+                        } else if self.library.job() == 9 {
+                            let typed = self.typed.lock().unwrap();
+                            typed
+                                .etching_passivities
+                                .get(effect_id.as_str())
+                                .or_else(|| typed.gear_passivities.get(effect_id.as_str()))
+                                .copied()
+                                .unwrap_or_else(|| {
+                                    info["armorRolls"]
+                                        .get(&effect_id)
+                                        .or_else(|| info["glyphs"].get(&effect_id))
+                                        .or_else(|| info["buffs"].get(&effect_id))
+                                        .is_some_and(truth)
+                                })
+                        } else {
+                            info["armorRolls"]
+                                .get(&effect_id)
+                                .or_else(|| info["glyphs"].get(&effect_id))
+                                .or_else(|| info["buffs"].get(&effect_id))
+                                .is_some_and(truth)
+                        }
                     }
                     "skillPolishing" => info["skillPolishing"].get(&effect_id).is_some_and(truth),
                     _ => {

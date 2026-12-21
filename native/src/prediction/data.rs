@@ -8,7 +8,10 @@ use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, VecDeque},
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -53,6 +56,10 @@ pub struct Records {
     info: Mutex<Storage>,
     npcs: Mutex<Option<HashMap<(u32, u32), PrNpcInfo>>>,
     error: Mutex<Option<String>>,
+    gunner_passivities: Mutex<Option<HashMap<u32, Arc<Value>>>>,
+    gunner_crystals: Mutex<Option<HashMap<u32, Box<[u32]>>>>,
+    gunner_items: Mutex<Option<HashMap<u32, Box<[u32]>>>>,
+    gunner_loaded: AtomicBool,
 }
 #[cfg(feature = "memory-profile")]
 impl crate::memory_profile::Source for Records {
@@ -107,6 +114,10 @@ impl Records {
             info: Mutex::new(Storage::Mutable(value)),
             npcs: Mutex::new(None),
             error: Mutex::new(None),
+            gunner_passivities: Mutex::new(None),
+            gunner_crystals: Mutex::new(None),
+            gunner_items: Mutex::new(None),
+            gunner_loaded: AtomicBool::new(false),
         })
     }
     fn mutable(&self) -> Mutable<'_> {
@@ -231,6 +242,57 @@ impl Records {
             Storage::Mutable(value) => value["loaded"] == true,
             Storage::Frozen(value) => value.loaded(),
         }
+    }
+    pub fn gunner_data_loaded(&self) -> bool {
+        self.gunner_loaded.load(Ordering::Acquire)
+    }
+    pub fn passivity_shared(&self, id: u32) -> Option<Arc<Value>> {
+        if let Some(map) = &*self.gunner_passivities.lock().unwrap() {
+            if let Some(val) = map.get(&id) {
+                return Some(val.clone());
+            }
+        }
+        self.get_shared("passivity", &id.to_string())
+    }
+    pub fn crystal_passivities(&self, id: u32) -> Vec<u32> {
+        if let Some(map) = &*self.gunner_crystals.lock().unwrap() {
+            if let Some(list) = map.get(&id) {
+                return list.to_vec();
+            }
+        }
+        self.get_shared("crystalInfo", &id.to_string())
+            .and_then(|v| {
+                v.as_array().map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| {
+                            x.as_u64()
+                                .map(|n| n as u32)
+                                .or_else(|| x.as_str().and_then(|s| s.parse().ok()))
+                        })
+                        .collect()
+                })
+            })
+            .unwrap_or_default()
+    }
+    pub fn item_passivities(&self, id: u32) -> Vec<u32> {
+        if let Some(map) = &*self.gunner_items.lock().unwrap() {
+            if let Some(list) = map.get(&id) {
+                return list.to_vec();
+            }
+        }
+        self.get_shared("itemInfo", &id.to_string())
+            .and_then(|v| {
+                v.as_array().map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| {
+                            x.as_u64()
+                                .map(|n| n as u32)
+                                .or_else(|| x.as_str().and_then(|s| s.parse().ok()))
+                        })
+                        .collect()
+                })
+            })
+            .unwrap_or_default()
     }
     pub fn error(&self) -> Option<String> {
         self.error.lock().unwrap().clone()
@@ -397,6 +459,10 @@ impl Loader {
             )),
             npcs: Mutex::new(None),
             error: Mutex::new(None),
+            gunner_passivities: Mutex::new(None),
+            gunner_crystals: Mutex::new(None),
+            gunner_items: Mutex::new(None),
+            gunner_loaded: AtomicBool::new(false),
         });
         #[cfg(feature = "memory-profile")]
         crate::memory_profile::register(&records);
@@ -897,6 +963,281 @@ fn ingest_flat(info: &mut Value, table: &str, nodes: Value, category: &str) -> R
         info[table][id] = attrs;
     }
     Ok(())
+}
+
+enum GunnerPhase {
+    Passivity,
+    Customizing,
+    Crystals,
+    Items,
+    Done,
+}
+
+/// Lazy datacenter loader used strictly when Gunner (`job == 9`) is active.
+/// Fetches passivities, crystal passivity links, and gear `linkPassivityId`
+/// without altering `Loader::start`'s initial query sequence or frozen tables.
+pub struct GunnerDataLoader {
+    records: Arc<Records>,
+    broker: Arc<Broker>,
+    client: u64,
+    owner: Owner,
+    phase: GunnerPhase,
+    pending_one: Option<Ticket>,
+    pending_many: Option<Batch>,
+    item_tickets: VecDeque<(String, Vec<Value>)>,
+    item_rows: Vec<Value>,
+    passivity_links: HashMap<u32, Box<[u32]>>,
+}
+
+impl GunnerDataLoader {
+    pub fn start(
+        records: Arc<Records>,
+        broker: Arc<Broker>,
+        client: u64,
+        owner: Owner,
+    ) -> Result<Self> {
+        let batch = Batch::new(
+            broker.clone(),
+            client,
+            owner.clone(),
+            vec![
+                ("/Passivity/Passive@id>=?".into(), vec![json!(100000)]),
+                ("/Passivity/Passive@id<?".into(), vec![json!(100000)]),
+            ],
+        )?;
+        Ok(Self {
+            records,
+            broker,
+            client,
+            owner,
+            phase: GunnerPhase::Passivity,
+            pending_one: None,
+            pending_many: Some(batch),
+            item_tickets: VecDeque::new(),
+            item_rows: Vec::new(),
+            passivity_links: HashMap::new(),
+        })
+    }
+
+    fn start_next_item_query(&mut self) -> Result<()> {
+        if let Some((path, args)) = self.item_tickets.pop_front() {
+            self.pending_one = Some(self.broker.request(
+                self.client,
+                &self.owner,
+                crate::query::Request {
+                    query: path,
+                    arguments: json!(args),
+                    find_all: true,
+                    children: false,
+                    attribute_filter: json!(["id", "linkPassivityId"]),
+                },
+                30_000,
+            )?);
+        }
+        Ok(())
+    }
+
+    pub fn poll(&mut self) -> Result<bool> {
+        loop {
+            match self.phase {
+                GunnerPhase::Done => return Ok(true),
+                GunnerPhase::Passivity => {
+                    let Some(batch) = self.pending_many.as_mut() else {
+                        self.phase = GunnerPhase::Done;
+                        return Ok(true);
+                    };
+                    let Some(result) = batch.poll() else {
+                        return Ok(false);
+                    };
+                    self.pending_many = None;
+                    let nodes = result?;
+                    let mut map = HashMap::with_capacity(nodes.len());
+                    for mut node in nodes {
+                        let mut attrs = node
+                            .get_mut("attributes")
+                            .map(Value::take)
+                            .unwrap_or(Value::Null);
+                        if let Some(Value::Array(children)) = node.get_mut("children").map(Value::take) {
+                            for mut child in children {
+                                if let Some(name) = child
+                                    .get("name")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_owned)
+                                {
+                                    if !crate::settings::truthy(&attrs[&name]) {
+                                        attrs[&name] = json!([]);
+                                    }
+                                    if let Some(arr) = attrs[&name].as_array_mut() {
+                                        arr.push(
+                                            child
+                                                .get_mut("attributes")
+                                                .map(Value::take)
+                                                .unwrap_or(Value::Null),
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        let cats: Vec<_> = attrs["conditionCategory"]
+                            .as_str()
+                            .unwrap_or("")
+                            .split(',')
+                            .filter(|part| !part.is_empty())
+                            .map(|part| json_number(crate::js_number::number_string(part)))
+                            .collect();
+                        attrs["conditionCategory"] = Value::Array(cats);
+                        if let Some(pid) = attrs["id"]
+                            .as_u64()
+                            .map(|v| v as u32)
+                            .or_else(|| attrs["id"].as_str().and_then(|s| s.parse().ok()))
+                        {
+                            map.insert(pid, Arc::new(attrs));
+                        }
+                    }
+                    *self.records.gunner_passivities.lock().unwrap() = Some(map);
+                    self.phase = GunnerPhase::Customizing;
+                    self.pending_one = Some(library_query::query(
+                        &self.broker,
+                        self.client,
+                        &self.owner,
+                        "/CustomizingItems",
+                        vec![],
+                    )?);
+                }
+                GunnerPhase::Customizing => {
+                    let Some(ticket) = self.pending_one.as_ref() else {
+                        self.phase = GunnerPhase::Done;
+                        return Ok(true);
+                    };
+                    let Some(result) = ticket.poll() else {
+                        return Ok(false);
+                    };
+                    self.pending_one = None;
+                    let data = result.map_err(anyhow::Error::msg)?;
+                    self.passivity_links.clear();
+                    for item in data["children"].as_array().into_iter().flatten() {
+                        let attrs = &item["attributes"];
+                        let Some(cid) = attrs["id"]
+                            .as_u64()
+                            .map(|v| v as u32)
+                            .or_else(|| attrs["id"].as_str().and_then(|s| s.parse().ok()))
+                        else {
+                            continue;
+                        };
+                        let links: Box<[u32]> = attrs["passivityLink"]
+                            .as_str()
+                            .unwrap_or("")
+                            .split(';')
+                            .filter(|s| !s.is_empty())
+                            .filter_map(|s| s.trim().parse::<u32>().ok())
+                            .collect();
+                        if !links.is_empty() {
+                            self.passivity_links.insert(cid, links);
+                        }
+                    }
+                    self.phase = GunnerPhase::Crystals;
+                    self.pending_many = Some(Batch::new(
+                        self.broker.clone(),
+                        self.client,
+                        self.owner.clone(),
+                        vec![
+                            (
+                                "/ItemData/Item@category=?".into(),
+                                vec![json!("customize_weapon")],
+                            ),
+                            (
+                                "/ItemData/Item@category=?".into(),
+                                vec![json!("customize_armor")],
+                            ),
+                        ],
+                    )?);
+                }
+                GunnerPhase::Crystals => {
+                    let Some(batch) = self.pending_many.as_mut() else {
+                        self.phase = GunnerPhase::Done;
+                        return Ok(true);
+                    };
+                    let Some(result) = batch.poll() else {
+                        return Ok(false);
+                    };
+                    self.pending_many = None;
+                    let items = result?;
+                    let mut crystals = HashMap::new();
+                    for item in items {
+                        let attrs = &item["attributes"];
+                        let Some(item_id) = attrs["id"]
+                            .as_u64()
+                            .map(|v| v as u32)
+                            .or_else(|| attrs["id"].as_str().and_then(|s| s.parse().ok()))
+                        else {
+                            continue;
+                        };
+                        let Some(link_id) = attrs["linkCustomizingId"]
+                            .as_u64()
+                            .map(|v| v as u32)
+                            .or_else(|| {
+                                attrs["linkCustomizingId"]
+                                    .as_str()
+                                    .and_then(|s| s.parse().ok())
+                            })
+                        else {
+                            continue;
+                        };
+                        if let Some(passivities) = self.passivity_links.get(&link_id) {
+                            crystals.insert(item_id, passivities.clone());
+                        }
+                    }
+                    self.passivity_links.clear();
+                    *self.records.gunner_crystals.lock().unwrap() = Some(crystals);
+                    self.phase = GunnerPhase::Items;
+                    self.item_tickets = VecDeque::from([
+                        ("/ItemData/Item@id>=?".into(), vec![json!(100000)]),
+                        ("/ItemData/Item@id<?".into(), vec![json!(100000)]),
+                    ]);
+                    self.item_rows.clear();
+                    self.start_next_item_query()?;
+                }
+                GunnerPhase::Items => {
+                    let Some(ticket) = self.pending_one.as_ref() else {
+                        let mut item_map = HashMap::new();
+                        for item in std::mem::take(&mut self.item_rows) {
+                            let attrs = &item["attributes"];
+                            let Some(item_id) = attrs["id"]
+                                .as_u64()
+                                .map(|v| v as u32)
+                                .or_else(|| attrs["id"].as_str().and_then(|s| s.parse().ok()))
+                            else {
+                                continue;
+                            };
+                            let passivities: Box<[u32]> = attrs["linkPassivityId"]
+                                .as_str()
+                                .unwrap_or("")
+                                .split(';')
+                                .filter(|s| !s.is_empty())
+                                .filter_map(|s| s.trim().parse::<u32>().ok())
+                                .collect();
+                            if !passivities.is_empty() {
+                                item_map.insert(item_id, passivities);
+                            }
+                        }
+                        *self.records.gunner_items.lock().unwrap() = Some(item_map);
+                        self.records.gunner_loaded.store(true, Ordering::Release);
+                        self.phase = GunnerPhase::Done;
+                        return Ok(true);
+                    };
+                    let Some(result) = ticket.poll() else {
+                        return Ok(false);
+                    };
+                    self.pending_one = None;
+                    match result.map_err(anyhow::Error::msg)? {
+                        Value::Array(rows) => self.item_rows.extend(rows),
+                        other => self.item_rows.push(other),
+                    }
+                    self.start_next_item_query()?;
+                }
+            }
+        }
+    }
 }
 fn json_number(value: f64) -> Value {
     if value.is_finite() && value.fract() == 0.0 {

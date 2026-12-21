@@ -1440,7 +1440,6 @@ impl Launcher {
             );
         let running = self.state.engine.is_some();
         let disabled = self.busy || running;
-        let settings_open = self.mod_settings_tab.is_some();
         let body: AnyElement = if modules.is_empty() {
             div()
                 .p(px(32.))
@@ -1469,7 +1468,7 @@ impl Launcher {
                 for col in 0..2 {
                     let mut cell = div().flex_1().min_w_0();
                     if let Some(module) = pair.get(col) {
-                        cell = cell.child(self.mod_row(module, p, disabled, settings_open, cx));
+                        cell = cell.child(self.mod_row(module, p, disabled, cx));
                     }
                     line = line.child(cell);
                 }
@@ -1565,7 +1564,6 @@ impl Launcher {
         module: &Module,
         p: Palette,
         disabled: bool,
-        settings_open: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let detail = self.state.details.get(&module.id);
@@ -1694,17 +1692,14 @@ impl Launcher {
                         .text_color(rgb(p.ink()))
                         .child("Settings")
                         .child(icon("tune", p.muted(), 14.))
-                        .when(settings_open, |b| b.opacity(0.4).cursor_default())
-                        .when(!settings_open, |b| {
-                            b.cursor_pointer()
-                                .hover(move |s| {
-                                    s.bg(tint_alpha(p.accent(), 0.17))
-                                        .border_color(tint_alpha(p.accent(), 0.65))
-                                })
-                                .on_click(cx.listener(move |view, _, _, cx| {
-                                    view.mod_settings(&settings_id, cx)
-                                }))
-                        }),
+                        .cursor_pointer()
+                        .hover(move |s| {
+                            s.bg(tint_alpha(p.accent(), 0.17))
+                                .border_color(tint_alpha(p.accent(), 0.65))
+                        })
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.mod_settings(&settings_id, cx)
+                        })),
                 )
             })
             .child(state);

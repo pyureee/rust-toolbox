@@ -125,7 +125,7 @@ try {
     $notes = @('--generate-notes')
     if ($NotesFile) { $notes = @('--notes-file',$NotesFile) }
     Invoke-GitHubChecked release create $tag --repo $repo --verify-tag --title "Rust Toolbox $tag" @notes @assets
-    $published = Invoke-GitHubChecked release view $tag --repo $repo --json url,assets,isDraft,isPrerelease | ConvertFrom-Json
+    $published = Invoke-GitHubChecked release view $tag --repo $repo --json 'url,assets,isDraft,isPrerelease' | ConvertFrom-Json
     if ($published.isDraft -or $published.isPrerelease) { throw 'Check the GitHub release state.' }
     foreach ($path in $assets) {
         $item = Get-Item -LiteralPath $path

@@ -55,6 +55,17 @@ impl Evaluate<'_> {
             .unwrap_or_else(|| json!([]))
     }
     pub fn is_chain(&self, from: u32, to: u32) -> bool {
+        if self.job() == 9 {
+            let current_categories = self
+                .tables
+                .typed(from)
+                .map(|typed| typed.categories.clone())
+                .unwrap_or_default();
+            return self
+                .tables
+                .typed(to)
+                .is_some_and(|typed| typed.asura_chain(&current_categories).is_some());
+        }
         self.tables
             .typed(from)
             .is_some_and(|typed| typed.chain(to / 10000).is_some())
@@ -450,6 +461,53 @@ impl Evaluate<'_> {
             return Ok(false);
         }
         let target = (skill_id / 10000) * 10000 + (skill_id / 100 % 100) * 100 + sub;
+        self.tables.set_arrow(
+            target,
+            Arrow {
+                skill: skill_id,
+                until: self
+                    .now
+                    .checked_add(200)
+                    .context("Skill arrow deadline overflow")?,
+            },
+        );
+        let version = packets.get("S_CONNECT_SKILL_ARROW", None)?;
+        let event = crate::packet::event(
+            dispatch,
+            "S_CONNECT_SKILL_ARROW",
+            version,
+            &json!({"templateId":self.player_template_id(),"unk1":0,"skill":target,"unk2":1}),
+        )?;
+        dispatch.write_message(false, "S_CONNECT_SKILL_ARROW", Some(version), &event)?;
+        Ok(true)
+    }
+    pub fn send_arrow_asura(
+        &self,
+        dispatch: &mut Dispatch,
+        packets: &Packets,
+        skill_id: u32,
+        by_grant: bool,
+        original_skill_id: u32,
+        plan: &super::resolve::Plan,
+    ) -> Result<bool> {
+        if by_grant {
+            return Ok(false);
+        }
+        if plan.has("abn") && !plan.has("chain") {
+            return Ok(false);
+        }
+        if self
+            .tables
+            .typed(original_skill_id)
+            .and_then(|t| t.arrow_chain)
+            .is_none()
+        {
+            return Ok(false);
+        }
+        if !self.in_action() {
+            return Ok(false);
+        }
+        let target = plan.skill.unwrap_or(skill_id);
         self.tables.set_arrow(
             target,
             Arrow {

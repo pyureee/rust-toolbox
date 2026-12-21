@@ -58,6 +58,7 @@ fn frame(job: u32, case: &Value, now: u64) -> Frame {
         last: json!({"latest":{"skill":{"id":current},"loc":location,"dest":{"x":101,"y":202,"z":3},"w":1,"moving":true},"defendSuccess":{"_time":overrides["blockTime"].as_u64().unwrap_or(start-100)},"packet":{"C_START_SKILL":{"moving":true,"endpoints":[]},"C_START_INSTANCE_SKILL":{"moving":true,"endpoints":[]}}}).into(),
         position: Arc::new(json!({"loc":location,"w":1})).into(),
         jitter: scalar("jitter", 10.),
+        ping_avg: scalar("pingAvg", scalar("ping", 50.)),
         patch: overrides["patch"].as_u64().unwrap_or(100) as u32,
         toolbox: true,
         cooldown: Arc::new(move |_, _| Ok(cooldown)),

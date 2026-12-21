@@ -170,6 +170,7 @@ impl Evaluate<'_> {
             return Ok(Plan::new(skill).flag("failed", true).flag("notFound", true));
         };
         let mut redirect: Option<(u32, f64)> = None;
+        let mut redirect_accepted = false;
         let derived = if self.effects.has_active_abnormalities() {
             Some(self.effects.derived())
         } else {
@@ -177,6 +178,8 @@ impl Evaluate<'_> {
         };
         if let Some(derived) = derived.as_deref() {
             if !derived.active_redirects.is_empty() {
+                let mut redirect_history: Vec<(u32, std::sync::Arc<super::metadata::TypedSkill>, (u32, f64))> =
+                    Vec::new();
                 loop {
                     let mut complete = true;
                     for &(abnorm_id, target) in typed.abnormality_redirect.iter() {
@@ -205,6 +208,9 @@ impl Evaluate<'_> {
                         if skill.abs_diff(target) > 10000 {
                             return self.resolve_inner(target, request, visited, depth + 1);
                         }
+                        if job == 9 {
+                            redirect_history.push((target, target_typed.clone(), abnormality));
+                        }
                         skill = target;
                         typed = target_typed;
                         break;
@@ -213,8 +219,30 @@ impl Evaluate<'_> {
                         break;
                     }
                 }
+                if job == 9 && !redirect_history.is_empty() {
+                    let current_stage_skill = self.current();
+                    let since_action_start = self.now as f64 - self.frame.action.stage_time();
+                    for (hist_skill, hist_typed, hist_abnorm) in redirect_history.into_iter().rev()
+                    {
+                        skill = hist_skill;
+                        typed = hist_typed;
+                        redirect = Some(hist_abnorm);
+                        if since_action_start <= 500. && skill == current_stage_skill {
+                            continue;
+                        }
+                        redirect_accepted = true;
+                        break;
+                    }
+                    if !redirect_accepted {
+                        skill = original;
+                        if let Some(orig_typed) = self.tables.typed(skill) {
+                            typed = orig_typed;
+                        }
+                    }
+                }
             }
         }
+        let had_abnorm_redirect = redirect.is_some();
         if [11, 3].contains(&job) && redirect.is_some() && typed.type_id_num == 28. {
             redirect = None;
         }
@@ -347,7 +375,7 @@ impl Evaluate<'_> {
         let elapsed = (self.now as f64 - stage_time) * speed + self.wiggle();
         let window = cancels.pending(elapsed);
         let calculate = |cancel| self.calculate_time(cancel, elapsed, speed, None, None, true);
-        if current_type == 25. && cancels.front_ready(elapsed) {
+        if job != 9 && current_type == 25. && cancels.front_ready(elapsed) {
             return Ok(Plan::new(skill)
                 .flag("front", true)
                 .time(calculate(front)?)
@@ -379,94 +407,148 @@ impl Evaluate<'_> {
         }
         let mut requested = skill;
         let base = requested / 10000;
-        let chain = current_ref.and_then(|c| c.chain(base));
-        let can_chain = window && chain.is_some();
-        let same_base = base == current_base
-            && requested_pending == 3.
-            && current_pending == 3.
-            && chain.is_some();
-        // Berserker Unleash alternating buffs (401716/401717/401718 -> 340131/350131/360131)
-        // only select the alternating swing variant; they never allow cancelling skills
-        // (such as Beast Fury 370130) that do not chain into that base skill.
-        let zerk_unleash_redirect =
-            job == 3 && [340131, 350131, 360131].contains(&skill) && redirect.is_some();
-        if can_chain || (redirect.is_some() && !zerk_unleash_redirect) || same_base {
-            let mut plan = Plan::new(skill)
-                .flag("chain", can_chain)
-                .time(calculate(pending)?)
-                .kind(4);
-            let mut force = false;
-            if typed.is_moving_charge {
-                plan.flags.insert("charge", true);
-                if let Some(target) = typed.over_charge_connect_skill.filter(|id| *id != 0) {
-                    requested = target;
-                }
-            } else if can_chain || same_base {
-                force = true;
-                let list = match chain.context("Missing natural chain")? {
-                    TypedChainEntry::List(list) => list,
-                    TypedChainEntry::NotArray => anyhow::bail!("Natural chain must be a list"),
-                };
-                for &sub in list.iter() {
-                    let sub = sub.context("Natural chain variant must be numeric")?;
-                    if !typed.is_connect && sub == requested % 100 {
-                        force = false;
-                        break;
+        if job == 9 {
+            let current_categories: &[u32] = current_ref
+                .map(|c| c.categories.as_ref())
+                .unwrap_or(&[]);
+            let chained_skill_id = typed.asura_chain(current_categories);
+            let can_chain = window && chained_skill_id.is_some();
+            let same_base = base == current_base
+                && requested_pending == 3.
+                && current_pending == 3.
+                && chained_skill_id.is_some();
+            if can_chain || redirect.is_some() || same_base {
+                let mut plan = Plan::new(skill)
+                    .flag("chain", can_chain)
+                    .flag("abn", had_abnorm_redirect)
+                    .time(calculate(pending)?)
+                    .kind(4);
+                let mut force = false;
+                if typed.is_moving_charge {
+                    plan.flags.insert("charge", true);
+                    if let Some(target) = typed.over_charge_connect_skill.filter(|id| *id != 0) {
+                        requested = target;
                     }
-                    if let Some(level) = typed.connect_skill(base, sub) {
-                        requested = shifted(requested, sub, level);
-                        force = false;
-                        break;
-                    }
-                }
-                // Harmonious Burning Heart (150731/150732) lists only subskill 13
-                // for family 21, so first-tier Harmony Shuriken (210112) is not a
-                // chain from it. The live server agrees: bs, bs2 and bs22 each
-                // drop a 210100 that arrives while its Heart runs, without any
-                // S_CANNOT_START_SKILL, and then end Heart with type 0. Predicting
-                // that press as a type 4 chain cut Heart locally and threw a
-                // Shuriken the server never started. ninja_transitions holds the
-                // press until Heart's own end instead.
-                // Harmonious Leaves (30840) requires Boomerang Shuriken's 10154352
-                // marker on the live server (not Inner Harmony 10154480 alone).
-                // Only redirect chained 30830 -> 30840 when 10154352 is active so
-                // Burning Heart -> Leaves does not falsely predict 30840.
-                if !force && job == 11 && requested == 30830 {
-                    if let Some(derived) = derived.as_deref() {
-                        if derived.active_redirects.contains_key(&10154352)
-                            && self.tables.typed(30840).is_some()
-                        {
-                            requested = 30840;
-                        }
-                    }
-                }
-            }
-            if redirect.is_some() && (!can_chain || force) {
-                force = false;
-                let (abnorm_id_val, abnorm_time) = redirect.unwrap();
-                plan.time = Some((self.now as f64 - abnorm_time).floor());
-                if requested == current_id {
-                    let to_me = current_ref
-                        .is_some_and(|c| c.abnormality_redirect_to_me_ids.contains(&abnorm_id_val));
-                    if to_me {
-                        let age = self.now as f64 - stage_time;
-                        if age >= 500. {
-                            plan.time = Some(minimum(plan.time.unwrap(), age - 501.));
-                        } else if window {
-                            requested = original;
-                            plan.time = Some(calculate(pending)?);
-                            plan.kind = Some(6);
-                            plan.code = Some(666);
-                            plan.flags.shift_remove("chain");
+                } else if can_chain || same_base {
+                    if typed.is_connect {
+                        if let Some(chained) = chained_skill_id {
+                            requested = chained;
                         } else {
                             force = true;
                         }
                     }
                 }
+                if redirect.is_some() && (!can_chain || force) {
+                    force = false;
+                    let (_, abnorm_time) = redirect.unwrap();
+                    plan.time = Some((self.now as f64 - abnorm_time).floor());
+                    if redirect_accepted && requested == current_id {
+                        plan.time = Some(minimum(
+                            plan.time.unwrap(),
+                            self.now as f64 - stage_time - 501.,
+                        ));
+                    }
+                    if !redirect_accepted {
+                        plan.kind = Some(6);
+                        plan.code = Some(666);
+                        plan.flags.shift_remove("chain");
+                    }
+                }
+                plan.skill = Some(requested);
+                if !force {
+                    return Ok(plan);
+                }
             }
-            plan.skill = Some(requested);
-            if !force {
-                return Ok(plan);
+        } else {
+            let chain = current_ref.and_then(|c| c.chain(base));
+            let can_chain = window && chain.is_some();
+            let same_base = base == current_base
+                && requested_pending == 3.
+                && current_pending == 3.
+                && chain.is_some();
+            // Berserker Unleash alternating buffs (401716/401717/401718 -> 340131/350131/360131)
+            // only select the alternating swing variant; they never allow cancelling skills
+            // (such as Beast Fury 370130) that do not chain into that base skill.
+            let zerk_unleash_redirect =
+                job == 3 && [340131, 350131, 360131].contains(&skill) && redirect.is_some();
+            if can_chain || (redirect.is_some() && !zerk_unleash_redirect) || same_base {
+                let mut plan = Plan::new(skill)
+                    .flag("chain", can_chain)
+                    .time(calculate(pending)?)
+                    .kind(4);
+                let mut force = false;
+                if typed.is_moving_charge {
+                    plan.flags.insert("charge", true);
+                    if let Some(target) = typed.over_charge_connect_skill.filter(|id| *id != 0) {
+                        requested = target;
+                    }
+                } else if can_chain || same_base {
+                    force = true;
+                    let list = match chain.context("Missing natural chain")? {
+                        TypedChainEntry::List(list) => list,
+                        TypedChainEntry::NotArray => anyhow::bail!("Natural chain must be a list"),
+                    };
+                    for &sub in list.iter() {
+                        let sub = sub.context("Natural chain variant must be numeric")?;
+                        if !typed.is_connect && sub == requested % 100 {
+                            force = false;
+                            break;
+                        }
+                        if let Some(level) = typed.connect_skill(base, sub) {
+                            requested = shifted(requested, sub, level);
+                            force = false;
+                            break;
+                        }
+                    }
+                    // Harmonious Burning Heart (150731/150732) lists only subskill 13
+                    // for family 21, so first-tier Harmony Shuriken (210112) is not a
+                    // chain from it. The live server agrees: bs, bs2 and bs22 each
+                    // drop a 210100 that arrives while its Heart runs, without any
+                    // S_CANNOT_START_SKILL, and then end Heart with type 0. Predicting
+                    // that press as a type 4 chain cut Heart locally and threw a
+                    // Shuriken the server never started. ninja_transitions holds the
+                    // press until Heart's own end instead.
+                    // Harmonious Leaves (30840) requires Boomerang Shuriken's 10154352
+                    // marker on the live server (not Inner Harmony 10154480 alone).
+                    // Only redirect chained 30830 -> 30840 when 10154352 is active so
+                    // Burning Heart -> Leaves does not falsely predict 30840.
+                    if !force && job == 11 && requested == 30830 {
+                        if let Some(derived) = derived.as_deref() {
+                            if derived.active_redirects.contains_key(&10154352)
+                                && self.tables.typed(30840).is_some()
+                            {
+                                requested = 30840;
+                            }
+                        }
+                    }
+                }
+                if redirect.is_some() && (!can_chain || force) {
+                    force = false;
+                    let (abnorm_id_val, abnorm_time) = redirect.unwrap();
+                    plan.time = Some((self.now as f64 - abnorm_time).floor());
+                    if requested == current_id {
+                        let to_me = current_ref
+                            .is_some_and(|c| c.abnormality_redirect_to_me_ids.contains(&abnorm_id_val));
+                        if to_me {
+                            let age = self.now as f64 - stage_time;
+                            if age >= 500. {
+                                plan.time = Some(minimum(plan.time.unwrap(), age - 501.));
+                            } else if window {
+                                requested = original;
+                                plan.time = Some(calculate(pending)?);
+                                plan.kind = Some(6);
+                                plan.code = Some(666);
+                                plan.flags.shift_remove("chain");
+                            } else {
+                                force = true;
+                            }
+                        }
+                    }
+                }
+                plan.skill = Some(requested);
+                if !force {
+                    return Ok(plan);
+                }
             }
         }
         if current_id == skill && [3., 46.].contains(&current_type) && request.press != Some(true) {
@@ -536,6 +618,8 @@ impl Evaluate<'_> {
             });
         let boomerang =
             job == 11 && [80251, 80252].contains(&current_id) && [210111, 210113].contains(&skill);
+        let zerk_unleash_redirect =
+            job == 3 && [340131, 350131, 360131].contains(&skill) && redirect.is_some();
         if (requested_pending == 2.
             && ![9., 28.].contains(&requested_type)
             && !zerk_unleash_redirect

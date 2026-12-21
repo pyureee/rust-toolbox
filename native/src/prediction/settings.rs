@@ -127,6 +127,7 @@ pub struct FileSettings {
     debug: AtomicBool,
     dash_bits: AtomicU64,
     delay_bits: AtomicU64,
+    pb_bits: AtomicU64,
     easy_ohs: AtomicBool,
     pub load_error: Option<String>,
 }
@@ -151,6 +152,8 @@ impl FileSettings {
             .store(Self::read_number(&data["dash"]).to_bits(), Ordering::Release);
         self.delay_bits
             .store(Self::read_number(&data["delay"]).to_bits(), Ordering::Release);
+        self.pb_bits
+            .store(Self::read_number(&data["pb"]).to_bits(), Ordering::Release);
         self.easy_ohs
             .store(data["easy_ohs"] != false, Ordering::Release);
     }
@@ -173,6 +176,7 @@ impl FileSettings {
         let debug = AtomicBool::new(crate::settings::truthy(&data["debug"]));
         let dash_bits = AtomicU64::new(Self::read_number(&data["dash"]).to_bits());
         let delay_bits = AtomicU64::new(Self::read_number(&data["delay"]).to_bits());
+        let pb_bits = AtomicU64::new(Self::read_number(&data["pb"]).to_bits());
         let easy_ohs = AtomicBool::new(data["easy_ohs"] != false);
         Arc::new(Self {
             path: path.to_owned(),
@@ -184,6 +188,7 @@ impl FileSettings {
             debug,
             dash_bits,
             delay_bits,
+            pb_bits,
             easy_ohs,
             load_error,
         })
@@ -219,6 +224,15 @@ impl FileSettings {
     #[inline]
     pub fn delay(&self) -> f64 {
         f64::from_bits(self.delay_bits.load(Ordering::Acquire))
+    }
+    #[inline]
+    pub fn pb(&self) -> f64 {
+        let value = f64::from_bits(self.pb_bits.load(Ordering::Acquire));
+        if value.is_finite() && value > 0. {
+            value
+        } else {
+            300.
+        }
     }
     #[inline]
     pub fn easy_ohs(&self) -> bool {

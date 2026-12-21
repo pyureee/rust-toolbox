@@ -35,6 +35,9 @@ pub struct DataAccess {
     pub user: Arc<dyn Fn(u32) -> Option<Value> + Send + Sync>,
     pub error: Arc<dyn Fn() -> Option<String> + Send + Sync>,
     pub abnormal: Arc<dyn Fn(u32) -> Option<Arc<Value>> + Send + Sync>,
+    pub passivity: Arc<dyn Fn(u32) -> Option<Arc<Value>> + Send + Sync>,
+    pub crystal_passivities: Arc<dyn Fn(u32) -> Vec<u32> + Send + Sync>,
+    pub item_passivities: Arc<dyn Fn(u32) -> Vec<u32> + Send + Sync>,
     pub knockdown: Arc<dyn Fn(u32, u32) -> bool + Send + Sync>,
 }
 impl DataAccess {
@@ -43,6 +46,9 @@ impl DataAccess {
         let user = records.clone();
         let error = records.clone();
         let abnormal = records.clone();
+        let passivity = records.clone();
+        let crystal = records.clone();
+        let item = records.clone();
         let lookup = records.clone();
         let lookup_shared = records.clone();
         let npc = records.clone();
@@ -70,6 +76,9 @@ impl DataAccess {
                 let key = std::str::from_utf8(&buf[i..]).unwrap();
                 abnormal.get_shared("abnormality", key)
             }),
+            passivity: Arc::new(move |id| passivity.passivity_shared(id)),
+            crystal_passivities: Arc::new(move |id| crystal.crystal_passivities(id)),
+            item_passivities: Arc::new(move |id| item.item_passivities(id)),
             knockdown: Arc::new(move |job, skill| records.is_knockdown(job, skill)),
         })
     }
@@ -146,6 +155,7 @@ impl Bindings {
             last,
             position: position.into(),
             jitter: self.ping.values().1,
+            ping_avg: self.ping.avg(),
             patch: self.patch,
             toolbox: true,
             cooldown: self
@@ -343,6 +353,11 @@ impl Kernel {
                     )
                 }));
             }
+            effects.bind_gunner_data(
+                data.passivity.clone(),
+                data.crystal_passivities.clone(),
+                data.item_passivities.clone(),
+            );
             {
                 let passives_core = Arc::downgrade(&core);
                 let passives_set_core = Arc::downgrade(&core);

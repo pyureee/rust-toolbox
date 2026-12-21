@@ -121,6 +121,7 @@ fn predicted_stages_ends_arrows_geometry_and_effect_mutations_match_original_pac
             last: json!({"latest":{"loc":location,"w":1,"skill":{"id":skill}},"packet":{"C_START_INSTANCE_SKILL":{"skill":{"id":if options["endpoint"]==true{skill}else{0}},"endpoints":if options["endpoint"]==true{json!([{"x":9,"y":8,"z":7}])}else{json!([])}},"C_START_SKILL":{"moving":options["moving"]!=false}}}).into(),
             position: Arc::new(json!({"loc":{"x":50,"y":60,"z":70},"w":0.4})).into(),
             jitter: 10.,
+            ping_avg: 50.,
             patch,
             toolbox: true,
             cooldown: Arc::new(|_, _| panic!("Packet emission must not query cast legality")),

@@ -1193,10 +1193,20 @@ impl Launcher {
         )
     }
     fn mod_settings(&mut self, id: &str, cx: &mut Context<Self>) {
-        if !Self::mod_settings_enabled(id) || self.mod_settings_tab.is_some() {
+        if !Self::mod_settings_enabled(id) {
             return;
         }
         self.mod_settings_error = None;
+        if self.mod_settings_tab.as_ref().is_some_and(|page| page.id == id) {
+            self.tab = Tab::ModSettings;
+            self.show_logger = false;
+            cx.notify();
+            return;
+        }
+        // Finish pending edits before replacing the tab. Keep it on failure.
+        if !self.finish_mod_settings_edit(cx) {
+            return;
+        }
         #[cfg(feature = "shinra-preview")]
         if id == "shinra-meter-asura" {
             let meter_id = self

@@ -1035,7 +1035,32 @@ impl Emulator {
                 false,
             );
         }
-        let sent_arrow = if !h.qa.direct(&self.host, dispatch, ninja)?
+        let sent_arrow = if job == 9 {
+            let orig_skill = cast.input.skill();
+            if !cast.input.is_continue()
+                && !(plan.has("abn") && !plan.has("chain"))
+                && self
+                    .host
+                    .kernel
+                    .tables
+                    .typed(orig_skill)
+                    .and_then(|t| t.arrow_chain)
+                    .is_some()
+            {
+                self.host.evaluate(|e| {
+                    e.send_arrow_asura(
+                        dispatch,
+                        &self.host.kernel.library.packet,
+                        skill,
+                        false,
+                        orig_skill,
+                        &plan,
+                    )
+                })?
+            } else {
+                false
+            }
+        } else if !h.qa.direct(&self.host, dispatch, ninja)?
             && !cast.input.is_continue()
             && typed.as_ref().and_then(|t| t.arrow_chain).is_some()
         {
@@ -1086,6 +1111,7 @@ impl Emulator {
         {
             let actor = self.clone();
             let deferred = cast.clone();
+            let plan_kind = plan.kind;
             self.host
                 .timer(if moving { 25. } else { 0. }, move |host, dispatch| {
                     if actor.state.lock().unwrap().generation != gen
@@ -1100,6 +1126,20 @@ impl Emulator {
                             state.increment = true;
                         }
                         state.grant_until = host.now() as f64 + host.kernel.packet_buffer(0.);
+                    }
+                    if job == 9 {
+                        let current = host.kernel.core.action_snap();
+                        if current.in_action {
+                            let end_skill = current.last_stage_skill;
+                            drop(current);
+                            host.end(
+                                dispatch,
+                                end_skill,
+                                plan_kind.filter(|&k| k != 0).unwrap_or(44),
+                                None,
+                                false,
+                            )?;
+                        }
                     }
                     let granted = if moving {
                         host.evaluate(|e| Ok(e.charge_skill(skill, stage as usize)))?
