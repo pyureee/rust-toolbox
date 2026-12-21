@@ -370,6 +370,8 @@ pub struct Launcher {
     fast_connect_message: Option<(bool, String)>,
     /// Settings > About: what updating is doing or found.
     update_status: UpdateStatus,
+    // Only the automatic check can opt into the top banner.
+    update_banner: bool,
     /// The install folder this copy updates; `None` for development builds.
     update_install: Option<std::path::PathBuf>,
     /// After closing, start `Rust Toolbox.exe` to install the downloaded update.
@@ -752,6 +754,7 @@ impl Launcher {
             fast_connect_text,
             fast_connect_message: fast_connect_warning.map(|message| (true, message)),
             update_status: UpdateStatus::Idle,
+            update_banner: false,
             update_install: std::env::current_exe()
                 .ok()
                 .and_then(|exe| toolbox_native::updates::install_dir_of(&exe)),
@@ -1082,17 +1085,41 @@ impl Launcher {
             self.update_status = UpdateStatus::Ready { version };
             return;
         }
-        if !verification {
+        if !verification && !self.state.auto_updates_off {
             self.check_for_updates(false, cx);
         }
     }
 
-    fn check_for_updates(&mut self, manual: bool, cx: &mut Context<Self>) {
-        if self.update_status.busy() || matches!(self.update_status, UpdateStatus::Ready { .. }) {
-            return;
+    fn toggle_auto_updates(&mut self, cx: &mut Context<Self>) {
+        let off = !self.state.auto_updates_off;
+        let result = self.controller.lock().unwrap().set_auto_updates_off(off);
+        match result {
+            Ok(()) => {
+                self.state.auto_updates_off = off;
+                // Do not revive a dismissed or in-flight offer when re-enabled.
+                self.update_banner = false;
+            }
+            Err(error) => self.appearance_error = Some(format!("{error:#}")),
         }
+        cx.notify();
+    }
+
+    fn begin_update_check(&mut self, manual: bool) -> bool {
+        if !manual && self.state.auto_updates_off {
+            return false;
+        }
+        if self.update_status.busy() || matches!(self.update_status, UpdateStatus::Ready { .. }) {
+            return false;
+        }
+        self.update_banner = !manual;
         self.update_status = UpdateStatus::Checking;
-        self.run_update(UpdateAction::Check { manual }, cx);
+        true
+    }
+
+    fn check_for_updates(&mut self, manual: bool, cx: &mut Context<Self>) {
+        if self.begin_update_check(manual) {
+            self.run_update(UpdateAction::Check { manual }, cx);
+        }
     }
 
     fn download_update(&mut self, cx: &mut Context<Self>) {
@@ -1490,7 +1517,7 @@ mod mod_index_tests {
         let state = ViewState {
             details: Arc::new(details), modules: modules.into(), logs: Arc::default(),
             loggers: Arc::default(), engine: None, settings: serde_json::Value::Null,
-            total_logs: 0, transparency: 0, theme_color: String::new(), clean_start: false,
+            total_logs: 0, transparency: 0, theme_color: String::new(), clean_start: false, auto_updates_off: false,
             last_change: None, startup_blocker: None, profile: Default::default(),
         };
         let index = ModIndex::new(&state);

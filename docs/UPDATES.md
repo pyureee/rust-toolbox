@@ -7,8 +7,10 @@ only retrieves release information.
 
 ## How It Works
 
-1. The app checks GitHub for the latest release in the background at startup.
-   **Settings → About → Check for updates** triggers a manual check.
+1. Opening the Toolbox window checks GitHub in the background. A newer release
+   appears in a banner. **Settings → About → Turn Off Auto Updates** disables
+   that check and banner. **Check for updates** always works manually and
+   shows its result in About.
 2. Review the short summary or open **Full release notes**. Choose **Later**
    to dismiss the offer until the next check, or **Download update** to start.
    The app downloads and verifies the Ed25519 signature, version ordering, archive
@@ -18,9 +20,9 @@ only retrieves release information.
    inactivity per read, and retry temporary network failures up to twice (after
    one and two seconds), resuming with HTTP `Range` when supported. Signature or
    hash failures stop the update.
-3. The top update banner and **Settings → About** display a **Restart now** button (hidden while the
-   proxy engine is running). Updates also apply automatically on the next
-   launch.
+3. In About, **Download Update** changes to **Install and Restart** after
+   verification. Stop Toolbox to enable restart without interrupting the game.
+   Staged updates also install on the next launch.
 4. `Rust Toolbox.exe` (the launcher) replaces the listed files before starting
    `bin\electron.exe`, backing up replaced files to `update\backup\` and
    recording progress in `update\journal.json`.

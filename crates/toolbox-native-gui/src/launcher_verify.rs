@@ -488,3 +488,57 @@ fn settings_switch_replaces_the_previous_page() -> anyhow::Result<()> {
     fs::remove_dir_all(root)?;
     result
 }
+
+#[cfg(test)]
+#[test]
+fn automatic_offers_and_manual_updates_stay_separate() -> anyhow::Result<()> {
+    let root = std::env::temp_dir().join(format!("toolbox-update-ui-{}", std::process::id()));
+    toolbox_native::profile::init_demo(&root)?;
+    let controller = Controller::open(&root)?;
+    let app = gpui::TestAppContext::single();
+    app.update(|cx| {
+        let view = cx.new(|cx| Launcher::new(controller, true, cx));
+        view.update(cx, |view, cx| {
+            let offer = || {
+                let release = sample_release();
+                UpdateStatus::Available {
+                    latest: release.latest.clone(), notes: release.notes.clone(),
+                    page: release.page.clone(), download: Some(release),
+                }
+            };
+            view.tab = Tab::Logs;
+            let p = view.palette();
+            assert!(view.begin_update_check(false));
+            assert!(view.update_notice(p, cx).is_none());
+            view.update_status = offer();
+            assert!(view.update_notice(p, cx).is_some());
+            view.toggle_auto_updates(cx);
+            assert!(view.state.auto_updates_off);
+            assert!(view.update_notice(p, cx).is_none());
+            assert!(!view.begin_update_check(false));
+            assert!(view.begin_update_check(true));
+            view.update_status = offer();
+            assert!(view.update_notice(p, cx).is_none());
+            view.toggle_auto_updates(cx);
+            assert!(view.update_notice(p, cx).is_none());
+            assert!(view.begin_update_check(false));
+            view.toggle_auto_updates(cx);
+            view.update_status = offer(); // a slow automatic check completed after opt-out
+            assert!(view.update_notice(p, cx).is_none());
+            view.toggle_auto_updates(cx);
+            assert!(view.begin_update_check(true));
+            for status in [offer(), UpdateStatus::Downloading { latest: "0.2.0".into(), percent: 50 },
+                           UpdateStatus::Ready { version: "0.2.0".into() }] {
+                view.update_status = status;
+                view.tab = Tab::Settings;
+                let _ = view.settings_page(p, cx);
+                view.tab = Tab::Logs;
+                assert!(view.update_notice(p, cx).is_none());
+            }
+            assert!(!view.begin_update_check(true));
+        });
+    });
+    drop(app);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}

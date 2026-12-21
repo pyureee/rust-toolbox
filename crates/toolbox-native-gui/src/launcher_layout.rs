@@ -1941,6 +1941,9 @@ impl Launcher {
     }
 
     fn update_notice(&self, p: Palette, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        if !self.update_banner || self.state.auto_updates_off || self.tab == Tab::Settings {
+            return None;
+        }
         let card = div().mx(px(26.)).mt(px(12.)).px(px(16.)).py(px(12.))
             .flex().items_center().flex_shrink_0().gap(px(14.))
             .rounded(px(12.)).border_1().border_color(tint_alpha(p.accent(), 0.46))
@@ -1972,7 +1975,7 @@ impl Launcher {
             UpdateStatus::Failed(error) if self.tab != Tab::Settings =>
                 return Some(card.child(div().flex_1().min_w_0().text_color(rgb(p.bad())).child(error.clone()))
                     .child(settings_action("retry-update-check", p).child("Check again")
-                        .on_click(cx.listener(|view, _, _, cx| view.check_for_updates(true, cx))))),
+                        .on_click(cx.listener(|view, _, _, cx| view.check_for_updates(false, cx))))),
             _ => return None,
         };
         let link = page.clone();
@@ -1988,7 +1991,7 @@ impl Launcher {
             .child(settings_action("update-later", p).child("Later")
                 .on_click(cx.listener(|view, _, _, cx| {
                     if matches!(view.update_status, UpdateStatus::Available { .. }) {
-                        view.update_status = UpdateStatus::Idle;
+                        view.update_banner = false;
                         cx.notify();
                     }
                 })))
@@ -2228,43 +2231,62 @@ impl Launcher {
             UpdateStatus::UpToDate => {
                 Some(status(p.good(), Some("check"), "You have the latest version.".into()))
             }
-            UpdateStatus::Available { .. } => None,
+            UpdateStatus::Available { latest, notes, page, .. } => {
+                let url = page.clone();
+                Some(status(p.ink(), None, format!("v{latest} available · {notes}"))
+                    .child(div().id("about-release-notes").flex_shrink_0().underline()
+                        .cursor_pointer().child("Full release notes")
+                        .on_click(move |_, _, cx| cx.open_url(&url))))
+            }
             UpdateStatus::Downloading { latest, percent } => Some(status(
-                p.faint(),
-                Some("download"),
-                format!("Downloading version {latest} ({percent}%)"),
+                p.faint(), Some("download"), format!("Downloading v{latest} ({percent}%)"),
             )),
-            // While Toolbox runs, restarting would cut off the game: it waits.
-            UpdateStatus::Ready { version } => Some(
-                status(
-                    p.good(),
-                    Some("check"),
-                    if running || self.update_install.is_none() {
-                        format!("Version {version} installs the next time you open Rust Toolbox.")
-                    } else {
-                        format!("Version {version} is ready to install.")
-                    },
-                )
-                .gap(px(12.))
-                .when(!running && self.update_install.is_some(), |d| {
-                    d.child(
-                        primary_action("restart-to-update", p)
-                            .child(icon("refresh", p.on_accent(), 15.))
-                            .child("Restart now")
-                            .on_click(cx.listener(|view, _, _, cx| view.restart_to_update(cx))),
-                    )
-                }),
-            ),
+            UpdateStatus::Ready { version } => Some(status(
+                p.good(), Some("check"),
+                if running {
+                    format!("v{version} is ready. Stop Toolbox to install and restart.")
+                } else {
+                    format!("v{version} is ready to install.")
+                },
+            )),
             UpdateStatus::Failed(error) => Some(status(
-                p.bad(),
-                Some("alert"),
-                format!("{}.", error.trim_end_matches('.')),
+                p.bad(), Some("alert"), format!("{}.", error.trim_end_matches('.')),
             )),
         };
+        let action = match &self.update_status {
+            UpdateStatus::Available { download: Some(_), .. } => Some(
+                primary_action("about-download", p)
+                    .child(icon("download", p.on_accent(), 15.))
+                    .child("Download Update")
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.update_banner = false;
+                        view.download_update(cx);
+                    })),
+            ),
+            UpdateStatus::Available { page, .. } => {
+                let url = page.clone();
+                Some(primary_action("about-open-release", p).child("Open release page")
+                    .on_click(move |_, _, cx| cx.open_url(&url)))
+            }
+            UpdateStatus::Downloading { percent, .. } => Some(
+                primary_action("about-progress", p).child(format!("Downloading {percent}%"))
+                    .opacity(0.65).cursor_default(),
+            ),
+            UpdateStatus::Ready { .. } => {
+                let can_restart = !running && self.update_install.is_some();
+                Some(primary_action("restart-to-update", p)
+                    .child(icon("refresh", p.on_accent(), 15.))
+                    .child("Install and Restart")
+                    .when(!can_restart, |b| b.opacity(0.55).cursor_default())
+                    .when(can_restart, |b| b.on_click(cx.listener(|view, _, _, cx| {
+                        view.restart_to_update(cx)
+                    }))))
+            }
+            _ => None,
+        };
+        let off = self.state.auto_updates_off;
         let updates = div()
-            .flex()
-            .items_center()
-            .gap(px(14.))
+            .flex().flex_wrap().items_center().gap(px(10.))
             .child(
                 settings_action("check-for-updates", p)
                     .child(icon("refresh", p.muted(), 15.))
@@ -2274,9 +2296,19 @@ impl Launcher {
                         "Check for updates"
                     })
                     .when(busy, |d| d.opacity(0.6).cursor_default())
-                    .on_click(cx.listener(|view, _, _, cx| view.check_for_updates(true, cx))),
+                    .when(!busy, |d| d.on_click(cx.listener(|view, _, _, cx| {
+                        view.check_for_updates(true, cx)
+                    }))),
             )
-            .children(update_status);
+            .children(action)
+            .child(
+                div().id("turn-off-auto-updates").ml_auto().flex_shrink_0()
+                    .flex().items_center().gap(px(9.)).h(px(34.))
+                    .text_size(px(13.)).text_color(rgb(p.ink())).cursor_pointer()
+                    .child("Turn Off Auto Updates")
+                    .child(switch_track(p, off, true))
+                    .on_click(cx.listener(|view, _, _, cx| view.toggle_auto_updates(cx))),
+            );
         let about = settings_band(
             "About",
             None,
@@ -2309,7 +2341,8 @@ impl Launcher {
                             .on_click(move |_, _, cx| cx.reveal_path(&profile)),
                     ),
             )
-            .child(updates),
+            .child(updates)
+            .children(update_status),
             true,
             p,
         );

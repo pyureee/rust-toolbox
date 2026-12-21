@@ -29,6 +29,7 @@ pub struct ViewState {
     pub transparency: u8,
     pub theme_color: String,
     pub clean_start: bool,
+    pub auto_updates_off: bool,
     pub last_change: Option<String>,
     #[serde(serialize_with = "serialize_arc")]
     pub loggers: Arc<[crate::logger::registry::View]>,
@@ -91,6 +92,8 @@ struct Preferences {
     theme_color: String,
     #[serde(rename = "cleanStart", alias = "cleanstart")]
     clean_start: bool,
+    #[serde(rename = "turnOffAutoUpdates")]
+    auto_updates_off: bool,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -98,6 +101,7 @@ impl Default for Preferences {
             theme_color: "#000000".into(),
             transparency: 37,
             clean_start: true,
+            auto_updates_off: false,
         }
     }
 }
@@ -363,6 +367,7 @@ impl Controller {
             transparency: self.preferences.transparency.min(100),
             theme_color: self.preferences.theme_color.clone(),
             clean_start: self.preferences.clean_start,
+            auto_updates_off: self.preferences.auto_updates_off,
             last_change: self.last_change.clone(),
             loggers,
             profile: self.root.clone(),
@@ -851,6 +856,14 @@ impl Controller {
         let mut preferences = self.preferences.clone();
         preferences.theme_color = theme_color.to_ascii_uppercase();
         preferences.transparency = transparency;
+        crate::desktop::write_json(&self.root.join("desktop-ui.json"), &preferences)?;
+        self.preferences = preferences;
+        self.touch();
+        Ok(())
+    }
+    pub fn set_auto_updates_off(&mut self, off: bool) -> Result<()> {
+        let mut preferences = self.preferences.clone();
+        preferences.auto_updates_off = off;
         crate::desktop::write_json(&self.root.join("desktop-ui.json"), &preferences)?;
         self.preferences = preferences;
         self.touch();
@@ -1424,6 +1437,8 @@ mod tests {
         std::fs::write(root.join("desktop-ui.json"), r#"{"transparency":17}"#).unwrap();
         let mut ui = Controller::open(&root).unwrap();
         assert_eq!(ui.snapshot().transparency, 17);
+        assert!(!ui.snapshot().auto_updates_off);
+        ui.set_auto_updates_off(true).unwrap();
         ui.set_appearance("#e0e5ef", 100).unwrap();
         assert!(ui.set_appearance("#nope00", 0).is_err());
         assert!(ui.set_appearance("#FFFFFF", 101).is_err());
@@ -1446,11 +1461,15 @@ mod tests {
             .any(|entry| entry.message == "clear this visible line"));
         ui.stop().unwrap();
         drop(ui);
-        let ui = Controller::open(&root).unwrap();
+        let mut ui = Controller::open(&root).unwrap();
         let state = ui.snapshot();
         assert_eq!(state.theme_color, "#E0E5EF");
         assert_eq!(state.transparency, 100);
         assert!(state.clean_start);
+        assert!(state.auto_updates_off);
+        ui.set_auto_updates_off(false).unwrap();
+        drop(ui);
+        assert!(!Controller::open(&root).unwrap().snapshot().auto_updates_off);
         assert!(
             !root.join("logs").exists(),
             "Launcher logs must stay in memory"

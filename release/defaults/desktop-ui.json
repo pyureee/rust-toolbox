@@ -1,5 +1,6 @@
 {
     "transparency":  0,
     "themeColor":  "#000000",
-    "cleanStart":  true
+    "cleanStart":  true,
+    "turnOffAutoUpdates":  false
 }
