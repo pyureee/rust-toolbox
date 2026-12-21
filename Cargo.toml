@@ -1,19 +1,25 @@
 [workspace]
 resolver = "2"
-exclude = ["native", "meter"]
+default-members = ["crates/toolbox-core", "crates/toolbox-native-gui"]
 members = [
+    "native",
+    "meter",
     "crates/toolbox-core",
     "crates/toolbox-native-gui",
 ]
 
 [workspace.package]
-version = "0.1.5"
+version = "0.1.6"
 edition = "2021"
 license = "MIT"
 
+[profile.test]
+debug = 0
+
 [profile.release]
-opt-level = 3
+opt-level = "s"
 lto = "thin"
+codegen-units = 8
 strip = "symbols"
 
 # Opt-in meter development builds omit large debug symbols. Shipping builds

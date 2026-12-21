@@ -331,6 +331,7 @@ impl ModIndex {
 mod saved_features;
 pub struct Launcher {
     saved_features: saved_features::Flags,
+    live_modules: Option<std::collections::BTreeSet<String>>,
     controller: Arc<Mutex<Controller>>,
     state: ViewState,
     ping_ms: Option<u64>,
@@ -665,6 +666,8 @@ impl Launcher {
                                     }
                                 }
                                 if view.state.engine.is_some() && state.engine.is_none() {
+                                    view.live_modules = None;
+                                    view.mod_filter_cache = None;
                                     if let Some(day) = view.day_data.as_mut() {
                                         day["randomActive"] = serde_json::Value::Bool(false);
                                     }
@@ -686,18 +689,28 @@ impl Launcher {
             }
         })
         .detach();
-        // Read only on My Mods, off the UI thread and outside the engine lock.
+        // Keep disk reads off the UI thread and outside the controller lock.
+        let switch_source = controller.clone();
         cx.spawn(async move |view, cx| {
             loop {
                 let Ok(visible) = view.update(cx, |v, _| v.tab == Tab::Mods && !v.hidden) else { break };
                 if visible {
                     let dir = modules_dir.clone();
-                    let flags = cx.background_executor().spawn(async move {
-                        saved_features::read(&dir)
+                    let source = switch_source.clone();
+                    let (flags, live, day) = cx.background_executor().spawn(async move {
+                        let flags = saved_features::read(&dir);
+                        let controller = source.lock().unwrap();
+                        let live = controller.active_session_modules();
+                        let day = live.as_ref().and_then(|_| controller.read_dynamic_day().ok());
+                        (flags, live, day)
                     }).await;
                     if view.update(cx, |v, cx| {
-                        if !v.busy && v.saved_features != flags {
+                        if v.busy || v.day_busy { return; }
+                        let day_changed = day.is_some() && day != v.day_data;
+                        if v.saved_features != flags || v.live_modules != live || day_changed {
                             v.saved_features = flags;
+                            v.live_modules = live;
+                            if day_changed { v.day_data = day; }
                             v.mod_filter_cache = None;
                             cx.notify();
                         }
@@ -708,6 +721,7 @@ impl Launcher {
         }).detach();
         let mut view = Self {
             saved_features,
+            live_modules: None,
             controller,
             state,
             filter,
@@ -1256,15 +1270,26 @@ impl Launcher {
         }
         cx.notify();
     }
+    fn mod_loaded(&self, module: &Module) -> bool {
+        if self.state.engine.is_some() && !matches!(module.id.as_str(),
+            "command" | "tera-game-state" | "camera-control" | "ninja-skill-effects") {
+            if let Some(live) = &self.live_modules {
+                return live.contains(&module.id);
+            }
+        }
+        module.enabled || module.id == "dynamic-day"
+    }
     fn mod_active(&self, module: &Module) -> bool {
+        let loaded = self.mod_loaded(module);
         if module.id == "dynamic-day" {
+            if !loaded { return false; }
             self.day_data
                 .as_ref()
                 .map_or(module.enabled, |data| data["enabled"] == true)
         } else {
             self.saved_features
                 .get(module.id.as_str())
-                .map_or(module.enabled, |flag| flag.effective(module.enabled))
+                .map_or(loaded, |flag| flag.effective(loaded))
         }
     }
     fn filtered(&self) -> Vec<&Module> {

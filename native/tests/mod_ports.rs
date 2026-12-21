@@ -1369,6 +1369,18 @@ mod dynamic_day {
     }
 
     #[test]
+    fn day_commands_and_desktop_share_the_same_switch() {
+        let Some(mut game) = Fixture::with_desktop_settings(1800000, json!(5), true) else { return; };
+        for (cmd, value) in [("dn on", true), ("dn off", false)] {
+            assert!(game.session.execute(cmd).unwrap());
+            game.session.tick().unwrap();
+            let saved = game.bank.as_ref().unwrap().get("dynamic-day").unwrap().data();
+            assert_eq!(saved["enabled"], value);
+            assert_eq!(saved["staticTime"], "day");
+        }
+    }
+
+    #[test]
     fn desktop_config_updates_and_default_off_apply_on_next_tick() {
         let Some(mut game) = Fixture::with_desktop_settings(1_800_000, json!(5), true) else { return; };
         game.login();
@@ -1809,13 +1821,13 @@ fn compact_ports_match_original_electron_packet_bytes_and_command_effects() {
                     .map(Value::String)
                     .unwrap_or(Value::Null)
             } else if case["kind"] == "csv" {
-                session
-                    .ping
-                    .lock()
-                    .unwrap()
-                    .as_ref()
-                    .unwrap()
-                    .listener_response(case["data"].as_str().unwrap());
+                // Replay legacy listener fixtures through the current sample API.
+                let mut fields = case["data"].as_str().unwrap().split(',');
+                let current = toolbox_native::js_number::number_string(fields.next().unwrap_or(""));
+                let minimum = fields.next().map(toolbox_native::js_number::number_string).unwrap_or(f64::NAN);
+                if !(minimum <= 0.0 || current >= 50_000.0) {
+                    session.ping.lock().unwrap().as_ref().unwrap().add_result(current);
+                }
                 Value::Null
             } else {
                 time.store(case["time"].as_u64().unwrap(), Ordering::Release);
@@ -1935,6 +1947,11 @@ fn chat_commands_execute_synchronously_and_unload_reload_drop_old_callbacks() {
         .is_some());
     assert!(session.execute("toolbox unload auto-cutscene 1").unwrap());
     assert!(session.execute("toolbox load auto-cutscene 1").unwrap());
+    // A full reload keeps the saved off state until the user toggles again.
+    assert!(session.connection().dispatch.handle(packet.clone(), true, false).unwrap().is_some());
+    assert!(!toolbox_native::frontend::saved_features::read(&temp.path().join("modules"))["auto-cutscene"].effective(true));
+    assert!(session.execute("skip").unwrap());
+    assert!(toolbox_native::frontend::saved_features::read(&temp.path().join("modules"))["auto-cutscene"].effective(true));
     assert!(session
         .connection()
         .dispatch
@@ -2015,13 +2032,16 @@ fn auto_wine_matches_original_class_refresh_lifecycle_and_mystic_boss_traces() {
 }
 
 #[test]
-fn guide_starts_off_each_login_and_native_gui_and_dependency_unload_work(){
+fn guide_preserves_saved_switch_through_login_relog_and_unload(){
     fn packet(session:&mut ModSession,name:&str,version:u32,value:Value){let dispatch=&mut session.connection().dispatch;let fields=toolbox_native::packet::event(dispatch,name,version,&value).unwrap();let raw=dispatch.write_packet_bytes(name,Some(version),&fields).unwrap();let forwarded=dispatch.handle(raw.clone(),name.starts_with('S'),false).unwrap();if name=="S_ACTION_STAGE"{assert_eq!(forwarded,Some(raw),"Guide must pass combat packets unchanged");}session.tick().unwrap();}
-    let temp=tempfile::tempdir().unwrap();let time=Arc::new(AtomicU64::new(0));let Some(mut session)=session(temp.path(),"tera-guide",time.clone()) else { return; };
-    assert_eq!(session.module_settings("tera-guide").unwrap()["enabled"],false,"A saved enabled:true must not auto-start Guide");
-    session.execute("guide").unwrap();assert_eq!(session.module_settings("tera-guide").unwrap()["enabled"],true);
+    let temp=tempfile::tempdir().unwrap();let time=Arc::new(AtomicU64::new(0));
+    let bank = toolbox_native::settings::Bank::new(temp.path());
+    let Some(mut session)=session_input_settings(temp.path(),"tera-guide",time.clone(),None,Some(bank.clone())) else { return; };
+    assert_eq!(session.module_settings("tera-guide").unwrap()["enabled"],true,"Guide must use the saved switch");
+    session.execute("guide").unwrap();assert_eq!(session.module_settings("tera-guide").unwrap()["enabled"],false);
+    assert!(!toolbox_native::frontend::saved_features::read(&temp.path().join("modules"))["tera-guide"].effective(true));
     packet(&mut session,"S_LOGIN",14,json!({"gameId":111,"templateId":10101,"name":"Hero","alive":true}));
-    assert_eq!(session.module_settings("tera-guide").unwrap()["enabled"],false,"Login overrides a pre-login toggle");
+    assert_eq!(session.module_settings("tera-guide").unwrap()["enabled"],false,"Login must preserve a pre-login toggle");
     packet(&mut session,"S_LOAD_TOPO",3,json!({"zone":2105}));
     packet(&mut session,"S_SPAWN_ME",3,json!({"alive":true,"loc":{"x":0,"y":0,"z":0},"w":0}));
     packet(&mut session,"S_SPAWN_NPC",11,json!({"gameId":222,"huntingZoneId":2105,"templateId":1000,"aggressive":true,"relation":12,"visible":true,"loc":{"x":10,"y":20,"z":30},"w":0}));
@@ -2029,6 +2049,12 @@ fn guide_starts_off_each_login_and_native_gui_and_dependency_unload_work(){
     session.connection().dispatch.emitted_packets.clear();packet(&mut session,"S_ACTION_STAGE",9,action.clone());assert!(session.connection().dispatch.emitted_packets.is_empty(),"Guide must stay quiet while off");
     session.execute("guide").unwrap();session.connection().dispatch.emitted_packets.clear();packet(&mut session,"S_ACTION_STAGE",9,action);
     assert!(!session.connection().dispatch.emitted_packets.is_empty(),"Session enable must activate dungeon messages");
+    let switch = bank.get("tera-guide").unwrap();
+    switch.change("enabled", json!(false), true).unwrap();
+    session.tick().unwrap();
+    assert_eq!(session.module_settings("tera-guide").unwrap()["enabled"], false);
+    session.execute("guide").unwrap();
+    assert!(switch.enabled("enabled"));
     session.execute("guide gui").unwrap();let dispatch=&mut session.connection().dispatch;let code=dispatch.opcode_for_name("S_ANNOUNCE_UPDATE_NOTIFICATION").unwrap();assert!(dispatch.emitted_packets.iter().any(|packet|u16::from_le_bytes([packet.data[2],packet.data[3]])==code),"Original in-game settings GUI must open");
     fn menu(session:&mut ModSession)->String{
         let dispatch=&mut session.connection().dispatch;
@@ -2046,11 +2072,12 @@ fn guide_starts_off_each_login_and_native_gui_and_dependency_unload_work(){
     packet(&mut session,"C_ADMIN",1,json!({"command":"guide spawnObject 3106;guide gui;"}));
     assert_eq!(session.module_settings("tera-guide").unwrap()["dungeons"]["3106"]["spawnObject"],false);
     assert!(menu(&mut session).contains("&lt;2/5&gt;"),"Changing a dungeon setting keeps the current page");
-    packet(&mut session,"S_RETURN_TO_LOBBY",1,json!({}));assert_eq!(session.module_settings("tera-guide").unwrap()["enabled"],false);
-    packet(&mut session,"S_LOGIN",14,json!({"gameId":111,"templateId":10101,"name":"Hero","alive":true}));assert_eq!(session.module_settings("tera-guide").unwrap()["enabled"],false,"Relog must stay off");
-    session.execute("guide").unwrap();session.execute("toolbox unload tera-guide-core").unwrap();assert!(!session.active_modules().contains(&"tera-guide".to_string()));assert!(!session.execute("guide").unwrap());
+    packet(&mut session,"S_RETURN_TO_LOBBY",1,json!({}));assert_eq!(session.module_settings("tera-guide").unwrap()["enabled"],true);
+    packet(&mut session,"S_LOGIN",14,json!({"gameId":111,"templateId":10101,"name":"Hero","alive":true}));assert_eq!(session.module_settings("tera-guide").unwrap()["enabled"],true,"Relog must keep Guide on");
+    assert!(toolbox_native::frontend::saved_features::read(&temp.path().join("modules"))["tera-guide"].effective(true));
+    session.execute("toolbox unload tera-guide-core").unwrap();assert!(!session.active_modules().contains(&"tera-guide".to_string()));assert!(!session.execute("guide").unwrap());
     assert!(session.runtime_errors().is_empty(),"{:?}",session.runtime_errors());assert!(session.connection().dispatch.hook_errors.is_empty(),"{:?}",session.connection().dispatch.hook_errors);
-    assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(temp.path().join("modules/tera-guide/config.json")).unwrap()).unwrap()["data"]["enabled"],false);
+    assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(temp.path().join("modules/tera-guide/config.json")).unwrap()).unwrap()["data"]["enabled"],true);
 }
 
 fn normalize(value: Value) -> Value {
@@ -2371,5 +2398,26 @@ fn check_macro_controls(macros: bool, master: bool, toggle: bool) {
     assert_eq!(played.iter().any(|e| e["key"] == "6"), macros);
     for key in ["q", "e", "r"] {
         assert_eq!(played.iter().any(|e| e["key"] == key), master, "{key}: {played:?}");
+    }
+}
+
+#[test]
+fn mod_switch_commands_save_before_disconnect() {
+    if toolbox_native::test_env::reference_dir().is_none() { return; }
+    for (id, command, initial) in [
+        ("anti-bodyblock", "bb", true), ("pinger.js", "pinger", true),
+        ("barsetrum.js", "barsetrum", false), ("auto-banker", "banker", true),
+        ("auto-pet", "pet", true), ("auto-cutscene", "skip", true),
+        ("justspamf", "jsf", true), ("no-more-motes", "nmm", true),
+        ("salt-remover", "salt", true), ("auto-vanguard", "vg", true),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut game = session(dir.path(), id, Arc::new(AtomicU64::new(0))).unwrap();
+        for expected in [!initial, initial] {
+            assert!(game.execute(command).unwrap(), "{command}");
+            let flags = toolbox_native::frontend::saved_features::read(&dir.path().join("modules"));
+            assert_eq!(flags[id].effective(true), expected, "{command}");
+            assert_eq!(game.module_settings(id).unwrap()[if id == "auto-cutscene" { "enable" } else { "enabled" }], expected, "{command}");
+        }
     }
 }

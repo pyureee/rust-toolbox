@@ -23,17 +23,6 @@ pub(crate) fn install(
 ) -> Result<Port> {
     let root = root.join("modules/macro-maker");
     let config: Value = serde_json::from_slice(&std::fs::read(root.join("config.json"))?)?;
-    if !crate::settings::truthy(&config["enabled"]) {
-        return Ok(Port {
-            owner: owner.clone(),
-            settings: None,
-            save: false,
-            cleanup: None,
-            poll: None,
-            save_state: None,
-            restore_state: None,
-        });
-    }
     let model = services
         .model
         .clone()
@@ -59,7 +48,7 @@ pub(crate) fn install(
     );
     let state = engine.clone();
     runtime.on(owner, "game.enter_game", false, move |_, _, _| {
-        state.load(None)
+        state.load_if_enabled()
     })?;
     let state = engine.clone();
     runtime.on(owner, "game.leave_game", false, move |_, _, _| {

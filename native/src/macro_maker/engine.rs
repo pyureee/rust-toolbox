@@ -116,7 +116,7 @@ impl Engine {
                 definition: None,
                 input: None,
                 running: false,
-                enabled: true,
+                enabled: crate::settings::truthy(&config["enabled"]),
                 compiled: false,
                 reloading: false,
                 debug: false,
@@ -282,6 +282,12 @@ impl Engine {
             }
         }
         None
+    }
+    pub fn load_if_enabled(self: &Arc<Self>) -> Result<()> {
+        if !self.state.lock().unwrap().enabled {
+            return Ok(());
+        }
+        self.load(None)
     }
     pub fn load(self: &Arc<Self>, file: Option<String>) -> Result<()> {
         self.stop(false);
@@ -985,11 +991,13 @@ impl Engine {
                 self.message(dispatch, &format!("Unknown debug type {}.", kind.unwrap()))?;
             }
         } else {
-            let enabled = {
-                let mut state = self.state.lock().unwrap();
-                state.enabled = !state.enabled;
-                state.enabled
-            };
+            let enabled = !self.state.lock().unwrap().enabled;
+            let path = self.root.join("config.json");
+            let mut saved: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+            anyhow::ensure!(saved.is_object(), "Invalid Macro Maker settings");
+            saved["enabled"] = json!(enabled);
+            crate::desktop::write_json(&path, &saved)?;
+            self.state.lock().unwrap().enabled = enabled;
             if enabled {
                 if self.state.lock().unwrap().compiled {
                     self.start_input()?;

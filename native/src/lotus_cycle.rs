@@ -2623,6 +2623,7 @@ impl Lotus {
         match command {
             "on" | "off" => {
                 st.config.enabled = command == "on";
+                st.config.raw["startOnLogin"] = json!(st.config.enabled);
                 if !st.config.enabled {
                     self.followup_reset(st, "disabled");
                 }

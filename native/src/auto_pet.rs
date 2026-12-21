@@ -550,7 +550,7 @@ impl AutoPet {
         let command = args.first().map(|value| value.to_lowercase());
         match command.as_deref() {
             None => {
-                let enabled = self.settings.toggle("enabled", false)?;
+                let enabled = self.settings.toggle("enabled", true)?;
                 self.message(
                     dispatch,
                     &format!(

@@ -1533,7 +1533,7 @@ impl Launcher {
                         .bg(tint_alpha(p.accent(), 0.1))
                         .text_size(px(12.5))
                         .child(icon("lock", p.accent(), 15.))
-                        .child("Stop Toolbox to turn mods on/off or remove them. Settings edit and apply live; use Reload for disk edits."),
+                        .child("Stop Toolbox to remove mods or change locked switches. Other switches apply live. Use Reload for disk edits."),
                 )
             })
             .child(
@@ -1580,7 +1580,14 @@ impl Launcher {
         let day = id == "dynamic-day";
         let has_settings =
             Self::mod_settings_enabled(&id) && detail.is_some_and(|d| d.settings);
-        let locked = disabled || core || !supported;
+        let live_switch = toolbox_native::frontend::saved_features::live_switch(&id)
+            && module.enabled && self.mod_loaded(module);
+        let locked = if day {
+            // This switch edits the live effect, not the profile module.
+            self.busy || self.day_busy || self.day_data.is_none() || !self.mod_loaded(module)
+        } else {
+            self.busy || (disabled && !live_switch) || core || !supported
+        };
         let tag = if core {
             Some("Core")
         } else if !supported {
@@ -1621,19 +1628,7 @@ impl Launcher {
                     cx.notify();
                 }
             }));
-        let state: AnyElement = if day {
-            div()
-                .h(px(30.))
-                .px(px(6.))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .text_size(px(11.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(if active { p.accent() } else { p.faint() }))
-                .child(if active { "Effect on" } else { "Effect off" })
-                .into_any_element()
-        } else {
+        let state: AnyElement = {
             let toggle_id = id.clone();
             div()
                 .id(SharedString::from(format!("toggle-{id}")))
@@ -1662,6 +1657,10 @@ impl Launcher {
                         // Show why the switch is locked instead of doing nothing.
                         view.expanded_mod = Some(toggle_id.clone());
                         cx.notify();
+                        return;
+                    }
+                    if day {
+                        view.change_day(serde_json::json!({"enabled": !active}), cx);
                         return;
                     }
                     let id = toggle_id.clone();
@@ -1738,6 +1737,14 @@ impl Launcher {
                     .child(info)
                     .child(actions),
             );
+        if day {
+            if let Some(error) = &self.day_error {
+                row = row.child(
+                    div().px(px(14.)).pb(px(8.)).text_size(px(12.))
+                        .text_color(rgb(p.bad())).child(error.clone()),
+                );
+            }
+        }
         if expanded {
             let this_settings_open = self
                 .mod_settings_tab
@@ -1748,11 +1755,16 @@ impl Launcher {
             } else if !supported {
                 Some("Native port pending: this mod can't run yet.")
             } else if day {
-                Some("Turn the effect on or off in its settings.")
+                if self.day_data.is_none() {
+                    Some("Dynamic Day settings are unavailable.")
+                } else {
+                    Some("The switch changes the effect live. Use Settings for time and weather.")
+                }
             } else {
                 None
             };
             let remove_id = id.clone();
+            let remove_locked = disabled || core || this_settings_open || (day && self.day_busy);
             let mut buttons = div().flex().items_center().flex_wrap().gap(px(8.)).child(
                 settings_action_frame(SharedString::from(format!("remove-{id}")), p)
                     .border_color(tint_alpha(p.bad(), 0.28))
@@ -1762,9 +1774,9 @@ impl Launcher {
                     .active(move |button| button.bg(tint_alpha(p.bad(), 0.24)))
                     .child(icon("trash", p.bad(), 15.))
                     .child("Remove")
-                    .when(disabled || core || this_settings_open, |d| d.opacity(0.4).cursor_default())
+                    .when(remove_locked, |d| d.opacity(0.4).cursor_default())
                     .on_click(cx.listener(move |view, _, _, cx| {
-                        if disabled || core || this_settings_open {
+                        if remove_locked {
                             return;
                         }
                         let id = remove_id.clone();
@@ -1819,10 +1831,11 @@ impl Launcher {
                     .when_some(
                         self.saved_features
                             .get(id.as_str())
-                            .and_then(|flag| saved_features::explanation(flag, module.enabled)),
+                            .filter(|flag| !live_switch || **flag == saved_features::Flag::Unknown)
+                            .and_then(|flag| saved_features::explanation(flag, self.mod_loaded(module))),
                         |d, text| d.child(text),
                     )
-                    .when(disabled, |d| d.child("Stop Toolbox to turn this mod on/off or remove it. Settings edit live."))
+                    .when(disabled && !day && !live_switch, |d| d.child("Stop Toolbox to turn this mod on/off or remove it. Settings edit live."))
                     .child(buttons),
             );
         }

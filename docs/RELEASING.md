@@ -1,14 +1,52 @@
 # Releasing Rust Toolbox
 
-Each GitHub release for `https://github.com/pyureee/rust-toolbox` publishes three
-kinds of artifact:
+Run from the repo root on main in PowerShell with Git, Cargo, the Windows SDK
+and authenticated GitHub CLI. Set these paths once per checkout. The inputs
+must include the verified DLL, meter assets and all five Ninja base files.
+Keep the key outside the repository. Use a clean, trusted inputs directory.
 
-1. Installer: `RustToolbox-Setup-<version>.exe`
-2. Portable archive: `rust-toolbox-<version>-portable.zip`
-3. Signed auto-update files (`rust-toolbox-update.zip`,
-   `rust-toolbox-update.json`, `rust-toolbox-update.json.sig`)
+```powershell
+git config --local toolbox.signingKey 'D:\path\to\update.key'
+git config --local toolbox.releaseInputs 'D:\path\to\release-inputs'
+```
 
-## Steps
+## One-command release
+
+```powershell
+.\scripts\release.ps1 -Publish
+```
+
+This publishes publicly to pyureee/rust-toolbox. Review `git status` first.
+All tracked edits and staged additions are included, including deletions.
+The script includes scripts/release.ps1 and .cargo/config.toml on first use.
+Use `git add` for other new files. Untracked files block publication.
+The version advances by one patch from GitHub's latest stable version unless
+you already set a higher X.Y.Z in Cargo.toml. Keep dependencies cached for the
+offline lockfile refresh. A failed check may leave the bump and changes staged.
+
+The script runs workspace tests in the test profile, then one release build
+for all three binaries. It checks the launcher layout and native profile,
+packages the portable ZIP and signed update, verifies hashes, commits changes,
+pushes main and the tag together, then creates the GitHub release and verifies
+all four asset names and sizes. Use -NotesFile for custom Markdown notes or
+-ExtraFrom for additional update data. The Inno installer remains optional.
+
+## Local verification
+
+```powershell
+.\scripts\release.ps1 -Test
+```
+
+This keeps the current version and signs local artifacts in a new dist/build-*
+directory without staging, committing, pushing or publishing. Omit -Test to run
+only the release build and packaging checks. -Offline affects Cargo only.
+Some tests require external fixtures and return early when those are absent.
+
+If the push succeeded but the upload failed, inspect the remote tag and any
+GitHub draft before retrying. Complete that release with the four checked files
+from the same build directory. Never overwrite a published tag.
+
+## Manual packaging and optional installer
 
 1. **Bump version:** update `version` under `[workspace.package]` in root
    `Cargo.toml`.

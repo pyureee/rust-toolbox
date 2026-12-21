@@ -80,7 +80,6 @@ impl Fixture {
             owner,
             settings,
             last_settings_rev: AtomicU64::new(initial_rev),
-            reloading: AtomicBool::new(false),
             pending_restore: Mutex::new(None),
             library,
             model,

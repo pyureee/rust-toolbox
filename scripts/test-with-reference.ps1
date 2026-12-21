@@ -45,18 +45,9 @@ foreach ($entry in $vars.GetEnumerator()) {
 $lockArgs = @('--locked')
 if ($Offline) { $lockArgs += '--offline' }
 
-Write-Output '=== Workspace tests ==='
-& cargo test --manifest-path (Join-Path $root 'Cargo.toml') --workspace @lockArgs
-if ($LASTEXITCODE -ne 0) { throw 'Workspace tests failed.' }
-
-Write-Output '=== GUI tests (shinra-preview) ==='
-& cargo test --manifest-path (Join-Path $root 'Cargo.toml') -p toolbox-native-gui --features shinra-preview --bin toolbox-native-gui @lockArgs
-if ($LASTEXITCODE -ne 0) { throw 'GUI tests failed.' }
-
-Write-Output '=== Meter tests ==='
-& cargo test --manifest-path (Join-Path $root 'meter\Cargo.toml') @lockArgs
-if ($LASTEXITCODE -ne 0) { throw 'Meter tests failed.' }
-
-Write-Output '=== Native tests (shinra-preview) ==='
-& cargo test --manifest-path (Join-Path $root 'native\Cargo.toml') --features shinra-preview @lockArgs
-if ($LASTEXITCODE -ne 0) { throw 'Native tests failed.' }
+Write-Output '=== Workspace tests with Shinra ==='
+Push-Location $root
+try {
+    & cargo test --workspace --features shinra-preview,compact-pr-records @lockArgs
+    if ($LASTEXITCODE -ne 0) { throw 'Workspace tests failed.' }
+} finally { Pop-Location }

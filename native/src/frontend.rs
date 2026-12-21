@@ -884,15 +884,29 @@ impl Controller {
         self.touch();
         Ok(())
     }
-    /// Saved preferences are independent of profile loading and live session state.
+    /// None between connections. A mod is active if loaded in any live session.
+    pub fn active_session_modules(&self) -> Option<std::collections::BTreeSet<String>> {
+        self.engine.as_ref()?.settings.active_modules()
+    }
     pub fn module_settings_dir(&self) -> PathBuf {
         self.root.join("modules")
     }
 
     pub fn toggle_module(&mut self, id: &str) -> Result<()> {
+        self.stopped()?;
         self.change_module(id, None)
     }
     pub fn set_module_enabled(&mut self, id: &str, on: bool) -> Result<()> {
+        if let Some(engine) = &self.engine {
+            if saved_features::live_switch(id) && self.profile.modules.iter().any(|m| m.id == id && m.enabled) {
+                let settings = engine.settings.get(id)?;
+                let key = saved_features::key(id);
+                settings.change(key, serde_json::Value::Bool(on), true)?;
+                engine.settings.wake_all();
+                self.touch();
+                return Ok(());
+            }
+        }
         self.change_module(id, Some(on))
     }
     fn change_module(&mut self, id: &str, requested: Option<bool>) -> Result<()> {
@@ -905,7 +919,7 @@ impl Controller {
             let flags = saved_features::read(&self.module_settings_dir());
             !flags.get(id).map_or(loaded, |flag| flag.effective(loaded))
         });
-        if loaded != on {
+        if loaded != on && (on || !saved_features::live_switch(id)) {
             crate::desktop::toggle(&mut profile, id)?;
         } else {
             profile.ensure_startable()?;
@@ -1502,6 +1516,11 @@ mod tests {
         assert_eq!(saved["data"]["logs"], true);
         ui.start().unwrap();
         assert!(ui.toggle_module("afker").is_err());
+        ui.set_module_enabled("afker", false).unwrap();
+        assert_eq!(ui.read_settings("afker").unwrap()["enabled"], false);
+        assert!(!saved_features::read(&root.join("modules"))["afker"].effective(true));
+        ui.set_module_enabled("afker", true).unwrap();
+        assert!(saved_features::read(&root.join("modules"))["afker"].effective(true));
         assert!(ui.remove_module("afker").is_err());
         ui.set_setting("afker", "logs", json!(false)).unwrap();
         assert_eq!(ui.read_settings("afker").unwrap()["logs"], false);

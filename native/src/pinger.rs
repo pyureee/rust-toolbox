@@ -43,10 +43,11 @@ pub(crate) fn install(
     clock: Millis,
     services: &Services,
 ) -> Result<Port> {
+    let settings = services.settings.get("pinger.js")?;
     let source = Arc::new(Pinger {
         display_id: NEXT_DISPLAY_ID.fetch_add(1, Ordering::Relaxed),
         state: Mutex::new(State {
-            enabled: true,
+            enabled: settings.enabled("enabled"),
             joined: false,
             awaiting: false,
             last: 0,
@@ -172,11 +173,8 @@ pub(crate) fn install(
         .unwrap_or("pinger.js".into());
     let engine = source.clone();
     runtime.register_command(owner, &["pinger"], move |_, dispatch, _| {
-        let enabled = {
-            let mut state = engine.state.lock().unwrap();
-            state.enabled = !state.enabled;
-            state.enabled
-        };
+        let enabled = settings.toggle("enabled", true)?;
+        engine.state.lock().unwrap().enabled = enabled;
         if enabled {
             engine.start(dispatch)?;
         } else {

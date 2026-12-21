@@ -614,7 +614,7 @@ fn install(
             )?;
             runtime.register_command(owner, &["skip"], move |_, dispatch, args| {
                 if args.is_empty() {
-                    let enabled = settings.toggle("enable", false)?;
+                    let enabled = settings.toggle("enable", true)?;
                     chat.message(
                         dispatch,
                         Some(&prefix),
@@ -648,7 +648,7 @@ fn install(
             )?;
             runtime.register_command(owner, &["nmm"], move |_, dispatch, args| {
                 if args.first().is_none_or(String::is_empty) {
-                    let enabled = settings.toggle("enabled", false)?;
+                    let enabled = settings.toggle("enabled", true)?;
                     chat.message(
                         dispatch,
                         Some(&prefix),
@@ -732,7 +732,7 @@ fn install(
             )?;
             runtime.register_command(owner, &["salt"], move |_, dispatch, args| {
                 if args.is_empty() {
-                    let enabled = settings.toggle("enabled", false)?;
+                    let enabled = settings.toggle("enabled", true)?;
                     chat.message(
                         dispatch,
                         Some(&prefix),

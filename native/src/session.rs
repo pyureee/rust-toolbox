@@ -295,6 +295,7 @@ impl ModSession {
                 runtime.record_error(format!("[Dynamic Day] {error:#}"));
             }
         }
+        bank.track_session(&manager);
         Ok(Self {
             logger,
             wake,

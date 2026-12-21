@@ -307,7 +307,8 @@ pub(crate) fn install(
         "anti-bodyblock" => {
             let members = Arc::new(Mutex::new(IndexSet::<u64>::new()));
             let cache = Arc::new(Mutex::new(BTreeMap::<String, FieldValue>::new()));
-            let enabled = Arc::new(AtomicBool::new(true));
+            let settings = services.settings.get(id)?;
+            let enabled = Arc::new(AtomicBool::new(settings.enabled("enabled")));
             let interval = Arc::new(Mutex::new(None::<u64>));
             let saved_members = members.clone();
             let saved_enabled = enabled.clone();
@@ -367,7 +368,8 @@ pub(crate) fn install(
             })?;
             let owned = owner.clone();
             runtime.register_command(owner, &["bb"], move |runtime, dispatch, _| {
-                let old = enabled.fetch_xor(true, Ordering::AcqRel);
+                let old = !settings.toggle("enabled", true)?;
+                enabled.store(!old, Ordering::Release);
                 if !old {
                     let action = send.clone();
                     *interval.lock().unwrap() = Some(runtime.timer(
@@ -667,7 +669,7 @@ pub(crate) fn install(
             )?;
             runtime.register_command(owner, &["jsf"], move |_, dispatch, args| {
                 if args.first().is_none_or(String::is_empty) {
-                    let enabled = settings.toggle("enabled", false)?;
+                    let enabled = settings.toggle("enabled", true)?;
                     chat.message(
                         dispatch,
                         Some(&prefix),
@@ -682,13 +684,13 @@ pub(crate) fn install(
                 .model
                 .clone()
                 .context("Barsetrum requires native game state")?;
-            let enabled = Arc::new(AtomicBool::new(
-                crate::frontend::saved_features::setting(&root.join("modules"), id).unwrap_or(false),
-            ));
+            let settings = services.settings.get(id)?;
+            let enabled = Arc::new(AtomicBool::new(settings.enabled("enabled")));
             let gate = enabled.clone();
             runtime.register_command(owner, &["barsetrum"], move |_, dispatch, args| {
                 if args.first().is_none_or(String::is_empty) {
-                    let old = enabled.fetch_xor(true, Ordering::AcqRel);
+                    let old = !settings.toggle("enabled", true)?;
+                    enabled.store(!old, Ordering::Release);
                     chat.message(
                         dispatch,
                         Some(&prefix),

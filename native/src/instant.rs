@@ -14,7 +14,7 @@ use std::{
     },
 };
 use toolbox_core::{Dispatch, FieldValue, HookOptions, ParsedHookOutcome};
-const PURPOSES: &[&str] = &["enchant", "upgrade", "soulbind", "merge", "dismantle"];
+pub(crate) const PURPOSES: &[&str] = &["enchant", "upgrade", "soulbind", "merge", "dismantle"];
 pub struct Instant {
     runtime: Runtime,
     owner: Owner,
@@ -88,7 +88,7 @@ impl Instant {
                     if enabled { "disabled" } else { "enabled" }
                 ),
             )?;
-            instance.settings.change(purpose, json!(!enabled), false)?;
+            instance.settings.change(purpose, json!(!enabled), true)?;
             instance
                 .last_rev
                 .store(instance.settings.revision(), Ordering::Release);

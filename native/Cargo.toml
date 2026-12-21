@@ -5,9 +5,6 @@ edition = "2021"
 license = "MIT"
 publish = false
 
-# Keep candidate builds and their lockfile separate from the working preview.
-[workspace]
-
 [features]
 default = ["compact-pr-records"]
 shinra-preview = ["dep:toolbox-meter"]

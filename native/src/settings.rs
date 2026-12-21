@@ -14,6 +14,7 @@ pub struct Bank {
     root: PathBuf,
     stores: Mutex<std::collections::HashMap<String, Arc<Settings>>>,
     open_window: Mutex<Option<String>>,
+    sessions: Mutex<Vec<std::sync::Weak<crate::ports::Manager>>>,
     // Odd generations indicate a session-only Random override.
     pub(crate) dynamic_day_roll: AtomicU64,
     pub(crate) dynamic_day_revision: AtomicU64,
@@ -29,6 +30,7 @@ impl Bank {
             root: root.to_owned(),
             stores: Mutex::new(std::collections::HashMap::new()),
             open_window: Mutex::new(None),
+            sessions: Mutex::new(Vec::new()),
             dynamic_day_roll: AtomicU64::new(0),
             dynamic_day_revision: AtomicU64::new(0),
             mod_config_revisions: Mutex::new(std::collections::HashMap::new()),
@@ -37,6 +39,18 @@ impl Bank {
             reload_seq: AtomicU64::new(0),
             wakers: Mutex::new(Vec::new()),
         })
+    }
+    pub(crate) fn track_session(&self, manager: &Arc<crate::ports::Manager>) {
+        let mut sessions = self.sessions.lock().unwrap();
+        sessions.retain(|session| session.strong_count() > 0);
+        sessions.push(Arc::downgrade(manager));
+    }
+    // A temporary unload affects this session only. Never rewrite the startup
+    // profile when a connection ends or a dependency is reloaded.
+    pub(crate) fn active_modules(&self) -> Option<std::collections::BTreeSet<String>> {
+        let sessions: Vec<_> = self.sessions.lock().unwrap().iter()
+            .filter_map(std::sync::Weak::upgrade).collect();
+        (!sessions.is_empty()).then(|| sessions.iter().flat_map(|m| m.active()).collect())
     }
     pub fn get(&self, id: &str) -> Result<Arc<Settings>> {
         let mut stores = self.stores.lock().unwrap();
@@ -214,6 +228,8 @@ impl Settings {
                 Some(3.0),
                 json!({"silent_mode":false,"login_message":true,"private_channel_name":"Toolbox","public_enable":true,"hide_module_names":false}),
             ),
+            "anti-bodyblock" | "pinger.js" => (None, json!({"enabled":true})),
+            "barsetrum.js" => (None, json!({"enabled":false})),
             "afker" => (Some(81.3), json!({"enabled":true,"logs":false})),
             "auto-wine" => (Some(1.0), json!({"enabled":true})),
             "ngsp_100" => (None, crate::ngsp::defaults()),
@@ -395,6 +411,9 @@ impl Settings {
             ensure!(document["data"].is_object(), "Invalid native settings data");
         } else {
             ensure!(document.is_object(), "Invalid native configuration");
+            if matches!(id, "anti-bodyblock" | "pinger.js" | "barsetrum.js") && document.get("enabled").is_none() {
+                document["enabled"] = json!(id != "barsetrum.js");
+            }
             if id == "broker-watcher" {
                 crate::broker_watcher::validate_settings_value(&document)?;
             }

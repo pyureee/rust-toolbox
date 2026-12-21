@@ -105,7 +105,7 @@ pub(crate) fn install(
         let message = match args.first().map(|arg| arg.to_lowercase()).as_deref() {
             None => format!(
                 "Auto-Banker is now {}.",
-                if settings.toggle("enabled", false)? {
+                if settings.toggle("enabled", true)? {
                     "enabled"
                 } else {
                     "disabled"

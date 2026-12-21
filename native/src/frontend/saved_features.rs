@@ -19,6 +19,8 @@ impl Flag {
 // with separate modes has no single saved on/off value.
 const IDS: &[&str] = &[
     "afker",
+    "anti-bodyblock",
+    "pinger.js",
     "auto-banker",
     "auto-boss-cards",
     "auto-cutscene",
@@ -47,7 +49,14 @@ fn path(dir: &Path, id: &str) -> std::path::PathBuf {
         _ => "config.json",
     })
 }
-fn key(id: &str) -> &'static str {
+/// These mods gate their behavior on the shared setting itself. Keep
+/// their commands registered even when the user turns the effect off.
+pub fn live_switch(id: &str) -> bool {
+    matches!(id, "tera-guide" | "afker" | "auto-banker" | "auto-cutscene"
+        | "auto-pet" | "auto-vanguard" | "auto-wine" | "justspamf" | "no-more-motes"
+        | "salt-remover" | "translate-chat")
+}
+pub(super) fn key(id: &str) -> &'static str {
     if id == "auto-cutscene" {
         "enable"
     } else {
@@ -61,10 +70,17 @@ fn parse(raw: &[u8]) -> Result<Value> {
 }
 fn decode(id: &str, raw: &[u8]) -> Option<bool> {
     let doc = parse(raw).ok()?;
-    doc.get("data").unwrap_or(&doc).get(key(id))?.as_bool()
+    let data = doc.get("data").unwrap_or(&doc);
+    if let Some(keys) = mode_keys(id) {
+        return keys.iter().filter_map(|key| data[*key].as_bool()).reduce(|a, b| a || b);
+    }
+    data.get(key(id))?.as_bool()
 }
 fn load(file: &Path, id: &str) -> std::io::Result<Vec<u8>> {
     match std::fs::read(file) {
+        Err(e) if matches!(id, "anti-bodyblock" | "pinger.js") && e.kind() == std::io::ErrorKind::NotFound => {
+            Ok(br#"{"enabled":true}"#.to_vec())
+        }
         Err(e) if id == "barsetrum.js" && e.kind() == std::io::ErrorKind::NotFound => {
             Ok(br#"{"enabled":false}"#.to_vec())
         }
@@ -76,8 +92,15 @@ pub(crate) fn setting(dir: &Path, id: &str) -> Option<bool> {
         .ok()
         .and_then(|raw| decode(id, &raw))
 }
+fn mode_keys(id: &str) -> Option<&'static [&'static str]> {
+    match id {
+        "auto-loot" => Some(&["enable", "enableAuto"]),
+        "instant-everything" => Some(crate::instant::PURPOSES),
+        _ => None,
+    }
+}
 pub fn read(dir: &Path) -> Flags {
-    IDS.iter()
+    IDS.iter().chain(["auto-loot", "instant-everything"].iter())
         .map(|&id| {
             let flag = match setting(dir, id) {
                 Some(true) => Flag::On,
@@ -98,7 +121,10 @@ pub(super) fn commit(
     on: bool,
 ) -> Result<()> {
     let save_profile = || crate::desktop::write_json(&root.join("profile.json"), profile);
-    if !IDS.contains(&id) {
+    let modes = mode_keys(id);
+    // Preserve individual modes when unloading. If every mode was disabled
+    // by command, the master switch can turn them back on.
+    if !IDS.contains(&id) && !(on && modes.is_some()) {
         return save_profile();
     }
     let file = path(&root.join("modules"), id);
@@ -109,13 +135,23 @@ pub(super) fn commit(
     } else {
         &mut doc
     };
-    ensure!(
-        data[key(id)].is_boolean(),
-        "Missing or invalid {} in {}",
-        key(id),
-        file.display()
-    );
-    data[key(id)] = Value::Bool(on);
+    if let Some(keys) = modes {
+        if keys.iter().any(|k| data[*k] == true) {
+            return save_profile();
+        }
+        for &key in keys {
+            ensure!(data[key].is_boolean(), "Invalid {key} in {}", file.display());
+            data[key] = Value::Bool(true);
+        }
+    } else {
+        ensure!(
+            data[key(id)].is_boolean(),
+            "Missing or invalid {} in {}",
+            key(id),
+            file.display()
+        );
+        data[key(id)] = Value::Bool(on);
+    }
     if id == "lotus-cycle" {
         data["startOnLogin"] = Value::Bool(on);
     }
@@ -152,7 +188,7 @@ mod tests {
         for &id in IDS {
             let file = path(&dir, id);
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-            if id != "barsetrum.js" {
+            if !matches!(id, "barsetrum.js" | "anti-bodyblock" | "pinger.js") {
                 std::fs::copy(path(&release.join("modules"), id), file).unwrap();
             }
         }
@@ -183,10 +219,12 @@ mod tests {
                 let profile = Profile::load(root).unwrap();
                 assert_eq!(
                     profile.modules.iter().find(|m| m.id == id).unwrap().enabled,
-                    on,
+                    on || live_switch(id),
                     "{id}"
                 );
                 assert_eq!(setting(&dir, id), Some(on), "{id}");
+                let loaded = profile.modules.iter().find(|m| m.id == id).unwrap().enabled;
+                assert_eq!(read(&dir)[id].effective(loaded), on, "{id} after reopen");
                 if expected.get("data").is_some() {
                     expected["data"][key(id)] = Value::Bool(on);
                 } else {
@@ -239,6 +277,9 @@ mod tests {
             Some(true)
         );
         assert_eq!(decode("auto-cutscene", br#"{"enable":true}"#), Some(true));
+        assert_eq!(decode("auto-loot", br#"{"enable":false,"enableAuto":true}"#), Some(true));
+        assert_eq!(decode("auto-loot", br#"{"enable":false,"enableAuto":false}"#), Some(false));
+        assert_eq!(decode("instant-everything", br#"{"data":{"enchant":false,"merge":true}}"#), Some(true));
         assert_eq!(decode("auto-pot", b"{}"), None);
         assert_eq!(decode("auto-pot", b"invalid"), None);
     }

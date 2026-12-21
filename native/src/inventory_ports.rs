@@ -133,7 +133,7 @@ pub(crate) fn install(
             )?;
             let state = model.clone();
             runtime.register_command(owner,&["vg"],move|_,dispatch,args|{let name=state.me.snapshot()["name"].as_str().unwrap_or("null").to_owned();let response=match args.first().map(|value|value.to_lowercase()).as_deref(){
-                None=>format!(": {}abled",if settings.toggle("enabled",false)?{"En"}else{"Dis"}),
+                None=>format!(": {}abled",if settings.toggle("enabled", true)?{"En"}else{"Dis"}),
                 Some("add")=>{settings.mutate(false,|data|{data["exclude"][&name]=json!(true);Ok(())})?;format!(": Added player &lt;{name}&gt; to be excluded from auto-vanguard completion.")},
                 Some("rm")=>{if !crate::settings::truthy(&settings.data()["exclude"][&name]){format!(": Player &lt;{name}&gt; has not been excluded from auto-vanguard completion yet.")}else{settings.mutate(false,|data|{data["exclude"].as_object_mut().context("Invalid exclusion map")?.remove(&name);Ok(())})?;format!(": Removed player &lt;{name}&gt; to be included in auto-vanguard completion.")}},_=>": Invalid argument. usage : vg [add|rm]".into()};chat.message(dispatch,Some(&prefix),&response)?;Ok(Value::Null)})?;
             let saved = quests.clone();
@@ -292,7 +292,7 @@ pub(crate) fn install(
                     .is_some_and(|arg| arg.eq_ignore_ascii_case("auto"));
                 let enabled = engine_ref
                     .settings
-                    .toggle(if automatic { "enableAuto" } else { "enable" }, false)?;
+                    .toggle(if automatic { "enableAuto" } else { "enable" }, true)?;
                 chat.message(
                     dispatch,
                     Some(&prefix),

@@ -11,13 +11,13 @@
 `scripts/build-native-release.ps1` locates the newest installed Windows SDK
 `fxc.exe` and `mt.exe` automatically if `GPUI_FXC_PATH` is not already set.
 
-## Build the Two Executables
+## Build the App, Launcher and Packaging Tool
 
 ```powershell
 .\scripts\build-native-release.ps1 -CompactPrRecords
 ```
 
-Outputs (each verified with `requireAdministrator` manifest and icon resource 101):
+The root workspace builds all four crates with one lockfile and one target directory. The helper `target/release/toolbox-native.exe` stays local for inspection and signing. Shipped outputs (each verified with `requireAdministrator` manifest and icon resource 101):
 - `target\release\toolbox-native-gui.exe` — ship as `bin\electron.exe`
 - `target\release\rust-toolbox-launcher.exe` — ship as `Rust Toolbox.exe`
 
@@ -30,10 +30,7 @@ Without private reference files, parity tests that depend on external fixtures
 print a skip message and pass:
 
 ```powershell
-cargo test --manifest-path Cargo.toml --workspace --locked
-cargo test --manifest-path Cargo.toml -p toolbox-native-gui --features shinra-preview --bin toolbox-native-gui --locked
-cargo test --manifest-path meter\Cargo.toml --locked
-cargo test --manifest-path native\Cargo.toml --features shinra-preview --locked
+cargo test --workspace --features shinra-preview,compact-pr-records --locked
 ```
 
 If you have local reference data, use `scripts/test-with-reference.ps1` (it sets

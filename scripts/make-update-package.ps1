@@ -82,10 +82,7 @@ try {
     Copy-Item -LiteralPath $launcher -Destination (Join-Path $stage 'Rust Toolbox.exe') -Force
     Copy-Item -LiteralPath $app -Destination (Join-Path $stage 'bin\electron.exe') -Force
     # Signs with the key; refuses one that doesn't match UPDATE_PUBLIC_KEY.
-    $cargoArgs = @('run', '--quiet', '--release', '--manifest-path', (Join-Path $workspaceRoot 'native\Cargo.toml'), '--bin', 'toolbox-native', '--locked')
-    if ($Offline) { $cargoArgs += '--offline' }
-    $cargoArgs += @('--', 'update-package', '--from', $stage, '--version', $version, '--key', $KeyFile, '--out', $output)
-    & cargo @cargoArgs
+    & (Join-Path $workspaceRoot 'target\release\toolbox-native.exe') update-package --from $stage --version $version --key $KeyFile --out $output
     if ($LASTEXITCODE -ne 0) { throw 'Making the update package failed.' }
 } finally {
     Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue

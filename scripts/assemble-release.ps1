@@ -137,14 +137,11 @@ if ($ninjaPresent.Count -gt 0) {
 }
 
 # 5. Layout check via Rust Toolbox.exe --check-layout
-& (Join-Path $out 'Rust Toolbox.exe') --check-layout
-if ($LASTEXITCODE -ne 0) { throw 'Launcher --check-layout failed.' }
+$layout = Start-Process -FilePath (Join-Path $out 'Rust Toolbox.exe') -ArgumentList '--check-layout' -WindowStyle Hidden -PassThru -Wait
+if ($layout.ExitCode -ne 0) { throw "Launcher --check-layout failed (exit $($layout.ExitCode))." }
 
 # 6. Profile inspection via toolbox-native inspect
-$inspectArgs = @('run', '--quiet', '--release', '--manifest-path', (Join-Path $root 'native\Cargo.toml'), '--features', 'shinra-preview', '--locked')
-if ($Offline) { $inspectArgs += '--offline' }
-$inspectArgs += @('--bin', 'toolbox-native', '--', 'inspect', '--profile', $out)
-$inspectRaw = & cargo @inspectArgs
+$inspectRaw = & (Join-Path $root 'target\release\toolbox-native.exe') inspect --profile $out
 if ($LASTEXITCODE -ne 0) { throw 'toolbox-native inspect failed.' }
 $inspect = $inspectRaw | ConvertFrom-Json
 if ($inspect.ready_to_start -ne $true -or $inspect.native_game_bridge -ne $true -or $null -ne $inspect.startup_blocker) {

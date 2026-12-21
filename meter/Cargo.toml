@@ -5,8 +5,6 @@ edition = "2021"
 publish = false
 license = "MIT"
 
-[workspace]
-
 [dependencies]
 anyhow = "1.0"
 serde = { version = "1.0", features = ["derive"] }

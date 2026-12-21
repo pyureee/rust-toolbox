@@ -601,9 +601,16 @@ pub(crate) fn install(
         }
         poll_day.refresh_appearance(dispatch)
     });
+    let commands = services.settings.clone();
     runtime.register_command(owner, &["dn"], move |_, dispatch, args| {
         let selector = args.first().map(|arg| arg.to_lowercase());
         let message = match selector.as_deref() {
+            Some(action @ ("on" | "off")) => {
+                commands.update_dynamic_day(serde_json::Map::from_iter([
+                    ("enabled".into(), json!(action == "on")),
+                ]))?;
+                Some(format!("Dynamic Day {action}"))
+            }
             Some("type") => {
                 if !args
                     .get(1)

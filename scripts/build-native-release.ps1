@@ -32,14 +32,16 @@ $cargoArgs = @(
     'build',
     '--manifest-path', (Join-Path $workspaceRoot 'Cargo.toml'),
     '--release',
-    '-p', 'toolbox-native-gui',
+    '-p', 'toolbox-native-gui', '-p', 'toolbox-native',
     '--bin', $binary,
     '--bin', $launcher,
+    '--bin', 'toolbox-native',
     '--features', $releaseFeatures,
     '--locked'
 )
 if ($Offline) { $cargoArgs += '--offline' }
-& cargo @cargoArgs
+Push-Location $workspaceRoot
+try { & cargo @cargoArgs } finally { Pop-Location }
 if ($LASTEXITCODE -ne 0) { throw 'Native release build failed.' }
 
 # GPUI embeds its own manifest in a static library. Replace that final PE

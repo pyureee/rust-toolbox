@@ -148,15 +148,6 @@ pub(super) const HOOKS: &[(&str, u32, f64, &[&str])] = &[
     ("S_QUEST_BALLOON", 1, 10000., &["qb"]),
 ];
 impl Context {
-    pub fn reset_enabled(&mut self, host: &mut Host<'_>) -> Result<()> {
-        self.clear_guide(host)?;
-        self.set(
-            self.core.settings.clone(),
-            V::text("enabled"),
-            V::Bool(false),
-        )?;
-        self.flush_settings(host)
-    }
     pub fn initialize(&mut self, host: &mut Host<'_>) -> Result<()> {
         self.apply_settings_json(&host.settings.data_shared())?;
         self.ensure_dungeons()?;

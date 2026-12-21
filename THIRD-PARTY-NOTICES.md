@@ -20,7 +20,7 @@ components referenced by Rust Toolbox.
 - **Monaspace Neon font**: GitHub — SIL Open Font License 1.1 (see
   `release/defaults/bin/OFL-Monaspace-Neon.txt`).
 - **Rust crate dependencies**: governed by their respective licenses as recorded
-  in `Cargo.lock`, `native/Cargo.lock`, and `meter/Cargo.lock`.
+  in the workspace `Cargo.lock`.
 
 ## External Runtime Binary (Not Included in Git)
 

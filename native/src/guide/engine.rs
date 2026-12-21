@@ -11,7 +11,7 @@ use anyhow::{Context as _, Result};
 use runtime::{Context, Host, V};
 use serde_json::{json, Value};
 use std::sync::{
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicU64, Ordering},
     Arc, LazyLock, Mutex, OnceLock,
 };
 use toolbox_core::Dispatch;
@@ -138,8 +138,7 @@ struct Engine {
     owner: Owner,
     settings: Arc<Settings>,
     last_settings_rev: AtomicU64,
-    reloading: AtomicBool,
-    pending_restore: Mutex<Option<(bool, String)>>,
+    pending_restore: Mutex<Option<String>>,
     library: Arc<Library>,
     model: Arc<Model>,
     game: Arc<GameState>,
@@ -213,13 +212,6 @@ impl Engine {
         })?;
         Ok(())
     }
-    fn end_game(self: &Arc<Self>, dispatch: &mut Dispatch) -> Result<()> {
-        self.run(dispatch, |ctx, host| {
-            ctx.reset_enabled(host)?;
-            Ok(V::Undefined)
-        })?;
-        Ok(())
-    }
 }
 pub(crate) fn install(
     runtime: &mut Runtime,
@@ -230,7 +222,6 @@ pub(crate) fn install(
     services: &Services,
 ) -> Result<Port> {
     let settings = services.settings.get("tera-guide")?;
-    settings.change("enabled", json!(false), true)?;
     let initial_rev = settings.revision();
     let library = services
         .library
@@ -252,7 +243,6 @@ pub(crate) fn install(
         owner: owner.clone(),
         settings: settings.clone(),
         last_settings_rev: AtomicU64::new(initial_rev),
-        reloading: AtomicBool::new(false),
         pending_restore: Mutex::new(None),
         library,
         model,
@@ -291,7 +281,7 @@ pub(crate) fn install(
             if let Some(engine) = weak.upgrade() {
                 engine.run(dispatch, |ctx, host| {
                     if signal == "game.enter_game" {
-                        ctx.reset_enabled(host)?;
+                        ctx.clear_guide(host)?;
                     }
                     let function = ctx.require_module(host, module)?;
                     let mut values = vec![V::host("deps")];
@@ -307,26 +297,11 @@ pub(crate) fn install(
             Ok(())
         })?;
     }
-    {
-        let weak = Arc::downgrade(&engine);
-        runtime.on(owner, "toolbox.before_reload.tera-guide", false, move |_, _, _| {
-            if let Some(engine) = weak.upgrade() {
-                engine.reloading.store(true, Ordering::Release);
-            }
-            Ok(())
-        })?;
-    }
     for signal in ["game.leave_game", "toolbox.before_unload.tera-guide"] {
         let weak = Arc::downgrade(&engine);
         runtime.on(owner, signal, false, move |_, dispatch, _| {
             if let Some(engine) = weak.upgrade() {
-                if signal == "toolbox.before_unload.tera-guide"
-                    && engine.reloading.load(Ordering::Acquire)
-                {
-                    engine.clear(dispatch)?;
-                } else {
-                    engine.end_game(dispatch)?;
-                }
+                engine.clear(dispatch)?;
             }
             Ok(())
         })?;
@@ -350,8 +325,7 @@ pub(crate) fn install(
     let polled = engine.clone();
     let names_done = std::sync::atomic::AtomicBool::new(false);
     let poll = Arc::new(move |dispatch: &mut Dispatch| -> Result<()> {
-        if let Some((enabled, zone)) = polled.pending_restore.lock().unwrap().take() {
-            polled.settings.change("enabled", json!(enabled), false)?;
+        if let Some(zone) = polled.pending_restore.lock().unwrap().take() {
             let rev = polled.settings.revision();
             polled.last_settings_rev.store(rev, Ordering::Release);
             polled.run(dispatch, |ctx, host| {
@@ -421,14 +395,12 @@ pub(crate) fn install(
         poll: Some(poll),
         save_state: Some(Arc::new(move || {
             let ctx = saved.context.lock().unwrap();
-            let enabled = ctx.own(&ctx.core.settings, "enabled").truthy();
-            json!({"enabled": enabled, "zone": ctx.core.zone})
+            json!({"zone": ctx.core.zone})
         })),
         restore_state: Some(Arc::new(move |value| {
-            let enabled = value["enabled"].as_bool().unwrap_or(false);
             let zone = value["zone"].as_str().unwrap_or("").to_owned();
-            if enabled || !zone.is_empty() {
-                *restored.pending_restore.lock().unwrap() = Some((enabled, zone));
+            if !zone.is_empty() {
+                *restored.pending_restore.lock().unwrap() = Some(zone);
             }
         })),
     })
