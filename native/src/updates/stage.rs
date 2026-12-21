@@ -18,6 +18,10 @@ pub fn download_and_stage(
     release: &Release,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<String> {
+    ensure!(
+        release.has_trusted_links(),
+        "This release has no trusted GitHub update package. Download it from the releases page"
+    );
     stage_with(install, current, release, super::UPDATE_PUBLIC_KEY, progress)
 }
 
@@ -50,7 +54,7 @@ pub(super) fn stage_with(
         let client = reqwest::Client::builder()
             .no_hickory_dns()
             .connect_timeout(Duration::from_secs(10))
-            .read_timeout(Duration::from_secs(120))
+            .read_timeout(Duration::from_secs(30))
             .build()?;
         let bytes = super::retry_transfer(async || fetch_small(&client, &links.manifest, current, 1 << 20).await).await?;
         let signature = super::retry_transfer(async || fetch_small(&client, &links.signature, current, 4096).await).await?;
@@ -65,7 +69,10 @@ pub(super) fn stage_with(
             manifest.version == release.latest,
             "The signed version differs from the selected release. Check for updates again"
         );
-        super::retry_transfer(async || download(&client, &links.archive, current, &archive, &manifest.archive, progress).await).await?;
+        let mut transfer = DownloadState::default();
+        super::retry_transfer(async || {
+            download(&client, &links.archive, current, &archive, &manifest.archive, &mut transfer, progress).await
+        }).await?;
         anyhow::Ok((bytes, signature, manifest))
     })?;
     extract(&archive, &manifest, &incoming.path().join(install::STAGED_FILES))?;
@@ -105,36 +112,102 @@ async fn fetch_small(client: &reqwest::Client, url: &str, current: &str, limit: 
     Ok(body)
 }
 
+#[derive(Default)]
+struct DownloadState {
+    file: Option<fs::File>,
+    hasher: Sha256,
+    done: u64,
+    etag: Option<String>,
+}
+
+impl DownloadState {
+    fn reset(&mut self) {
+        self.file = None;
+        self.hasher = Sha256::new();
+        self.done = 0;
+        self.etag = None;
+    }
+}
+
+fn matches_content_range(header: &str, start: u64, total: u64) -> bool {
+    let Some(rest) = header.trim().strip_prefix("bytes ") else {
+        return false;
+    };
+    let Some((range, size)) = rest.split_once('/') else {
+        return false;
+    };
+    let Some((from, to)) = range.split_once('-') else {
+        return false;
+    };
+    let (Ok(from), Ok(to), Ok(size)) = (from.parse::<u64>(), to.parse::<u64>(), size.parse::<u64>()) else {
+        return false;
+    };
+    from == start && size == total && to >= from && to < total
+}
+
 async fn download(
     client: &reqwest::Client,
     url: &str,
     current: &str,
     path: &Path,
     expected: &Blob,
+    state: &mut DownloadState,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<()> {
     ensure!(expected.size <= MAX_ARCHIVE_BYTES, "The update package is too large");
-    let mut response = request(client, url, current)
+    let mut req = request(client, url, current);
+    if state.done > 0 && state.file.is_some() {
+        req = req.header(reqwest::header::RANGE, format!("bytes={}-", state.done));
+        if let Some(etag) = &state.etag {
+            req = req.header(reqwest::header::IF_RANGE, etag);
+        }
+    }
+    let response = req
         .send()
         .await
-        .context("Couldn't download the update")?
+        .context("Couldn't download the update")?;
+    if response.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+        state.reset();
+        bail!(super::IncompleteTransfer);
+    }
+    let mut response = response
         .error_for_status()
         .context("Couldn't download the update")?;
-    // Start each retry with a fresh file and digest, even after a partial body.
-    let mut file = fs::File::create(path)?;
-    let mut hasher = Sha256::new();
-    let mut done = 0;
-    progress(0, expected.size);
-    while let Some(chunk) = response.chunk().await.context("The update download stopped. Try again")? {
-        done += chunk.len() as u64;
-        ensure!(done <= expected.size, "The update download is larger than its file list says");
-        hasher.update(&chunk);
-        file.write_all(&chunk)?;
-        progress(done, expected.size);
+    let resuming = state.done > 0
+        && state.file.is_some()
+        && response.status() == reqwest::StatusCode::PARTIAL_CONTENT
+        && response
+            .headers()
+            .get(reqwest::header::CONTENT_RANGE)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| matches_content_range(value, state.done, expected.size));
+    if response.status() == reqwest::StatusCode::PARTIAL_CONTENT && !resuming {
+        state.reset();
+        bail!(super::IncompleteTransfer);
     }
-    ensure!(done == expected.size, super::IncompleteTransfer);
+    if !resuming {
+        // Fresh attempt (or server answered 200 OK instead of 206): restart cleanly from byte 0.
+        state.reset();
+        state.etag = response
+            .headers()
+            .get(reqwest::header::ETAG)
+            .and_then(|value| value.to_str().ok())
+            .filter(|tag| !tag.starts_with("W/"))
+            .map(str::to_owned);
+        state.file = Some(fs::File::create(path)?);
+        progress(0, expected.size);
+    }
+    let file = state.file.as_mut().context("Missing download file")?;
+    while let Some(chunk) = response.chunk().await.context("The update download stopped. Try again")? {
+        state.done += chunk.len() as u64;
+        ensure!(state.done <= expected.size, "The update download is larger than its file list says");
+        state.hasher.update(&chunk);
+        file.write_all(&chunk)?;
+        progress(state.done, expected.size);
+    }
+    ensure!(state.done == expected.size, super::IncompleteTransfer);
     ensure!(
-        super::manifest::hex(&hasher.finalize()) == expected.sha256,
+        super::manifest::hex(&state.hasher.clone().finalize()) == expected.sha256,
         "The update download is damaged. Try again"
     );
     file.sync_all()?;

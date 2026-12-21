@@ -71,6 +71,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if args == ["--check-layout"] {
         return if complete(&root) { Ok(()) } else { Err(INCOMPLETE.into()) };
     }
+    if matches!(
+        args.first().and_then(|arg| arg.to_str()),
+        Some("--update-check" | "--update-download")
+    ) {
+        return run_update_helper(&root, &args);
+    }
     // The app's "Restart now" starts this with --after <its process id>.
     if args.first().and_then(|arg| arg.to_str()) == Some("--after") {
         let pid: u32 = args
@@ -117,6 +123,57 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     drop(lock);
     Ok(())
+}
+
+fn write_helper_line(value: &serde_json::Value) {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    let _ = serde_json::to_writer(&mut out, value);
+    let _ = out.write_all(b"\n");
+    let _ = out.flush();
+}
+
+/// Runs GitHub update checks and downloads outside `bin\electron.exe`, so game
+/// route optimizers (NoPing, ExitLag) hooked to `electron.exe` do not stall them.
+fn run_update_helper(root: &Path, args: &[OsString]) -> Result<(), Box<dyn std::error::Error>> {
+    let mode = args.first().and_then(|arg| arg.to_str()).unwrap_or_default();
+    let current = args
+        .get(1)
+        .and_then(|arg| arg.to_str())
+        .unwrap_or(VERSION);
+    let outcome = match mode {
+        "--update-check" => updates::check(current)
+            .and_then(|check| Ok(serde_json::json!({ "ok": check }))),
+        "--update-download" => (|| -> anyhow::Result<serde_json::Value> {
+            let mut input = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut input)?;
+            let release: updates::Release = serde_json::from_str(&input)?;
+            let mut shown = u8::MAX;
+            let version = updates::download_and_stage(root, current, &release, &mut |done, total| {
+                let percent = if total == 0 {
+                    100
+                } else {
+                    (done.saturating_mul(100) / total).min(100) as u8
+                };
+                if percent != shown {
+                    shown = percent;
+                    write_helper_line(&serde_json::json!({ "progress": [done, total] }));
+                }
+            })?;
+            Ok(serde_json::json!({ "ok": version }))
+        })(),
+        _ => Err(anyhow::anyhow!("Unknown update helper mode")),
+    };
+    match outcome {
+        Ok(payload) => {
+            write_helper_line(&payload);
+            Ok(())
+        }
+        Err(error) => {
+            write_helper_line(&serde_json::json!({ "err": format!("{error:#}") }));
+            std::process::exit(1);
+        }
+    }
 }
 
 fn main() {

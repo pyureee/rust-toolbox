@@ -246,6 +246,100 @@ fn recovers_from_partial_archive_without_reusing_bad_bytes() {
 }
 
 #[test]
+fn resumes_interrupted_archive_with_http_range() {
+    let (private, public) = generate_key().unwrap();
+    let pkg = package("0.2.0", &[(APP_FILE, &"updated-content-".repeat(1024))], &private);
+    let manifest_bytes = fs::read(pkg.path().join(PACKAGE_MANIFEST)).unwrap();
+    let sig_bytes = fs::read(pkg.path().join(PACKAGE_SIGNATURE)).unwrap();
+    let archive_bytes = fs::read(pkg.path().join(PACKAGE_ARCHIVE)).unwrap();
+    let total = archive_bytes.len();
+    let split = total / 2;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let release_body = release_json("v0.2.0", &base);
+    let range_headers = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen_ranges = range_headers.clone();
+    let server = std::thread::spawn(move || {
+        let mut archive_hits = 0usize;
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut head = Vec::new();
+            let mut buffer = [0; 1024];
+            while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                match stream.read(&mut buffer) {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => head.extend_from_slice(&buffer[..read]),
+                }
+            }
+            let head = String::from_utf8_lossy(&head).into_owned();
+            let path = head.split_whitespace().nth(1).unwrap_or_default().to_owned();
+            let range = head.lines().find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.eq_ignore_ascii_case("range").then(|| value.trim().to_owned())
+            });
+            match path.as_str() {
+                "/repos/o/r/releases/latest" => {
+                    let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", release_body.len());
+                    let _ = stream.write_all(release_body.as_bytes());
+                }
+                p if p == format!("/download/{PACKAGE_MANIFEST}") => {
+                    let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", manifest_bytes.len());
+                    let _ = stream.write_all(&manifest_bytes);
+                }
+                p if p == format!("/download/{PACKAGE_SIGNATURE}") => {
+                    let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", sig_bytes.len());
+                    let _ = stream.write_all(&sig_bytes);
+                }
+                p if p == format!("/download/{PACKAGE_ARCHIVE}") => {
+                    archive_hits += 1;
+                    if let Some(r) = &range {
+                        seen_ranges.lock().unwrap().push(r.clone());
+                    }
+                    if archive_hits == 1 {
+                        let _ = write!(
+                            stream,
+                            "HTTP/1.1 200 OK\r\nContent-Length: {total}\r\nETag: \"v020\"\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n"
+                        );
+                        let _ = stream.write_all(&archive_bytes[..split]);
+                    } else {
+                        let start: usize = range
+                            .as_deref()
+                            .and_then(|r| r.strip_prefix("bytes="))
+                            .and_then(|r| r.strip_suffix('-'))
+                            .and_then(|r| r.parse().ok())
+                            .unwrap();
+                        let rest = &archive_bytes[start..];
+                        let _ = write!(
+                            stream,
+                            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {start}-{}/{total}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            total - 1,
+                            rest.len()
+                        );
+                        let _ = stream.write_all(rest);
+                        break;
+                    }
+                }
+                _ => {
+                    let _ = write!(stream, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                }
+            }
+        }
+    });
+    let install = installed_copy();
+    let UpdateCheck::Available(release) = check_repository("0.1.0", "o/r", &base).unwrap() else {
+        panic!("expected a newer release");
+    };
+    let mut starts = 0;
+    stage::stage_with(install.path(), "0.1.0", &release, &public, &mut |done, _| {
+        if done == 0 { starts += 1; }
+    }).unwrap();
+    server.join().unwrap();
+    assert_eq!(starts, 1, "Resumed transfer should not restart from 0%");
+    assert_eq!(range_headers.lock().unwrap().as_slice(), &[format!("bytes={split}-")]);
+    assert_eq!(staged_version(install.path()).as_deref(), Some("0.2.0"));
+}
+
+#[test]
 fn retries_are_bounded_and_permanent_errors_fail_immediately() {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let mut calls = 0;

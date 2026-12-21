@@ -45,7 +45,8 @@ impl SettingsWindow {
                 .child(self.selected_class.clone().unwrap_or_else(|| "Select class".into())))
             .child(div().text_size(px(13.)).child(if self.picker_open { "▲" } else { "▼" }))
             .on_click(cx.listener(|view, _, _, cx| {
-                if view.finish_edit(cx) && view.can_leave_action(cx) {
+                if view.finish_edit(cx) {
+                    view.discard_action(cx);
                     view.picker_open = !view.picker_open;
                     if view.picker_open {
                         view.classes = view.controller.lock().unwrap().macro_classes();

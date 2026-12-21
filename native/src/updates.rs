@@ -85,7 +85,7 @@ const fn build_setting(from_build: Option<&'static str>, written: &'static str) 
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum UpdateCheck {
     /// This build has no releases repository set.
     NotConfigured,
@@ -97,7 +97,7 @@ pub enum UpdateCheck {
 
 /// A newer release, as GitHub describes it. Nothing here is trusted for
 /// installing: the package's own signature is checked when it downloads.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Release {
     pub latest: String,
     /// Its GitHub release page.
@@ -106,7 +106,7 @@ pub struct Release {
     package: Option<PackageLinks>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct PackageLinks {
     manifest: String,
     signature: String,
@@ -117,6 +117,15 @@ impl Release {
     /// Whether the release attached an automatic-update package.
     pub fn has_package(&self) -> bool {
         self.package.is_some()
+    }
+
+    /// Whether every attached package link stays on `https://github.com/`.
+    pub fn has_trusted_links(&self) -> bool {
+        self.package.as_ref().is_some_and(|links| {
+            [&links.manifest, &links.signature, &links.archive]
+                .iter()
+                .all(|url| url.starts_with("https://github.com/"))
+        })
     }
 }
 

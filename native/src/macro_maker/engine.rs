@@ -232,7 +232,10 @@ impl Engine {
             }
             return Ok(());
         }
-        state.hook_observes_chat = input.as_ref().is_some_and(|input| input.observe_chat(self.chat_open.clone()));
+        state.hook_observes_chat = combat_only
+            && input
+                .as_ref()
+                .is_some_and(|input| input.observe_chat(self.chat_open.clone()));
         state.input = input;
         state.running = true;
         state.repeater_enabled = if combat_only {
@@ -749,6 +752,9 @@ impl Engine {
             }
         }
     }
+    fn pause_repeater_in_chat(&self) -> bool {
+        crate::settings::truthy(&self.config["repeaterOnlyInCombat"])
+    }
     fn toggle_key_active(&self) -> bool {
         self.config["repeaterEnabled"] != false
             && self.config["toggleRepeaterKeyEnabled"] != false
@@ -764,7 +770,7 @@ impl Engine {
                 .definition
                 .clone()
                 .context("Missing active macro definition")?;
-            if !state.hook_observes_chat {
+            if self.pause_repeater_in_chat() && !state.hook_observes_chat {
                 input::observe_chat_key(&self.chat_open, event);
             }
             if event.down && self.toggle_key_active() && definition.toggle.matches(event)
@@ -854,7 +860,7 @@ impl Engine {
                         duration: std::time::Duration::from_secs(3600),
                         interval: std::time::Duration::from_millis(1),
                         stop_on_cast: None,
-                        pause: Some(self.chat_open.clone()),
+                        pause: self.pause_repeater_in_chat().then(|| self.chat_open.clone()),
                         keep_alive: Some(Arc::new(move || {
                             flag.load(Ordering::Acquire)
                                 && worker_generation.load(Ordering::Acquire) == expected_gen
@@ -893,7 +899,7 @@ impl Engine {
                         .remove(&name);
                     return Ok(());
                 }
-                if !engine.chat_open.load(Ordering::Acquire) {
+                if !engine.pause_repeater_in_chat() || !engine.chat_open.load(Ordering::Acquire) {
                     input.send(&repeated, Gesture::Tap)?;
                 }
                 Ok(())
@@ -904,7 +910,9 @@ impl Engine {
                 .physical_repeaters
                 .insert(key, timer);
             let input = self.state.lock().unwrap().input.clone();
-            if let Some(input) = input.filter(|_| !self.chat_open.load(Ordering::Acquire)) {
+            if let Some(input) =
+                input.filter(|_| !self.pause_repeater_in_chat() || !self.chat_open.load(Ordering::Acquire))
+            {
                 input.send(&binding, Gesture::Tap)?;
             }
         }
@@ -1040,5 +1048,270 @@ impl Engine {
             self.load(None)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        chat::Chat,
+        client_data::ClientData,
+        game::GameState,
+        game_model::Model,
+        input::{Binding, Event, Factory, Gesture, RepeatRequest, Session},
+        library_state::Library,
+        ports::Services,
+        query::Broker,
+        runtime::{Runtime, Scope},
+        session::ClientServices,
+        settings::{Bank, Settings},
+    };
+    use std::sync::atomic::AtomicU64;
+    use toolbox_core::{PaddingTable, ProtocolCatalog};
+
+    struct FakeSession {
+        down: Mutex<HashSet<u16>>,
+        taps: Mutex<Vec<String>>,
+        repeats: Mutex<Vec<RepeatRequest>>,
+        use_native_repeat: bool,
+        observes_chat: AtomicBool,
+    }
+    impl FakeSession {
+        fn new(use_native_repeat: bool) -> Arc<Self> {
+            Arc::new(Self {
+                down: Mutex::new(HashSet::new()),
+                taps: Mutex::new(Vec::new()),
+                repeats: Mutex::new(Vec::new()),
+                use_native_repeat,
+                observes_chat: AtomicBool::new(false),
+            })
+        }
+    }
+    impl Session for FakeSession {
+        fn poll(&self) -> Vec<Event> {
+            vec![]
+        }
+        fn send(&self, binding: &Binding, gesture: Gesture) -> Result<bool> {
+            if gesture == Gesture::Tap {
+                self.taps.lock().unwrap().push(binding.name.clone());
+            }
+            Ok(true)
+        }
+        fn physical_down(&self, key: u16) -> bool {
+            self.down.lock().unwrap().contains(&key)
+        }
+        fn focused(&self) -> bool {
+            true
+        }
+        fn observe_chat(&self, _open: Arc<AtomicBool>) -> bool {
+            self.observes_chat.store(true, Ordering::Release);
+            false
+        }
+        fn start_repeat(&self, request: RepeatRequest) -> Result<bool> {
+            if !self.use_native_repeat {
+                return Ok(false);
+            }
+            self.repeats.lock().unwrap().push(request);
+            Ok(true)
+        }
+        fn close(&self) {}
+    }
+    struct FakeFactory(Arc<FakeSession>);
+    impl Factory for FakeFactory {
+        fn open(&self, _pid: u32, _wake: WakeSlot) -> Result<Arc<dyn Session>> {
+            Ok(self.0.clone())
+        }
+    }
+
+    fn setup(config: Value, use_native_repeat: bool) -> (tempfile::TempDir, Arc<Engine>, Arc<FakeSession>) {
+        let dir = tempfile::tempdir().unwrap();
+        let macros = dir.path().join("macros");
+        std::fs::create_dir_all(&macros).unwrap();
+        std::fs::write(
+            macros.join("Warrior.json"),
+            serde_json::to_vec(&json!({
+                "enabled": true,
+                "toggleRepeaterKey": "down",
+                "skills": { "1": { "enabled": true, "key": "1", "repeater": true } }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let data_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../release/data");
+        let catalog = Arc::new(ProtocolCatalog::load(&data_dir, "pc", 100).unwrap());
+        let mut dispatch = Dispatch::new(
+            catalog,
+            Arc::new(PaddingTable::default()),
+            376012,
+            100,
+            2,
+            "pc",
+            false,
+        );
+        let clock_val = Arc::new(AtomicU64::new(0));
+        let clock: Millis = Arc::new(move || clock_val.load(Ordering::Acquire));
+        let mut runtime = Runtime::default();
+        runtime.set_clock(clock.clone());
+        let owner = runtime.load("macro-maker", Scope::Network(1)).unwrap();
+        let model_owner = runtime.load("tera-game-state", Scope::Network(1)).unwrap();
+        let lib_owner = runtime.load("library", Scope::Network(1)).unwrap();
+        let broker = Broker::new(Arc::new(|_, _, _| Ok(())), Arc::new(|| 0));
+        let client_data = ClientData::start(1, 100, broker.clone()).unwrap();
+        let model = Model::install(
+            client_data.clone(),
+            &mut runtime,
+            &model_owner,
+            &mut dispatch,
+            clock.clone(),
+        )
+        .unwrap();
+        let library = Library::install(&mut runtime, &lib_owner, &mut dispatch, clock.clone()).unwrap();
+        let cmd_settings = Settings::load(&dir.path().join("command.json"), "command").unwrap();
+        let chat = Chat::install(&mut runtime, &mut dispatch, cmd_settings, "eme", "live").unwrap();
+        let session = FakeSession::new(use_native_repeat);
+        let bank = Bank::new(dir.path());
+        let random: crate::random::Random = Arc::new(|| 0.0);
+        let services = Services {
+            logger: Arc::new(crate::logger::registry::Registry::default()),
+            wake: Default::default(),
+            ping: Arc::new(Mutex::new(None)),
+            tcp_stats: Arc::new(Mutex::new(crate::tcp_stats::Sampler::default())),
+            library: Arc::new(Mutex::new(Some(library.clone()))),
+            publisher: "eme".into(),
+            game: Arc::new(GameState::default()),
+            model: Some(model.clone()),
+            client: Some(ClientServices {
+                logger: None,
+                game_pid: 1,
+                input: Some(Arc::new(FakeFactory(session.clone()))),
+                translation: None,
+                external: None,
+                client_id: 1,
+                server_id: json!(1),
+                server_name: "Asura".into(),
+                language: "en".into(),
+                queries: broker,
+                data: Some(client_data),
+                settings: bank.clone(),
+                random: random.clone(),
+            }),
+            settings: bank,
+            random,
+            labels: HashMap::new(),
+            reloadable: HashSet::new(),
+            pr_cache: Arc::new(Mutex::new(crate::prediction::app::SessionCache::default())),
+        };
+        let engine = Engine::new(
+            dir.path(),
+            config,
+            runtime,
+            owner,
+            clock,
+            model,
+            library,
+            chat,
+            &services,
+        );
+        engine.load(Some("macros/Warrior.json".into())).unwrap();
+        (dir, engine, session)
+    }
+
+    fn press(engine: &Arc<Engine>, session: &Arc<FakeSession>, key: &str) {
+        let binding = Binding::parse(key).unwrap();
+        session.down.lock().unwrap().insert(binding.key.code);
+        engine
+            .input_event(&Event {
+                code: binding.key.code,
+                down: true,
+                modifiers: 0,
+                focused: true,
+                repeat: false,
+            })
+            .unwrap();
+    }
+
+    fn release(engine: &Arc<Engine>, session: &Arc<FakeSession>, key: &str) {
+        let binding = Binding::parse(key).unwrap();
+        session.down.lock().unwrap().remove(&binding.key.code);
+        engine
+            .input_event(&Event {
+                code: binding.key.code,
+                down: false,
+                modifiers: 0,
+                focused: true,
+                repeat: false,
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn combat_mode_pauses_repeater_when_chat_opens() {
+        let config = json!({
+            "enabled": true,
+            "repeaterEnabled": true,
+            "repeaterOnlyInCombat": true,
+            "toggleRepeaterKeyEnabled": false,
+            "repeaterStartSuspended": false
+        });
+        let (_dir, engine, session) = setup(config.clone(), true);
+        assert!(session.observes_chat.load(Ordering::Acquire));
+        engine.combat(true);
+        press(&engine, &session, "enter");
+        release(&engine, &session, "enter");
+        press(&engine, &session, "1");
+        let repeats = session.repeats.lock().unwrap();
+        assert_eq!(repeats.len(), 1);
+        let pause = repeats[0].pause.as_ref().expect("combat mode must pause on chat");
+        assert!(pause.load(Ordering::Acquire), "chat is open after Enter");
+        drop(repeats);
+        press(&engine, &session, "enter");
+        release(&engine, &session, "enter");
+        assert!(!session.repeats.lock().unwrap()[0]
+            .pause
+            .as_ref()
+            .unwrap()
+            .load(Ordering::Acquire));
+
+        // Fallback timer path also suppresses immediate taps while chat is open.
+        let (_dir2, engine2, session2) = setup(config, false);
+        engine2.combat(true);
+        press(&engine2, &session2, "enter");
+        release(&engine2, &session2, "enter");
+        press(&engine2, &session2, "1");
+        assert!(session2.taps.lock().unwrap().is_empty());
+        release(&engine2, &session2, "1");
+    }
+
+    #[test]
+    fn toggle_key_mode_repeats_even_when_chat_is_open() {
+        let config = json!({
+            "enabled": true,
+            "repeaterEnabled": true,
+            "repeaterOnlyInCombat": false,
+            "toggleRepeaterKeyEnabled": true,
+            "repeaterStartSuspended": true
+        });
+        let (_dir, engine, session) = setup(config.clone(), true);
+        assert!(!session.observes_chat.load(Ordering::Acquire));
+        // Toggle repeater on, open chat with Enter, hold 1 -> no chat pause attached.
+        press(&engine, &session, "down");
+        release(&engine, &session, "down");
+        press(&engine, &session, "enter");
+        release(&engine, &session, "enter");
+        press(&engine, &session, "1");
+        let repeats = session.repeats.lock().unwrap();
+        assert_eq!(repeats.len(), 1);
+        assert!(repeats[0].pause.is_none(), "toggle-key mode must not pause in chat");
+
+        // Fallback timer path sends immediate tap even after Enter.
+        let (_dir2, engine2, session2) = setup(config, false);
+        press(&engine2, &session2, "down");
+        release(&engine2, &session2, "down");
+        press(&engine2, &session2, "enter");
+        release(&engine2, &session2, "enter");
+        press(&engine2, &session2, "1");
+        assert_eq!(session2.taps.lock().unwrap().as_slice(), &["1"]);
+        release(&engine2, &session2, "1");
     }
 }

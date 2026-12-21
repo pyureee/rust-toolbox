@@ -13,10 +13,12 @@ only retrieves release information.
    to dismiss the offer until the next check, or **Download update** to start.
    The app downloads and verifies the Ed25519 signature, version ordering, archive
    size/SHA-256, and every file hash into `update\staged\`.
-   Downloads allow 120 seconds of inactivity per read. Temporary network
-   failures get two retries after one and two seconds. An interrupted ZIP
-   restarts from byte zero. Signature or hash failures stop the update.
-3. **Settings → About** displays a **Restart now** button (hidden while the
+   Downloads run through `Rust Toolbox.exe` (outside `bin\electron.exe` so game
+   route optimizers like NoPing/ExitLag do not stall them), allow 30 seconds of
+   inactivity per read, and retry temporary network failures up to twice (after
+   one and two seconds), resuming with HTTP `Range` when supported. Signature or
+   hash failures stop the update.
+3. The top update banner and **Settings → About** display a **Restart now** button (hidden while the
    proxy engine is running). Updates also apply automatically on the next
    launch.
 4. `Rust Toolbox.exe` (the launcher) replaces the listed files before starting

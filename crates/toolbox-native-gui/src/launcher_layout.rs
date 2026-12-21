@@ -374,40 +374,16 @@ fn tag_chip(tag: &'static str, p: Palette) -> gpui::Div {
         .text_color(rgb(ink))
         .child(tag)
 }
-const MOD_VERSION_WIDTH: f32 = 170.;
-const MOD_ACTIONS_WIDTH: f32 = 176.;
-/// The name and author columns share the leftover width 1.25 : 1.
-fn grow(d: gpui::Div, share: f32) -> gpui::Div {
-    let mut d = d.flex_basis(px(0.)).min_w_0();
-    d.style().flex_grow = Some(share);
-    d
-}
-/// The My Mods table columns; rows use the same widths and gaps.
-fn mod_columns(
-    name: impl IntoElement,
-    version: impl IntoElement,
-    author: impl IntoElement,
-    actions: impl IntoElement,
-) -> gpui::Div {
-    div()
-        .w_full()
-        .pl(px(18.))
-        .pr(px(12.))
-        .flex()
-        .items_center()
-        .gap(px(16.))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .gap(px(16.))
-                .child(grow(div(), 1.25).child(name))
-                .child(div().w(px(MOD_VERSION_WIDTH)).flex_shrink_0().child(version))
-                .child(grow(div(), 1.).child(author)),
-        )
-        .child(div().w(px(MOD_ACTIONS_WIDTH)).flex_shrink_0().child(actions))
+/// Opens a folder directly in Explorer (inside the folder, rather than selecting it in its parent).
+fn open_directory(path: &std::path::Path) {
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("explorer.exe").arg(path).spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+    }
 }
 /// One full-width section of Settings: name and description on the left,
 /// its controls on the right.
@@ -1176,8 +1152,9 @@ impl Launcher {
         let shown = self
             .mod_filter_cache
             .as_ref()
-            .map_or_else(|| self.filtered().len(), |(_, rows)| rows.len());
+            .map_or_else(|| self.filtered().len(), |(_, _, rows)| rows.len());
         let root = self.state.profile.join("modules");
+        let fallback = self.state.profile.clone();
         div()
             .flex_1()
             .min_w_0()
@@ -1203,8 +1180,8 @@ impl Launcher {
                 settings_action("open-mods-folder", p)
                     .child(icon("folder", p.muted(), 15.))
                     .child("Open folder")
-                    .on_click(move |_, _, cx| {
-                        cx.reveal_path(&root);
+                    .on_click(move |_, _, _| {
+                        open_directory(if root.is_dir() { &root } else { &fallback });
                     }),
             )
             .when(self.state.last_change.is_some(), |d| {
@@ -1459,7 +1436,7 @@ impl Launcher {
             .as_ref()
             .map_or_else(
                 || self.filtered(),
-                |(_, rows)| rows.iter().map(|&ix| &self.state.modules[ix]).collect(),
+                |(_, _, rows)| rows.iter().map(|&ix| &self.state.modules[ix]).collect(),
             );
         let running = self.state.engine.is_some();
         let disabled = self.busy || running;
@@ -1478,6 +1455,7 @@ impl Launcher {
                         .child("Show all mods")
                         .on_click(cx.listener(|view, _, _, cx| {
                             view.filter_text.clear();
+                            view.mod_filter = ModFilter::All;
                             view.filter
                                 .update(cx, |input, cx| input.set_text(String::new(), cx));
                             cx.notify();
@@ -1485,35 +1463,58 @@ impl Launcher {
                 )
                 .into_any_element()
         } else {
-            let mut rows = div().w_full().flex().flex_col();
-            for module in &modules {
-                rows = rows.child(self.mod_row(module, p, disabled, settings_open, cx));
+            let mut grid = div().w_full().flex().flex_col().gap(px(8.)).p(px(10.));
+            for pair in modules.chunks(2) {
+                let mut line = div().w_full().flex().items_start().gap(px(8.));
+                for col in 0..2 {
+                    let mut cell = div().flex_1().min_w_0();
+                    if let Some(module) = pair.get(col) {
+                        cell = cell.child(self.mod_row(module, p, disabled, settings_open, cx));
+                    }
+                    line = line.child(cell);
+                }
+                grid = grid.child(line);
             }
-            rows.into_any_element()
+            grid.into_any_element()
         };
-        let head = |label: &'static str| {
-            div()
-                .text_size(px(11.))
-                .font_weight(FontWeight::BOLD)
-                .text_color(rgb(p.faint()))
-                .child(label)
-        };
-        let header = mod_columns(
-            head("MOD"),
-            head("VERSION"),
-            head("AUTHOR"),
-            div().w_full().flex().justify_end().pr(px(6.)).child(head("ON / OFF")),
-        )
-        .h(px(38.))
-        .flex_shrink_0()
-        .border_b_1()
-        .border_color(p.soft_edge())
-        .bg(tint_alpha(0x000000, if p.bright { 0.04 } else { 0.16 }));
+        let filter_bar = div()
+            .flex_shrink_0()
+            .w_full()
+            .flex()
+            .items_center()
+            .child(
+                segments(p)
+                    .child(
+                        segment("mod-filter-all", self.mod_filter == ModFilter::All, p.muted(), p)
+                            .child("All")
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.mod_filter = ModFilter::All;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        segment("mod-filter-enabled", self.mod_filter == ModFilter::Enabled, p.muted(), p)
+                            .child("Enabled")
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.mod_filter = ModFilter::Enabled;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        segment("mod-filter-disabled", self.mod_filter == ModFilter::Disabled, p.muted(), p)
+                            .child("Disabled")
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.mod_filter = ModFilter::Disabled;
+                                cx.notify();
+                            })),
+                    ),
+            );
         div()
             .size_full()
             .flex()
             .flex_col()
             .gap(px(12.))
+            .child(filter_bar)
             .when_some(self.mod_settings_error.clone(), |d, message| {
                 d.child(div().text_size(px(12.)).text_color(rgb(p.bad())).child(message))
             })
@@ -1547,7 +1548,6 @@ impl Launcher {
                     .border_color(p.soft_edge())
                     .bg(tint_alpha(p.ink(), 0.022))
                     .overflow_hidden()
-                    .child(header)
                     .child(
                         div()
                             .id("installed-mods-scroll")
@@ -1559,7 +1559,7 @@ impl Launcher {
             )
             .into_any_element()
     }
-    /// One row of the My Mods table; "more" opens its actions below it.
+    /// One card in the 2-column My Mods grid; "more" opens its actions below it.
     fn mod_row(
         &self,
         module: &Module,
@@ -1590,17 +1590,8 @@ impl Launcher {
         } else {
             None
         };
-        let version = detail
-            .map(|d| d.version.clone())
-            .filter(|version| !version.is_empty())
-            .map_or_else(|| "—".to_owned(), |version| format!("v{version}"));
-        let author = detail
-            .map(|d| d.author.clone())
-            .filter(|author| !author.is_empty())
-            .unwrap_or_else(|| "—".to_owned());
         let flag = self.saved_features.get(id.as_str());
-        let active = flag.map_or(module.enabled, |f| f.effective(module.enabled));
-        let dim = |d: gpui::Div| d.when(!active, |d| d.opacity(0.62));
+        let active = self.mod_active(module);
         let info = div()
             .id(SharedString::from(format!("expand-{id}")))
             .flex_1()
@@ -1608,41 +1599,21 @@ impl Launcher {
             .h_full()
             .flex()
             .items_center()
-            .gap(px(16.))
+            .gap(px(8.))
             .cursor_pointer()
+            .when(!active, |d| d.opacity(0.62))
             .child(
-                dim(grow(div(), 1.25))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(13.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(name),
-                    )
-                    .when_some(tag, |d, tag| d.child(tag_chip(tag, p)))
-                    .when(flag == Some(&saved_features::Flag::Unknown), |d| {
-                        d.child(tag_chip("Check config", p))
-                    }),
-            )
-            .child(
-                dim(div().w(px(MOD_VERSION_WIDTH)).flex_shrink_0())
+                div()
+                    .min_w_0()
                     .truncate()
-                    .font_family("Monaspace Neon")
-                    .text_size(px(11.5))
-                    .text_color(rgb(p.faint()))
-                    .child(version),
+                    .text_size(px(13.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(name),
             )
-            .child(
-                dim(grow(div(), 1.))
-                    .truncate()
-                    .text_size(px(12.5))
-                    .text_color(rgb(p.muted()))
-                    .child(author),
-            )
+            .when_some(tag, |d, tag| d.child(tag_chip(tag, p)))
+            .when(flag == Some(&saved_features::Flag::Unknown), |d| {
+                d.child(tag_chip("Check config", p))
+            })
             .on_click(cx.listener({
                 let id = id.clone();
                 move |view, _, _, cx| {
@@ -1651,32 +1622,31 @@ impl Launcher {
                 }
             }));
         let state: AnyElement = if day {
-            let effect = self.day_data.as_ref().is_some_and(|data| data["enabled"] == true);
             div()
-                .h(px(32.))
+                .h(px(30.))
                 .px(px(6.))
                 .flex_shrink_0()
                 .flex()
                 .items_center()
                 .text_size(px(11.5))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(if effect { p.accent() } else { p.faint() }))
-                .child(if effect { "Effect on" } else { "Effect off" })
+                .text_color(rgb(if active { p.accent() } else { p.faint() }))
+                .child(if active { "Effect on" } else { "Effect off" })
                 .into_any_element()
         } else {
             let toggle_id = id.clone();
             div()
                 .id(SharedString::from(format!("toggle-{id}")))
-                .h(px(32.))
+                .h(px(30.))
                 .px(px(6.))
                 .flex_shrink_0()
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(px(7.))
                 .rounded(px(8.))
                 .child(
                     div()
-                        .w(px(24.))
+                        .w(px(22.))
                         .flex()
                         .justify_end()
                         .text_size(px(11.5))
@@ -1700,7 +1670,6 @@ impl Launcher {
                 .into_any_element()
         };
         let actions = div()
-            .w(px(MOD_ACTIONS_WIDTH))
             .flex_shrink_0()
             .flex()
             .items_center()
@@ -1709,13 +1678,33 @@ impl Launcher {
             .when(has_settings, |d| {
                 let settings_id = id.clone();
                 d.child(
-                    icon_button(SharedString::from(format!("settings-{id}")), "tune", p)
-                        .tooltip(crate::meter_tooltip::text("Settings"))
+                    div()
+                        .id(SharedString::from(format!("settings-{id}")))
+                        .h(px(30.))
+                        .px(px(9.))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .rounded(px(7.))
+                        .border_1()
+                        .border_color(p.soft_edge())
+                        .bg(tint_alpha(p.ink(), 0.055))
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(p.ink()))
+                        .child("Settings")
+                        .child(icon("tune", p.muted(), 14.))
                         .when(settings_open, |b| b.opacity(0.4).cursor_default())
                         .when(!settings_open, |b| {
-                            b.on_click(cx.listener(move |view, _, _, cx| {
-                                view.mod_settings(&settings_id, cx)
-                            }))
+                            b.cursor_pointer()
+                                .hover(move |s| {
+                                    s.bg(tint_alpha(p.accent(), 0.17))
+                                        .border_color(tint_alpha(p.accent(), 0.65))
+                                })
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    view.mod_settings(&settings_id, cx)
+                                }))
                         }),
                 )
             })
@@ -1736,17 +1725,28 @@ impl Launcher {
             .id(SharedString::from(format!("mod-{id}")))
             .w_full()
             .flex_shrink_0()
-            .border_b_1()
-            .border_color(tint_alpha(p.ink(), 0.07))
-            .when(expanded, |d| d.bg(tint_alpha(p.ink(), 0.035)))
+            .rounded(px(10.))
+            .border_1()
+            .border_color(if expanded {
+                tint_alpha(p.accent(), 0.4)
+            } else if active {
+                tint_alpha(p.ink(), 0.12)
+            } else {
+                tint_alpha(p.ink(), 0.07)
+            })
+            .bg(if expanded {
+                tint_alpha(p.ink(), 0.045)
+            } else {
+                tint_alpha(p.ink(), 0.02)
+            })
             .child(
                 div()
-                    .h(px(44.))
-                    .pl(px(18.))
-                    .pr(px(12.))
+                    .h(px(42.))
+                    .pl(px(14.))
+                    .pr(px(8.))
                     .flex()
                     .items_center()
-                    .gap(px(16.))
+                    .gap(px(8.))
                     .child(info)
                     .child(actions),
             );
@@ -1819,8 +1819,8 @@ impl Launcher {
             }
             row = row.child(
                 div()
-                    .px(px(18.))
-                    .pb(px(12.))
+                    .px(px(14.))
+                    .pb(px(10.))
                     .flex()
                     .flex_col()
                     .gap(px(9.))
@@ -1828,9 +1828,12 @@ impl Launcher {
                     .text_color(rgb(p.muted()))
                     .child(div().h(px(1.)).bg(tint_alpha(p.ink(), 0.07)))
                     .when_some(reason, |d, reason| d.child(reason))
-                    .when_some(self.saved_features.get(id.as_str()), |d, flag| {
-                        d.child(saved_features::explanation(flag, module.enabled))
-                    })
+                    .when_some(
+                        self.saved_features
+                            .get(id.as_str())
+                            .and_then(|flag| saved_features::explanation(flag, module.enabled)),
+                        |d, text| d.child(text),
+                    )
                     .when(disabled, |d| d.child("Stop Toolbox to turn this mod on/off or remove it. Settings edit live."))
                     .child(buttons),
             );
@@ -1950,8 +1953,26 @@ impl Launcher {
             UpdateStatus::Available { latest, page, notes, download } => (latest, page, notes, download),
             UpdateStatus::Downloading { latest, percent } if self.tab != Tab::Settings =>
                 return Some(card.child(format!("Downloading version {latest}  ·  {percent}%"))),
-            UpdateStatus::Ready { version } if self.tab != Tab::Settings =>
-                return Some(card.child(format!("Version {version} is ready. It installs the next time you open Rust Toolbox."))),
+            UpdateStatus::Ready { version } if self.tab != Tab::Settings => {
+                let can_restart = self.state.engine.is_none() && self.update_install.is_some();
+                return Some(
+                    card.child(
+                        div().flex_1().min_w_0().child(if can_restart {
+                            format!("Version {version} is ready. Restart now or install it the next time you open Rust Toolbox.")
+                        } else {
+                            format!("Version {version} is ready. It installs the next time you open Rust Toolbox.")
+                        }),
+                    )
+                    .when(can_restart, |card| {
+                        card.child(
+                            primary_action("notice-restart-to-update", p)
+                                .child(icon("refresh", p.on_accent(), 15.))
+                                .child("Restart now")
+                                .on_click(cx.listener(|view, _, _, cx| view.restart_to_update(cx))),
+                        )
+                    }),
+                );
+            }
             UpdateStatus::Failed(error) if self.tab != Tab::Settings =>
                 return Some(card.child(div().flex_1().min_w_0().text_color(rgb(p.bad())).child(error.clone()))
                     .child(settings_action("retry-update-check", p).child("Check again")
@@ -2290,12 +2311,6 @@ impl Launcher {
                             .child(icon("folder", p.muted(), 15.))
                             .child("Show Toolbox folder")
                             .on_click(move |_, _, cx| cx.reveal_path(&profile)),
-                    )
-                    .child(
-                        settings_action("about-discord", p)
-                            .child(icon("discord", p.muted(), 15.))
-                            .child("Discord")
-                            .on_click(|_, _, cx| cx.open_url("https://discord.gg/CZMYNhXwwS")),
                     ),
             )
             .child(updates),

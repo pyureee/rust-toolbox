@@ -126,7 +126,7 @@ const PR_PLUGINS: &[(&str, &str)] = &[
     ("easy_ohs", "Easy OHS"),
     ("lancer_auto_block.enabled", "Lancer Auto Block"),
     ("zerk_auto_block.enabled", "Zerk Auto Block"),
-    ("lancer_entry_precast.enabled", "Lancer Entry Precast"),
+    ("lancer_entry_precast.enabled", "Lancer Entry Precast (Experimental, might cause issues)"),
 ];
 
 const REPEATER_MODES: [&str; 2] = ["repeaterOnlyInCombat", "toggleRepeaterKeyEnabled"];
@@ -134,7 +134,7 @@ const REPEATER_MODES: [&str; 2] = ["repeaterOnlyInCombat", "toggleRepeaterKeyEna
 fn mode_locked(data: &Value, key: &str) -> bool {
     if key == "repeaterStartSuspended" {
         return data["repeaterEnabled"] == false
-            || !REPEATER_MODES.iter().any(|mode| data[*mode] == true);
+            || data["toggleRepeaterKeyEnabled"] != true;
     }
     data["repeaterEnabled"] == false
         || REPEATER_MODES
@@ -284,6 +284,7 @@ pub struct SettingsWindow {
     picker_open: bool,
     block_panel: Option<&'static str>,
     picker_bounds: gpui::Bounds<gpui::Pixels>,
+    scrollbar_bounds: gpui::Bounds<gpui::Pixels>,
     scroll: gpui::ScrollHandle,
     thumb_grab: Option<gpui::Pixels>,
     input: Entity<TextField>,
@@ -360,6 +361,7 @@ impl SettingsWindow {
                 picker_open: false,
                 block_panel: None,
                 picker_bounds: Default::default(),
+                scrollbar_bounds: Default::default(),
                 scroll: gpui::ScrollHandle::new(),
                 thumb_grab: None,
                 input,
@@ -845,7 +847,15 @@ impl SettingsWindow {
             .as_ref()
             .filter(|e| Some(e.skill.as_str()) == skill)
         {
-            row = row.child(self.action_panel(editor, index + 2, cx));
+            return row
+                .id(SharedString::from(format!("macro-card-open-{}", editor.skill)))
+                .on_mouse_down_out(cx.listener(|view, event: &gpui::MouseDownEvent, _, cx| {
+                    if !view.scrollbar_bounds.contains(&event.position) {
+                        view.discard_action(cx);
+                    }
+                }))
+                .child(self.action_panel(editor, index + 2, cx))
+                .into_any_element();
         }
         row.into_any_element()
     }
@@ -955,9 +965,10 @@ impl Render for SettingsWindow {
                 .hover(move |d| d.bg(tint(p.ink, 0x18)))
                 .child("Reload")
                 .on_click(cx.listener(move |view, _, _, cx| {
-                    if !view.finish_edit(cx) || !view.can_leave_action(cx) {
+                    if !view.finish_edit(cx) {
                         return;
                     }
+                    view.discard_action(cx);
                     let result = controller
                         .lock()
                         .map_err(|_| anyhow::anyhow!("Toolbox settings are unavailable"))
@@ -1206,7 +1217,7 @@ mod tests {
             assert_eq!(REPEATER_MODES.map(|key| mode_locked(&data, key)), expected);
             assert_eq!(
                 mode_locked(&data, "repeaterStartSuspended"),
-                !master || !(combat || toggle)
+                !master || !toggle
             );
         }
     }
@@ -1233,7 +1244,7 @@ mod tests {
             ("easy_ohs", "Easy OHS"),
             ("lancer_auto_block.enabled", "Lancer Auto Block"),
             ("zerk_auto_block.enabled", "Zerk Auto Block"),
-            ("lancer_entry_precast.enabled", "Lancer Entry Precast"),
+            ("lancer_entry_precast.enabled", "Lancer Entry Precast (Experimental, might cause issues)"),
         ] {
             assert_eq!(field_label("ping-remover-legacy", key), expected);
             assert!(Section::for_field(key, &json!(true)) == Section::Switches);

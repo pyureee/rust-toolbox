@@ -33,6 +33,7 @@ impl SettingsWindow {
     ) -> impl IntoElement {
         let scroll = self.scroll.clone();
         let colors = self.colors;
+        let entity = cx.entity();
         let rail = div()
             .id("macro-scrollbar")
             .w(px(16.))
@@ -41,7 +42,11 @@ impl SettingsWindow {
             .cursor_pointer()
             .child(
                 canvas(
-                    |_, _, _| {},
+                    move |bounds, _, cx| {
+                        entity.update(cx, |view, _| {
+                            view.scrollbar_bounds = bounds;
+                        });
+                    },
                     move |bounds, _, window, _| {
                         // Read after layout so wheel scrolling and class changes paint in the same frame.
                         let max = f32::from(scroll.max_offset().y);

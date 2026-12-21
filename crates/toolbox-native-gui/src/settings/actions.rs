@@ -116,16 +116,10 @@ impl Editor {
 }
 
 impl SettingsWindow {
-    pub(crate) fn can_leave_action(&mut self, cx: &mut Context<Self>) -> bool {
-        if let Some(editor) = &mut self.action_editor {
-            if editor.payload(cx) != editor.initial {
-                self.scroll.scroll_to_top_of_item(editor.list_item);
-                editor.error = Some("Save or cancel this macro before switching.".into());
-                cx.notify();
-                return false;
-            }
+    pub(crate) fn discard_action(&mut self, cx: &mut Context<Self>) {
+        if self.action_editor.is_some() {
+            self.cancel_action(cx);
         }
-        true
     }
 
     fn cancel_action(&mut self, cx: &mut Context<Self>) {
@@ -216,12 +210,13 @@ impl SettingsWindow {
             .cursor_pointer()
             .child("Macro Settings")
             .on_click(cx.listener(move |view, _, _, cx| {
-                if !view.finish_edit(cx) || !view.can_leave_action(cx) {
+                if !view.finish_edit(cx) {
                     return;
                 }
                 if open {
                     view.cancel_action(cx);
                 } else {
+                    view.discard_action(cx);
                     let row = view.class_fields[&field][0].clone();
                     view.action_editor = Some(Editor::new(id.clone(), list_item, row, cx));
                     view.scroll.scroll_to_top_of_item(list_item);
@@ -384,16 +379,14 @@ impl SettingsWindow {
                         .bg(tint(p.accent, if selected { 0x38 } else { 0x0e }))
                         .child(format!("Action {}", idx + 1))
                         .on_click(cx.listener(move |view, _, _, cx| {
-                            if view.can_leave_action(cx) {
-                                if let Some(old) = &view.action_editor {
-                                    view.action_editor = Some(Editor::new(
-                                        old.skill.clone(),
-                                        old.list_item,
-                                        row.clone(),
-                                        cx,
-                                    ));
-                                    cx.notify();
-                                }
+                            if let Some(old) = &view.action_editor {
+                                view.action_editor = Some(Editor::new(
+                                    old.skill.clone(),
+                                    old.list_item,
+                                    row.clone(),
+                                    cx,
+                                ));
+                                cx.notify();
                             }
                         })),
                 );

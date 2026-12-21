@@ -21,6 +21,21 @@ enum Tab {
     Settings,
     ModSettings,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ModFilter {
+    All,
+    Enabled,
+    Disabled,
+}
+impl ModFilter {
+    fn shows(self, active: bool) -> bool {
+        match self {
+            Self::All => true,
+            Self::Enabled => active,
+            Self::Disabled => !active,
+        }
+    }
+}
 /// Which log levels the Log page shows. Matches, selection and copying
 /// follow the same set of rows.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -90,6 +105,103 @@ enum UpdateAction {
     Download(toolbox_native::updates::Release),
 }
 
+fn launcher_helper_cmd(install: &std::path::Path, mode: &str, current: &str) -> Option<std::process::Command> {
+    let exe = install.join(toolbox_native::updates::LAUNCHER_FILE);
+    if !exe.is_file() {
+        return None;
+    }
+    let mut cmd = std::process::Command::new(exe);
+    cmd.arg(mode)
+        .arg(current)
+        .current_dir(install)
+        .stdin(if mode == "--update-download" {
+            std::process::Stdio::piped()
+        } else {
+            std::process::Stdio::null()
+        })
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    Some(cmd)
+}
+
+/// Checks GitHub via `Rust Toolbox.exe` when installed so game-VPN hooks on
+/// `bin\electron.exe` (NoPing, ExitLag) cannot interfere with update traffic.
+fn check_via_launcher(
+    install: Option<&std::path::Path>,
+    current: &str,
+) -> anyhow::Result<toolbox_native::updates::UpdateCheck> {
+    let Some(mut cmd) = install.and_then(|dir| launcher_helper_cmd(dir, "--update-check", current)) else {
+        return toolbox_native::updates::check(current);
+    };
+    let output = cmd.output()?;
+    let line = std::str::from_utf8(&output.stdout)?
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .ok_or_else(|| anyhow::anyhow!("Update helper exited without an answer"))?;
+    let payload: serde_json::Value = serde_json::from_str(line)?;
+    if let Some(error) = payload.get("err").and_then(|v| v.as_str()) {
+        anyhow::bail!("{error}");
+    }
+    let ok = payload
+        .get("ok")
+        .ok_or_else(|| anyhow::anyhow!("Update helper returned an unreadable answer"))?;
+    Ok(serde_json::from_value(ok.clone())?)
+}
+
+/// Downloads and stages via `Rust Toolbox.exe` when installed so NoPing /
+/// ExitLag hooks on `bin\electron.exe` do not stall the archive transfer.
+fn download_via_launcher(
+    install: &std::path::Path,
+    current: &str,
+    release: &toolbox_native::updates::Release,
+    progress: &mut dyn FnMut(u64, u64),
+) -> anyhow::Result<String> {
+    let Some(mut cmd) = launcher_helper_cmd(install, "--update-download", current) else {
+        return toolbox_native::updates::download_and_stage(install, current, release, progress);
+    };
+    let mut child = cmd.spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        serde_json::to_writer(&mut stdin, release)?;
+    }
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| anyhow::anyhow!("Update helper pipe was unavailable"))?;
+    let mut final_ok = None;
+    let mut final_err = None;
+    for line in std::io::BufRead::lines(std::io::BufReader::new(stdout)) {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let payload: serde_json::Value = serde_json::from_str(&line)?;
+        if let Some(pair) = payload.get("progress").and_then(|v| v.as_array()) {
+            if let (Some(done), Some(total)) = (pair.first().and_then(|v| v.as_u64()), pair.get(1).and_then(|v| v.as_u64())) {
+                progress(done, total);
+            }
+        } else if let Some(version) = payload.get("ok").and_then(|v| v.as_str()) {
+            final_ok = Some(version.to_owned());
+        } else if let Some(error) = payload.get("err").and_then(|v| v.as_str()) {
+            final_err = Some(error.to_owned());
+        }
+    }
+    let status = child.wait()?;
+    if let Some(error) = final_err {
+        anyhow::bail!("{error}");
+    }
+    if let Some(version) = final_ok {
+        return Ok(version);
+    }
+    anyhow::bail!("Update helper stopped unexpectedly (exit {status})")
+}
+
 fn update_worker(
     install: Option<std::path::PathBuf>,
     action: UpdateAction,
@@ -146,7 +258,7 @@ fn update_worker(
     let latest = release.latest.clone();
     status(UpdateStatus::Downloading { latest: latest.clone(), percent: 0 });
     let mut shown = 0;
-    let staged = updates::download_and_stage(&install, current, &release, &mut |done, total| {
+    let staged = download_via_launcher(&install, current, &release, &mut |done, total| {
         let percent = if total == 0 { 100 } else { (done.saturating_mul(100) / total).min(100) as u8 };
         if percent != shown {
             shown = percent;
@@ -226,8 +338,9 @@ pub struct Launcher {
     preview_ping: Option<u64>,
     filter: Entity<text_field::TextField>,
     filter_text: String,
+    mod_filter: ModFilter,
     mod_index: std::cell::OnceCell<ModIndex>,
-    mod_filter_cache: Option<(String, Vec<usize>)>,
+    mod_filter_cache: Option<(String, ModFilter, Vec<usize>)>,
     log_rows_cache: Option<(
         Arc<[Arc<toolbox_native::frontend::UiLog>]>,
         LogLevel,
@@ -585,6 +698,7 @@ impl Launcher {
                     if view.update(cx, |v, cx| {
                         if !v.busy && v.saved_features != flags {
                             v.saved_features = flags;
+                            v.mod_filter_cache = None;
                             cx.notify();
                         }
                     }).is_err() { break; }
@@ -598,6 +712,7 @@ impl Launcher {
             state,
             filter,
             filter_text: String::new(),
+            mod_filter: ModFilter::All,
             mod_index: std::cell::OnceCell::new(),
             mod_filter_cache: None,
             log_rows_cache: None,
@@ -776,6 +891,7 @@ impl Launcher {
             let _ = view.update(cx, |view, cx| {
                 if let Some(flags) = flags {
                     view.saved_features = flags;
+                    view.mod_filter_cache = None;
                 }
                 view.busy = false;
                 let was_running = view.state.engine.is_some();
@@ -980,7 +1096,15 @@ impl Launcher {
         let install = self.update_install.clone();
         let started = std::thread::Builder::new()
             .name("updates".into())
-            .spawn(move || update_worker(install, action, toolbox_native::updates::check, sender));
+            .spawn(move || {
+                let helper_install = install.clone();
+                update_worker(
+                    install,
+                    action,
+                    move |current| check_via_launcher(helper_install.as_deref(), current),
+                    sender,
+                )
+            });
         if let Err(error) = started {
             self.update_status = UpdateStatus::Failed(format!("Couldn't start the update task: {error}"));
             return;
@@ -1106,7 +1230,10 @@ impl Launcher {
             return false;
         }
         if let Some(editor) = &page.editor {
-            if !editor.update(cx, |editor, cx| editor.finish_edit(cx) && editor.can_leave_action(cx)) {
+            if !editor.update(cx, |editor, cx| {
+                editor.discard_action(cx);
+                editor.finish_edit(cx)
+            }) {
                 self.tab = Tab::ModSettings;
                 self.show_logger = false;
                 cx.notify();
@@ -1125,25 +1252,42 @@ impl Launcher {
         }
         cx.notify();
     }
+    fn mod_active(&self, module: &Module) -> bool {
+        if module.id == "dynamic-day" {
+            self.day_data
+                .as_ref()
+                .map_or(module.enabled, |data| data["enabled"] == true)
+        } else {
+            self.saved_features
+                .get(module.id.as_str())
+                .map_or(module.enabled, |flag| flag.effective(module.enabled))
+        }
+    }
     fn filtered(&self) -> Vec<&Module> {
-        self.mod_index.get_or_init(|| ModIndex::new(&self.state))
+        self.mod_index
+            .get_or_init(|| ModIndex::new(&self.state))
             .filter(&self.state.modules, &self.filter_text)
+            .into_iter()
+            .filter(|module| self.mod_filter.shows(self.mod_active(module)))
+            .collect()
     }
     fn refresh_view_caches(&mut self) {
         if self
             .mod_filter_cache
             .as_ref()
-            .is_none_or(|(query, _)| *query != self.filter_text)
+            .is_none_or(|(query, filter, _)| *query != self.filter_text || *filter != self.mod_filter)
         {
             let index = self.mod_index.get_or_init(|| ModIndex::new(&self.state));
             let needle = self.filter_text.to_lowercase();
             let mut matches = Vec::with_capacity(index.0.len());
             for (idx, text) in &index.0 {
-                if needle.is_empty() || text.contains(&needle) {
+                if (needle.is_empty() || text.contains(&needle))
+                    && self.mod_filter.shows(self.mod_active(&self.state.modules[*idx]))
+                {
                     matches.push(*idx);
                 }
             }
-            self.mod_filter_cache = Some((self.filter_text.clone(), matches));
+            self.mod_filter_cache = Some((self.filter_text.clone(), self.mod_filter, matches));
         }
         let log_hit = self.log_rows_cache.as_ref().is_some_and(|(logs, level, _)| {
             Arc::ptr_eq(logs, &self.state.logs) && *level == self.log_level
@@ -1329,6 +1473,16 @@ mod mod_index_tests {
         ] {
             assert!(!Launcher::mod_settings_enabled(id), "{id}");
         }
+    }
+
+    #[test]
+    fn mod_filter_matches_enabled_and_disabled_states() {
+        assert!(ModFilter::All.shows(true));
+        assert!(ModFilter::All.shows(false));
+        assert!(ModFilter::Enabled.shows(true));
+        assert!(!ModFilter::Enabled.shows(false));
+        assert!(!ModFilter::Disabled.shows(true));
+        assert!(ModFilter::Disabled.shows(false));
     }
 }
 

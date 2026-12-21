@@ -2,6 +2,7 @@ impl Launcher {
     fn reload_dynamic_day(&mut self, cx: &mut Context<Self>) {
         let result = self.controller.lock().unwrap().read_dynamic_day();
         self.day_data = result.ok();
+        self.mod_filter_cache = None;
         self.day_error = None;
         cx.notify();
     }
@@ -26,6 +27,7 @@ impl Launcher {
                 match result {
                     Ok(data) => {
                         view.day_data = Some(data);
+                        view.mod_filter_cache = None;
                     }
                     Err(error) => view.day_error = Some(format!("{error:#}")),
                 }
