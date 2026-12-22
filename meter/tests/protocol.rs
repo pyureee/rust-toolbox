@@ -1135,6 +1135,17 @@ fn location_matching_lfg_and_zone_resets_clear_fight_and_notifications() {
         assert_eq!(notes[0].title, "Debilitate");
     }
 
+    // The boss is hurt, but the player left combat: no timed alert until the player is back.
+    // Other players' status does not matter.
+    for (step, (who, status, alerts)) in [(1u64, 0, 0), (55, 1, 0), (1, 1, 1), (55, 0, 1)].into_iter().enumerate() {
+        let raw = frame(&mut dispatch, "S_USER_STATUS", &[("gameId", F::UInt64(who)), ("status", F::Int32(status))]);
+        dispatch.handle(raw, true, false).unwrap();
+        session.flush().unwrap();
+        let now = (step as i64 + 1) * 300_000_000;
+        let notes = session.state.lock().unwrap().notifications(&mut evaluator, now, true, true, false, false);
+        assert_eq!(notes.len(), alerts, "step {step}");
+    }
+
     // Exiting / zoning via S_LOAD_TOPO clears active boss combat status, resets NPC hp/alive, bumps reset_seq, and stops Debilitate,
     // while retaining current_boss/encounter summary until explicitly reset or engaging another boss.
     let reset_zone = frame(&mut dispatch, "S_LOAD_TOPO", &[("zone", F::Int32(7005))]);

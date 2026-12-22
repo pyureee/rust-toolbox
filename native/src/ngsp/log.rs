@@ -1,5 +1,5 @@
 //! `ngsp debug` and `ngsp save`: the last skills, what the server sent and what NGSP did.
-use super::{integer, options, vector_close, Ngsp, Packet};
+use super::{integer, options, stays_in_place, vector_close, Ngsp, Packet};
 use crate::{
     game_model::value,
     prediction::{
@@ -188,6 +188,7 @@ pub(super) fn differences(shown: &Value, packet: &Packet) -> String {
         let same = match (shown[key].as_f64(), real.as_f64()) {
             (Some(shown), Some(real)) if key == "w" => (shown - real).abs() <= 0.0002,
             (Some(shown), Some(real)) => (shown - real).abs() <= 0.01,
+            _ if key == "dest" => stays_in_place(shown, &real),
             _ if real["x"].is_number() => vector_close(&shown[key], &real),
             _ => shown[key] == real,
         };

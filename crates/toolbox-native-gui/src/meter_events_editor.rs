@@ -176,6 +176,12 @@ impl Editor {
                         );
                         continue;
                     }
+                    if key == "out_of_combat"
+                        && self.rules.rules.get(self.selected).is_some_and(|rule| rule.trigger.is_timed())
+                    {
+                        // Timed alerts only run in combat, so the switch would do nothing.
+                        continue;
+                    }
                     if key == "sound" {
                         if let Some(kind) = value.as_object().and_then(|kind| kind.keys().next()) {
                             body = body.child(section(&format!(

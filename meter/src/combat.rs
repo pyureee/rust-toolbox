@@ -96,6 +96,8 @@ pub struct Meter {
     next_buff_expiry: i64,
     hits_monotonic: bool,
     pub mutation_seq: u64,
+    /// Whether the game says the player is in combat. None until it has said so.
+    pub in_combat: Option<bool>,
 }
 impl Default for Meter {
     fn default() -> Self {
@@ -143,6 +145,7 @@ impl Meter {
             next_buff_expiry: i64::MAX,
             hits_monotonic: true,
             mutation_seq: 0,
+            in_combat: None,
         }
     }
     pub fn spawn(&mut self, entity: Entity) {

@@ -17,6 +17,12 @@ pub enum Trigger {
     Cooldown,
     Afk,
 }
+impl Trigger {
+    /// Warns because time passed, not because something just happened.
+    pub fn is_timed(&self) -> bool {
+        matches!(self, Self::MissingDuringFight | Self::Ending)
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Target {
     SelfPlayer,
@@ -161,7 +167,8 @@ impl Rules {
         xml
     }
     pub fn parse(text: &str) -> Result<Self> {
-        let xml = roxmltree::Document::parse(text).context("Invalid event-rule XML")?;
+        let text = without_comments(text.trim_start_matches('\u{feff}'));
+        let xml = roxmltree::Document::parse(&text).context("Invalid event-rule XML")?;
         let root = xml.root_element();
         anyhow::ensure!(root.has_tag_name("events"), "Expected events document");
         let mut rules = Vec::new();
@@ -406,6 +413,11 @@ impl Evaluator {
             if rule.trigger != Trigger::Afk && rule.ingame != focused {
                 continue;
             }
+            // These would nag in town, so they never run outside a fight, whatever the rule says.
+            if rule.trigger.is_timed() && (bosses.is_empty() || meter.in_combat == Some(false)) {
+                self.next.retain(|(rule, _), _| *rule != index);
+                continue;
+            }
             if !rule.out_of_combat
                 && rule.trigger != Trigger::Afk
                 && rule.trigger != Trigger::Cooldown
@@ -621,6 +633,21 @@ impl Evaluator {
                             }
                         }
                         if !satisfied {
+                            // The same buff under an id that the rule does not know.
+                            let others = rule.ids.keys().flat_map(|id| crate::same_buff::others(*id));
+                            for id in others.filter(|id| !rule.ids.contains_key(id)) {
+                                let Some(buff) = meter.active_buff(target.id, id) else {
+                                    continue;
+                                };
+                                let rem = buff.expires.map_or(i64::MAX, |end| end - now);
+                                if rem >= threshold {
+                                    satisfied = true;
+                                    break;
+                                }
+                                max_rem = Some(max_rem.map_or(rem, |prev| prev.max(rem)));
+                            }
+                        }
+                        if !satisfied {
                             for type_name in &rule.types {
                                 let effect_kind = crate::effect_types::effect_type(type_name);
                                 if effect_kind == 0 {
@@ -674,6 +701,22 @@ impl Evaluator {
         result.sort_by_key(|action| std::cmp::Reverse(action.priority));
         result
     }
+}
+/// Rule files are edited by hand, and a "--" inside a comment is not valid XML.
+/// Only the line breaks of comments are kept, so that errors name the right line.
+fn without_comments(text: &str) -> String {
+    let mut kept = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("<!--") {
+        let Some(length) = rest[start + 4..].find("-->") else {
+            break;
+        };
+        let end = start + 4 + length + 3;
+        kept.push_str(&rest[..start]);
+        kept.extend(rest[start..end].chars().filter(|c| *c == '\n'));
+        rest = &rest[end..];
+    }
+    kept + rest
 }
 pub fn bounded_push(queue: &mut VecDeque<Signal>, signal: Signal) {
     if queue.len() >= 4096 {

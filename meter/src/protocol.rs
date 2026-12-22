@@ -513,6 +513,7 @@ pub const PACKETS: &[&str] = &[
     "S_ABNORMALITY_REFRESH",
     "S_ABNORMALITY_END",
     "S_CREATURE_LIFE",
+    "S_USER_STATUS",
     "S_NPC_OCCUPIER_INFO",
     "S_NPC_STATUS",
     "S_PARTY_MEMBER_LIST",
@@ -758,6 +759,7 @@ impl Session {
             let always_when_paused = matches!(
                 packet_name,
                 "S_LOGIN"
+                    | "S_USER_STATUS"
                     | "S_RETURN_TO_LOBBY"
                     | "S_LOAD_TOPO"
                     | "S_VISIT_NEW_SECTION"
@@ -851,6 +853,7 @@ impl State {
 
     pub fn clear_zone_combat_state(&mut self, time: i64, clear_location: bool) {
         self.meter.end_all(time);
+        self.meter.in_combat = None;
         if clear_location {
             self.meter.current_boss = None;
         } else if let Some(id) = self.meter.current_boss {
@@ -931,6 +934,7 @@ impl State {
             && !matches!(
                 name,
                 "S_LOGIN"
+                    | "S_USER_STATUS"
                     | "S_RETURN_TO_LOBBY"
                     | "S_LOAD_TOPO"
                     | "S_VISIT_NEW_SECTION"
@@ -1607,6 +1611,12 @@ impl State {
                         added: false,
                     },
                 );
+            }
+            "S_USER_STATUS" => {
+                // 0 is normal, 1 is combat, 2 is resting at a campfire.
+                if self.meter.me == Some(uint(packet, &["gameId"])?) {
+                    self.meter.in_combat = Some(integer(packet, &["status"]) == Some(1));
+                }
             }
             "S_CREATURE_LIFE" => {
                 let id = uint(packet, &["gameId"])?;

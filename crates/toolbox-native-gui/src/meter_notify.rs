@@ -444,14 +444,112 @@ impl Render for Popup {
         root
     }
 }
-pub fn play(sound: Sound, resources: PathBuf, preferences: Preferences) -> anyhow::Result<()> {
+/// Plays an alert on a thread of its own. Speech and music need a thread that no other
+/// part of the app has set up for its own use, so the shared workers can't play them.
+pub fn play_in_background(
+    sound: Sound,
+    resources: PathBuf,
+    preferences: Preferences,
+    controller: Arc<Mutex<Controller>>,
+) -> async_channel::Receiver<Result<(), String>> {
+    let (done, result) = async_channel::bounded(1);
     if preferences.advanced.mute_sound {
-        return Ok(());
+        return result;
     }
+    let finish = move |played: anyhow::Result<()>| {
+        let played = played.map_err(|error| format!("{error:#}"));
+        if let Err(error) = &played {
+            if let Ok(controller) = controller.lock() {
+                controller.note("ERROR", format!("[Shinra] Alert sound: {error}"));
+            }
+        }
+        let _ = done.try_send(played);
+    };
+    let on_thread = finish.clone();
+    let started = std::thread::Builder::new()
+        .name("shinra-sound".into())
+        .spawn(move || {
+            on_thread(com_thread().and_then(|_com| play(sound, resources, preferences)))
+        });
+    if let Err(error) = started {
+        finish(Err(error.into()));
+    }
+    result
+}
+/// Sets the current thread up for speech and music until the value is dropped.
+fn com_thread() -> anyhow::Result<impl Drop> {
+    use windows::Win32::System::Com::*;
+    struct Com;
+    impl Drop for Com {
+        fn drop(&mut self) {
+            unsafe { CoUninitialize() }
+        }
+    }
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
+    Ok(Com)
+}
+/// Lists the app as "Rust Toolbox" in the Windows volume mixer from now on, so that its
+/// volume can be set before the first alert. The stream that keeps it there never plays.
+pub fn show_in_volume_mixer() {
+    use windows::{
+        core::w,
+        Win32::{Media::Audio::*, System::Com::*},
+    };
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    fn open() -> windows::core::Result<()> {
+        unsafe {
+            CoIncrementMTAUsage()?;
+            let devices: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let device = devices.GetDefaultAudioEndpoint(eRender, eMultimedia)?;
+            let stream: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
+            let format = stream.GetMixFormat()?;
+            let opened = stream.Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 0, 0, format, None);
+            CoTaskMemFree(Some(format.cast()));
+            opened?;
+            let session: IAudioSessionControl = stream.GetService()?;
+            session.SetDisplayName(w!("Rust Toolbox"), std::ptr::null())?;
+            // Kept open for as long as the app runs.
+            std::mem::forget((stream, session));
+        }
+        Ok(())
+    }
+    ONCE.call_once(|| {
+        // Without a sound device there is nothing to list.
+        let _ = std::thread::Builder::new()
+            .name("shinra-mixer".into())
+            .spawn(open);
+    });
+}
+/// The alert behind the "Test alert" button.
+pub fn test_alert() -> Notify {
+    Notify {
+        title: "Test alert".into(),
+        body: "Your alerts will look and sound like this.".into(),
+        duration: 4000,
+        sound: Some(Sound::Speech {
+            text: "Test alert".into(),
+            gender: "Female".into(),
+            age: "Adult".into(),
+            culture: "en-US".into(),
+            position: 0,
+            volume: 80,
+            rate: 0,
+        }),
+        icon: String::new(),
+        priority: 0,
+    }
+}
+fn play(sound: Sound, resources: PathBuf, preferences: Preferences) -> anyhow::Result<()> {
     #[cfg(windows)]
     match sound {
         Sound::Beeps(beeps) => {
             for (frequency, duration) in beeps {
+                // A beep without a pitch is a pause.
+                if frequency == 0 {
+                    std::thread::sleep(Duration::from_millis(duration.into()));
+                    continue;
+                }
                 unsafe {
                     windows_sys::Win32::System::Diagnostics::Debug::Beep(
                         frequency.clamp(37, 32767),
@@ -522,14 +620,6 @@ pub fn play(sound: Sound, resources: PathBuf, preferences: Preferences) -> anyho
                 core::PCWSTR,
                 Win32::{Globalization::LocaleNameToLCID, Media::Speech::*, System::Com::*},
             };
-            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
-            struct Com;
-            impl Drop for Com {
-                fn drop(&mut self) {
-                    unsafe { CoUninitialize() }
-                }
-            }
-            let _com = Com;
             let voice: ISpVoice = CoCreateInstance(&SpVoice, None, CLSCTX_ALL)?;
             let category: ISpObjectTokenCategory =
                 CoCreateInstance(&SpObjectTokenCategory, None, CLSCTX_ALL)?;
@@ -562,4 +652,41 @@ pub fn play(sound: Sound, resources: PathBuf, preferences: Preferences) -> anyho
         },
     }
     Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Silent: speech at no volume. The machine needs a sound device to run it.
+    #[test]
+    #[ignore = "opens the sound device"]
+    fn alerts_play_when_the_calling_thread_was_set_up_by_someone_else() {
+        use windows::Win32::System::Com::*;
+        std::thread::spawn(|| {
+            unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).unwrap() };
+            let mut sound = test_alert().sound.unwrap();
+            if let Sound::Speech { volume, .. } = &mut sound {
+                *volume = 0;
+            }
+            show_in_volume_mixer();
+            let root = std::env::temp_dir().join(format!("toolbox-meter-sound-{}", std::process::id()));
+            let defaults = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../release/defaults");
+            std::fs::create_dir(&root).unwrap();
+            for file in ["profile.json", "camera-control.json", "module-catalog.json", "desktop-ui.json"] {
+                std::fs::copy(defaults.join(file), root.join(file)).unwrap();
+            }
+            let controller = Arc::new(Mutex::new(Controller::open(&root).unwrap()));
+            let music = std::env::var("SHINRA_MUSIC").ok();
+            let music = music.map(|file| Sound::Music { file, volume: 0, duration: 400 });
+            for sound in [Some(sound), Some(Sound::Beeps(vec![(0, 300)])), music].into_iter().flatten() {
+                let started = Instant::now();
+                let name = format!("{sound:?}");
+                let result = play_in_background(sound, PathBuf::new(), Preferences::default(), controller.clone());
+                assert_eq!(result.recv_blocking().unwrap(), Ok(()), "{name}");
+                assert!(started.elapsed() >= Duration::from_millis(300), "{name}");
+            }
+            if std::env::var_os("SHINRA_HOLD").is_some() { std::thread::sleep(Duration::from_secs(12)); }
+        })
+        .join()
+        .unwrap();
+    }
 }

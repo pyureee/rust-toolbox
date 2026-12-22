@@ -299,6 +299,16 @@ fn a_raised_base_attack_speed_plays_skills_as_fast_as_the_server() {
         (1, 105, 73, 251000, 1.78),
         (1, 105, 82, 181100, 1.87),
         (3, 95, 86, 101100, 2.011),
+        // A Priest: 105 at first, 110 now.
+        (6, 110, 60, 423120, 1.619),
+        (6, 110, 60, 430100, 1.619),
+        (6, 110, 60, 401010, 1.619),
+        (6, 110, 60, 111101, 1.619),
+        (6, 110, 73, 423130, 1.743),
+        (6, 110, 73, 401020, 1.743),
+        (6, 110, 73, 271120, 1.743),
+        (6, 110, 73, 161120, 1.743),
+        (6, 110, 73, 111102, 1.743),
     ] {
         let Some(mut sandbox) = Sandbox::new() else { return; };
         let template = 10101 + job;
@@ -313,14 +323,27 @@ fn a_raised_base_attack_speed_plays_skills_as_fast_as_the_server() {
             json!({"gameId":222}),
         );
         sandbox.dispatch.emitted_packets.clear();
-        sandbox.packet("C_START_SKILL", 7, json!({"skill":id}), false);
-        // The server's own animation arrives and changes nothing on the screen.
-        let mut stage = crate::game_model::packet(&sandbox.received(STAGE.0, STAGE.1));
-        stage["id"] = json!(42);
-        stage["speed"] = json!(real);
-        let (_, forwarded) = sandbox.packet(STAGE.0, STAGE.1, Value::Object(stage), false);
-        assert!(forwarded.is_none(), "{speed}+{bonus} {id}");
-        assert!(sandbox.dispatch.emitted_packets.is_empty(), "{speed}+{bonus} {id}");
+        // The server says "stay here" with the player's own position, or with zeros.
+        let here = json!({"x":-130740,"y":-113612,"z":248});
+        for (dest, matches) in [
+            (here.clone(), true),
+            (json!({"x":0,"y":0,"z":0}), true),
+            (json!({"x":-130700,"y":-113612,"z":248}), false),
+        ] {
+            sandbox.packet("C_START_SKILL", 7, json!({"skill":id,"loc":here}), false);
+            let shown = sandbox.received(STAGE.0, STAGE.1);
+            assert_eq!(shown["dest"], shown["loc"]);
+            // The server's own animation arrives and changes nothing on the screen.
+            let mut stage = crate::game_model::packet(&shown);
+            stage["id"] = json!(42);
+            stage["speed"] = json!(real);
+            stage["dest"] = dest.clone();
+            let (_, forwarded) = sandbox.packet(STAGE.0, STAGE.1, Value::Object(stage), false);
+            assert_eq!(forwarded.is_none(), matches, "{speed}+{bonus} {id} {dest}");
+            let restarted = !std::mem::take(&mut sandbox.dispatch.emitted_packets).is_empty();
+            assert_eq!(restarted, !matches, "{speed}+{bonus} {id} {dest}");
+            sandbox.actor.reset(false, true);
+        }
     }
 }
 

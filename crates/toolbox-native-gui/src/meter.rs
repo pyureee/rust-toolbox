@@ -114,7 +114,7 @@ fn displayed_players<'a>(
     players
 }
 /// Room for the 1, 2, 3… place number in front of each player row.
-const RANK_WIDTH: f32 = 20.;
+const ROW_PAD: f32 = 6.;
 pub fn refresh_interval(updates_per_second: u32) -> Duration {
     Duration::from_millis((1000 / u64::from(updates_per_second.clamp(1, 60))).max(16))
 }
@@ -303,6 +303,7 @@ impl MeterWindow {
                     })
                     .detach();
                     if visible {
+                        crate::meter_notify::show_in_volume_mixer();
                         let poll = controller.clone();
                         cx.spawn(async move |view, cx| {
                             let mut interval = refresh_interval(initial_ups);
@@ -465,18 +466,12 @@ impl MeterWindow {
                                                 {
                                                     if let Some(sound) = notification.sound.clone()
                                                     {
-                                                        let resources = resources.clone();
-                                                        let preferences =
-                                                            (*view.preferences).clone();
-                                                        cx.background_executor()
-                                                            .spawn(async move {
-                                                                let _ = crate::meter_notify::play(
-                                                                    sound,
-                                                                    resources,
-                                                                    preferences,
-                                                                );
-                                                            })
-                                                            .detach();
+                                                        crate::meter_notify::play_in_background(
+                                                            sound,
+                                                            resources.clone(),
+                                                            (*view.preferences).clone(),
+                                                            view.controller.clone(),
+                                                        );
                                                     }
                                                     if !notification.title.is_empty()
                                                         || !notification.body.is_empty()
@@ -985,7 +980,7 @@ impl Render for MeterWindow {
             } else if empty {
                 235. * s
             } else {
-                (RANK_WIDTH * s + 25. * s + name_width + widths.iter().sum::<f32>() + 12. * s)
+                (ROW_PAD * s + 25. * s + name_width + widths.iter().sum::<f32>() + 12. * s)
                     .max(if !a.hide_general { 300. * s } else { 235. * s })
             };
         let mut content = div().relative().flex().flex_col();
@@ -1456,15 +1451,7 @@ impl Render for MeterWindow {
                                 bar
                             }),
                     )
-                    .child(
-                        div()
-                            .w(px(RANK_WIDTH * s))
-                            .flex()
-                            .justify_end()
-                            .text_size(px(11. * s))
-                            .text_color(rgb(theme::FAINT))
-                            .child((index + 1).to_string()),
-                    )
+                    .child(div().w(px(ROW_PAD * s)))
                     .child(div().w(px(25. * s)).flex().justify_center().child(icon(
                         &format!("SvgClass{}", presentation::class_name(player.class)),
                         18. * s,

@@ -340,3 +340,70 @@ fn upload_percentage_fields_use_whole_integers_without_decimals() {
         assert!(!field.contains('.'), "Unexpected decimal in {field}");
     }
 }
+
+#[test]
+fn every_shipped_alert_rule_file_can_be_read() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../release/modules/shinra-meter-asura/resources/config/events");
+    let mut files = 0;
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let rules = Rules::parse(&text).unwrap_or_else(|error| panic!("{}: {error:#}", path.display()));
+        let written = Rules::parse(&rules.to_xml()).unwrap();
+        assert_eq!(written.rules.len(), rules.rules.len(), "{}", path.display());
+        println!("{}: {} rules", path.file_name().unwrap().to_string_lossy(), rules.rules.len());
+        files += 1;
+    }
+    assert_eq!(files, 14);
+    let rules = Rules::parse("<events><!-- off -- <common_afk/> --><common_afk/></events>").unwrap();
+    assert_eq!(rules.rules.len(), 1);
+}
+
+#[test]
+fn timed_alerts_need_combat_and_know_every_id_of_a_buff() {
+    let (mut meter, catalog) = setup();
+    let rule = |id: &str, target: &str, left: u32| {
+        Rules::parse(&format!(
+            "<events><abnormality out_of_combat=\"true\" target=\"{target}\" trigger=\"MissingDuringFight\" remaining_seconds_before_trigger=\"{left}\" rewarn_timeout_seconds=\"25\"><abnormalities>{id}</abnormalities><actions><notify><balloon title_text=\"Missing\"/></notify></actions></abnormality></events>"
+        ))
+        .unwrap()
+    };
+    let now = UNIX_EPOCH_TICKS + 100_000_000;
+    let warns = |meter: &toolbox_meter::combat::Meter, rules: &Rules| {
+        !Evaluator::new(rules.clone()).evaluate(meter, &catalog, &[], now, true, false).is_empty()
+    };
+    let old = rule("<abnormality>4031</abnormality>", "Self", 20);
+    assert!(warns(&meter, &old), "In a fight without the buff");
+
+    // Out of combat, even when the rule asks for it.
+    meter.in_combat = Some(false);
+    assert!(!warns(&meter, &old));
+    meter.in_combat = Some(true);
+    assert!(warns(&meter, &old));
+    let boss = meter.entities.all().find(|entity| entity.is_boss()).unwrap().id;
+    let hp = std::mem::replace(&mut meter.entities.get_mut(boss).unwrap().hp, 0);
+    assert!(!warns(&meter, &old), "No boss is being fought");
+    meter.entities.get_mut(boss).unwrap().hp = hp;
+
+    // Another nostrum counts, until it runs out. An unrelated buff does not.
+    meter.buff(1, 4830, 1, 1, None, now);
+    assert!(warns(&meter, &old));
+    meter.buff(1, 6060, 1, 1, Some(100_000_000), now);
+    assert!(warns(&meter, &old), "10 seconds left is less than 20");
+    meter.buff(1, 6060, 1, 1, Some(18_000_000_000), now);
+    assert!(!warns(&meter, &old));
+
+    // The stack count still matters for the id in the rule, not for the one that is full at once.
+    let cut = rule("<abnormality stack=\"13\">101300</abnormality>", "Self", 5);
+    meter.buff(1, 101300, 1, 5, None, now);
+    assert!(warns(&meter, &cut));
+    meter.buff(1, 101301, 1, 1, None, now);
+    assert!(!warns(&meter, &cut));
+
+    // Boss debuffs of another tank.
+    let endurance = rule("<abnormality>200302</abnormality>", "Boss", 0);
+    assert!(warns(&meter, &endurance));
+    meter.buff(boss, 101210, 1, 1, Some(150_000_000), now);
+    assert!(!warns(&meter, &endurance));
+}

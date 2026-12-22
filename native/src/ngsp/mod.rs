@@ -143,6 +143,12 @@ fn vector_close(left: &Value, right: &Value) -> bool {
     })
 }
 
+/// Whether the server's destination says that the player stays in place. For most skills it
+/// sends the player's own position, for some it sends zeros.
+fn stays_in_place(local: &Value, dest: &Value) -> bool {
+    vector_close(dest, &local["loc"]) || vector_close(dest, &json!({"x":0,"y":0,"z":0}))
+}
+
 fn equivalent_stage(local: &Value, packet: &Packet) -> bool {
     let numeric_close = |key: &str, tolerance: f64| {
         packet
@@ -163,7 +169,10 @@ fn equivalent_stage(local: &Value, packet: &Packet) -> bool {
         && numeric_close("effectScale", 0.01)
         && numeric_close("w", 0.0002)
         && vector("loc")
-        && vector("dest")
+        && packet
+            .get("dest")
+            .map(crate::game_model::value)
+            .is_some_and(|dest| stays_in_place(local, &dest))
         && packet.get("moving") == Some(&F::Bool(false))
         && integer(packet, "target") == Some(0)
         && packet
@@ -464,7 +473,6 @@ impl Ngsp {
             "effectScale": motion.effect_scale,
             "moving": false,
             "target": 0,
-            "dest": {"x":0,"y":0,"z":0},
             "animSeq": animation.as_array().cloned().unwrap_or_default()
         })))
     }
@@ -533,6 +541,7 @@ impl Ngsp {
             .as_object_mut()
             .unwrap()
             .extend(visual.fields().as_object().unwrap().clone());
+        stage["dest"] = json!(visual.location);
 
         let wait = self.timeout();
         self.note(|| {

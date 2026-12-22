@@ -378,10 +378,8 @@ impl Registry {
             .cloned()
             .context("Meter session is closed")?;
         let class = {
+            // Also without news from the game: some alerts only wait for time to pass.
             let guard = state.lock().unwrap();
-            if guard.signals.is_empty() {
-                return Ok(Vec::new());
-            }
             guard
                 .meter
                 .me
@@ -413,7 +411,16 @@ impl Registry {
             {
                 let file = root.join(format!("events-{name}.xml"));
                 if file.exists() {
-                    rules.extend(events::Rules::parse(&std::fs::read_to_string(file)?)?.rules);
+                    // A mistake in one file must not silence the alerts of the other.
+                    match std::fs::read_to_string(&file)
+                        .map_err(anyhow::Error::from)
+                        .and_then(|text| events::Rules::parse(&text))
+                    {
+                        Ok(read) => rules.extend(read.rules),
+                        Err(error) => state.lock().unwrap().errors.push(format!(
+                            "Alert rules events-{name}.xml: {error:#}"
+                        )),
+                    }
                 }
             }
             Some(events::Evaluator::new(events::Rules { rules }))
@@ -1907,6 +1914,32 @@ mod tests {
         let (view3, key3) = registry.snapshot_one_with_key(id).unwrap();
         assert_ne!(key3.prefs_seq, key2.prefs_seq);
         assert_eq!(view3.preferences.scale, 1.25);
+
+        // A missing buff is noticed while nothing else happens in the game.
+        let rules = events::Rules::parse(
+            r#"<events><abnormality active="true" out_of_combat="true" rewarn_timeout_seconds="25" trigger="MissingDuringFight" target="Self"><abnormalities><abnormality>4830</abnormality></abnormalities><actions><notify><balloon title_text="Potion" body_text="Missing"/></notify></actions></abnormality></events>"#,
+        )
+        .unwrap();
+        let class = {
+            let guard = state.lock().unwrap();
+            assert!(guard.signals.is_empty());
+            match guard.meter.me.and_then(|id| guard.meter.entities.get(id)).unwrap().kind {
+                entity::Kind::Player { class, .. } => class,
+                _ => 0,
+            }
+        };
+        let folder = root.join("modules/shinra-meter-asura/resources/config/events");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("events-common.xml"), "<events").unwrap();
+        registry.evaluators.lock().unwrap().clear();
+        assert!(registry.notifications(id, true).unwrap().is_empty());
+        assert!(state.lock().unwrap().errors.iter().any(|error| error.starts_with("Alert rules events-common.xml")));
+        registry.evaluators.lock().unwrap().insert(id, (class, events::Evaluator::new(rules)));
+        state.lock().unwrap().meter.in_combat = Some(false);
+        assert!(registry.notifications(id, true).unwrap().is_empty(), "Not outside combat");
+        state.lock().unwrap().meter.in_combat = Some(true);
+        assert_eq!(registry.notifications(id, true).unwrap()[0].title, "Potion");
+        assert!(registry.notifications(id, true).unwrap().is_empty(), "It waits before it warns again");
 
         // Reset must strictly change reset_seq and invalidate prior keys.
         registry.action(id, "reset").unwrap();

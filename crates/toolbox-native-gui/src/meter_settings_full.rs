@@ -43,7 +43,10 @@ pub struct MeterSettings {
     metric_picker: Option<(&'static str, usize)>,
     metric_picker_at: Option<gpui::Point<gpui::Pixels>>,
     inputs: BTreeMap<String, Entity<TextField>>,
+    /// What went wrong, or what worked. Only one of them is set, and it goes away by itself.
     status: Option<String>,
+    done: Option<String>,
+    fade: Option<gpui::Task<()>>,
     focus: FocusHandle,
     recording: Option<String>,
     token_shown: Option<usize>,
@@ -81,6 +84,24 @@ const PAGE_NOTES: [(&str, &str); 13] = [
 ];
 const SIDEBAR_WIDTH: f32 = 190.;
 const TITLE_HEIGHT: f32 = 40.;
+const MESSAGE_TIME: std::time::Duration = std::time::Duration::from_secs(5);
+/// The file's name, and under it the folder it is in.
+fn saved_message(path: &std::path::Path) -> String {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let folder = path.parent().unwrap_or(path).to_string_lossy().replace('/', "\\");
+    format!("Saved {name}\nIn {folder}")
+}
+/// One message for all the servers something was sent to.
+fn upload_message(what: &str, results: Vec<Result<String, String>>) -> Result<String, String> {
+    let failed = results.iter().any(Result::is_err);
+    let lines: Vec<_> = results.into_iter().map(|result| result.unwrap_or_else(|error| error)).collect();
+    if lines.is_empty() {
+        return Err("No upload server is on\nTurn one on in Upload servers.".into());
+    }
+    let title = if failed { "upload failed" } else { "uploaded" };
+    let text = format!("{what} {title}\n{}", lines.join("\n"));
+    if failed { Err(text) } else { Ok(text) }
+}
 impl MeterSettings {
     pub fn open(
         controller: Arc<Mutex<Controller>>,
@@ -128,6 +149,8 @@ impl MeterSettings {
                         metric_picker_at: None,
                         inputs: BTreeMap::new(),
                         status: None,
+                        done: None,
+                        fade: None,
                         focus: cx.focus_handle(),
                         recording: None,
                         token_shown: None,
@@ -287,7 +310,7 @@ impl MeterSettings {
                     0.01,
                     true,
                 ),
-                Number("scale", "Scale", 0., 5., 0.1, true),
+                Number("scale", "Scale", 0.1, 5., 0.1, true),
             ],
             4 => vec![
                 Toggle("advanced.tts_truncate", "Shorten long messages", true),
@@ -297,8 +320,9 @@ impl MeterSettings {
                     10.,
                     200.,
                     1.,
-                    self.draft.advanced.tts_truncate,
+                    true,
                 ),
+                Action("test-alert", "Test alert", self.draft.advanced.notifications),
             ],
             5 => vec![
                 Toggle("advanced.boss_gauge.visible", "Show boss HP bar", true),
@@ -363,6 +387,7 @@ impl MeterSettings {
                         enabled,
                     ),
                     Action("events", "Edit event rules", enabled),
+                    Action("test-alert", "Test alert", enabled),
                 ]
             }
             9 => {
@@ -570,6 +595,7 @@ impl MeterSettings {
             )
             .child(
                 div()
+                    .debug_selector(|| path.to_owned())
                     .relative()
                     .w_full()
                     .h(px(16.))
@@ -680,8 +706,157 @@ impl MeterSettings {
                     ),
             )
     }
+    /// Shows and plays a sample alert, the same way a real one is.
+    fn test_alert(&mut self, cx: &mut Context<Self>) {
+        let alert = crate::meter_notify::test_alert();
+        let sound = alert.sound.clone();
+        let shown = crate::meter_notify::Popup::show(
+            self.controller.clone(),
+            self.id,
+            &self.draft,
+            vec![alert],
+            cx,
+        );
+        if let Err(error) = shown {
+            self.status = Some(format!("{error:#}"));
+            return;
+        }
+        if self.draft.advanced.mute_sound {
+            self.status = Some("Sound is off. Turn off Mute sound on the Events page to hear alerts.".into());
+            return;
+        }
+        let Some(sound) = sound else { return };
+        self.done = Some("Playing the test alert…".into());
+        let resources = self.controller.lock().unwrap().meter_resources();
+        let played = crate::meter_notify::play_in_background(
+            sound,
+            resources,
+            self.draft.clone(),
+            self.controller.clone(),
+        );
+        cx.spawn(async move |view, cx| {
+            let result = match played.recv().await {
+                Ok(Err(error)) => Err(format!("The sound could not play\n{error}")),
+                _ => Ok("Test alert played\nHeard nothing? Check Rust Toolbox in the Windows volume mixer.".into()),
+            };
+            let _ = view.update(cx, |view, cx| view.tell(result, cx));
+        })
+        .detach();
+    }
+    /// Shows a message in place of the one before. The first line is its title.
+    fn tell(&mut self, message: Result<String, String>, cx: &mut Context<Self>) {
+        self.clear_message();
+        match message {
+            Ok(text) => self.done = Some(text),
+            Err(text) => self.status = Some(text),
+        }
+        cx.notify();
+    }
+    fn clear_message(&mut self) {
+        self.status = None;
+        self.done = None;
+        self.fade = None;
+    }
+    /// The message at the bottom of the window. It starts to count down when it is drawn.
+    fn message(&mut self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let (text, good) = match (&self.status, &self.done) {
+            (Some(text), _) => (text.clone(), false),
+            (None, Some(text)) => (text.clone(), true),
+            (None, None) => {
+                self.fade = None;
+                return None;
+            }
+        };
+        if self.fade.is_none() {
+            self.fade = Some(cx.spawn(async move |view, cx| {
+                cx.background_executor().timer(MESSAGE_TIME).await;
+                let _ = view.update(cx, |view, cx| {
+                    view.clear_message();
+                    cx.notify();
+                });
+            }));
+        }
+        let text = if ["Start the engine first", "Meter session is closed"].contains(&text.as_str()) {
+            "Log in to the game first\nThis works while you are playing.".to_owned()
+        } else {
+            text
+        };
+        let (title, detail) = text.split_once('\n').unwrap_or((&text, ""));
+        let tint = if good { theme::GOOD } else { theme::WARN };
+        Some(
+            div()
+                .id("message")
+                .debug_selector(|| "message".to_owned())
+                .occlude()
+                .absolute()
+                .left(px(SIDEBAR_WIDTH + 28.))
+                .right(px(28.))
+                .bottom(px(44.))
+                .pl(px(12.))
+                .pr(px(6.))
+                .py(px(9.))
+                .rounded(px(10.))
+                .bg(rgb(0x1d2228))
+                .border_1()
+                .border_color(theme::alpha(tint, 0.45))
+                .shadow_lg()
+                .flex()
+                .items_center()
+                .gap(px(11.))
+                .child(
+                    div()
+                        .size(px(28.))
+                        .flex_shrink_0()
+                        .rounded(px(8.))
+                        .bg(theme::alpha(tint, 0.16))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(theme::glyph(if good { "check" } else { "alert" }, 15., tint)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.))
+                        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(title.to_owned()))
+                        .when(!detail.is_empty(), |lines| {
+                            lines.child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(rgb(theme::MUTED))
+                                    .child(detail.to_owned()),
+                            )
+                        }),
+                )
+                .child(
+                    theme::icon_button("close-message", 1.)
+                        .size(px(26.))
+                        .child(theme::glyph("close", 13., theme::MUTED))
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.clear_message();
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+        )
+    }
+    /// Logging in again starts a new meter session; the buttons then belong to that one.
+    fn follow_session(&mut self) {
+        let meters = self.controller.lock().unwrap().meters();
+        if !meters.iter().any(|view| view.id == self.id) {
+            if let Some(view) = meters.first() {
+                self.id = view.id;
+            }
+        }
+    }
     fn action(&mut self, action: &str, cx: &mut Context<Self>) {
+        self.follow_session();
+        self.clear_message();
         match action {
+            "test-alert" => self.test_alert(cx),
             "pause" | "reset" => {
                 let c = self.controller.lock().unwrap();
                 let paused = c
@@ -715,18 +890,17 @@ impl MeterSettings {
                 match task {
                     Err(e) => self.status = Some(format!("{e:#}")),
                     Ok(task) => {
+                        self.done = Some("Saving this fight…".into());
                         cx.spawn(async move |view, cx| {
                             let result = cx
                                 .background_executor()
                                 .spawn(async move { task.execute() })
                                 .await;
-                            let _ = view.update(cx, |view, cx| {
-                                view.status = Some(match result {
-                                    Ok(path) => format!("Saved {}", path.display()),
-                                    Err(e) => format!("{e:#}"),
-                                });
-                                cx.notify();
-                            });
+                            let message = match result {
+                                Ok(path) => Ok(saved_message(&path)),
+                                Err(error) => Err(format!("Could not save this fight\n{error:#}")),
+                            };
+                            let _ = view.update(cx, |view, cx| view.tell(message, cx));
                         })
                         .detach();
                     }
@@ -768,16 +942,8 @@ impl MeterSettings {
                                         .collect::<Vec<_>>()
                                 })
                                 .await;
-                            let _ = view.update(cx, |view, cx| {
-                                view.status = Some(
-                                    results
-                                        .into_iter()
-                                        .map(|result| result.unwrap_or_else(|error| error))
-                                        .collect::<Vec<_>>()
-                                        .join("\n"),
-                                );
-                                cx.notify();
-                            });
+                            let message = upload_message("Fight", results);
+                            let _ = view.update(cx, |view, cx| view.tell(message, cx));
                         })
                         .detach();
                     }
@@ -799,24 +965,16 @@ impl MeterSettings {
                                     tasks
                                         .into_iter()
                                         .map(|task| {
-                                            let host = task.server.glyph_url.clone();
+                                            let host = Self::server_host(&task.server.glyph_url);
                                             task.execute()
-                                                .map(|_| format!("{host}: glyphs uploaded"))
+                                                .map(|_| format!("Sent to {host}"))
                                                 .map_err(|error| format!("{host}: {error:#}"))
                                         })
                                         .collect::<Vec<_>>()
                                 })
                                 .await;
-                            let _ = view.update(cx, |view, cx| {
-                                view.status = Some(
-                                    results
-                                        .into_iter()
-                                        .map(|result| result.unwrap_or_else(|error| error))
-                                        .collect::<Vec<_>>()
-                                        .join("\n"),
-                                );
-                                cx.notify();
-                            });
+                            let message = upload_message("Glyph build", results);
+                            let _ = view.update(cx, |view, cx| view.tell(message, cx));
                         })
                         .detach();
                     }
@@ -864,6 +1022,7 @@ impl MeterSettings {
                 let on = self.value(path).as_bool().unwrap_or(false);
                 div()
                     .id(path)
+                    .debug_selector(|| path.to_owned())
                     .w(relative(0.5))
                     .min_h(px(38.))
                     .pr(px(12.))
@@ -960,6 +1119,7 @@ impl MeterSettings {
                     .child(keys)
                     .child(
                         theme::segment(gpui::SharedString::from(format!("set-{path}")), false, 1.)
+                            .debug_selector(|| format!("set-{path}"))
                             .w(px(70.))
                             .text_color(rgb(if active { theme::MUTED } else { theme::ACCENT }))
                             .child(if active {
@@ -982,6 +1142,7 @@ impl MeterSettings {
                     )
                     .child(
                         theme::segment(gpui::SharedString::from(format!("clear-{path}")), false, 1.)
+                            .debug_selector(|| format!("clear-{path}"))
                             .w(px(56.))
                             .child("Clear")
                             .on_click(cx.listener(move |view, _, _, cx| {
@@ -998,6 +1159,7 @@ impl MeterSettings {
                 .child(div().flex_1().child(label))
                 .child(
                     theme::quiet_button("graph-mode-value", 1.)
+                        .debug_selector(|| "graph-mode".to_owned())
                         .w(px(160.))
                         .justify_between()
                         .child(format!("{:?}", self.draft.advanced.graph.mode))
@@ -1014,6 +1176,7 @@ impl MeterSettings {
                 .flex()
                 .child(
                     theme::quiet_button(action, 1.)
+                        .debug_selector(|| action.to_owned())
                         .when(!enabled, |element| element.opacity(0.45))
                         .when(action == "copy-add", |button| {
                             button.child(theme::glyph("plus", 14., theme::MUTED))
@@ -1047,6 +1210,7 @@ impl MeterSettings {
         let selected = self.color_picker.is_some_and(|(p, _)| p == path);
         div()
             .id(path)
+            .debug_selector(|| path.to_owned())
             .flex_1()
             .min_w_0()
             .h(px(40.))
@@ -1101,6 +1265,7 @@ impl MeterSettings {
             dots = dots.child(
                 div()
                     .id(gpui::SharedString::from(format!("preset:{path}:{preset:08x}")))
+                    .debug_selector(|| format!("preset:{preset:08x}"))
                     .size(px(18.))
                     .rounded(px(5.))
                     .bg(color(preset, 1.))
@@ -1217,6 +1382,7 @@ impl MeterSettings {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         Self::home_card(gpui::SharedString::from(format!("home:{action}")), glyph, label, detail, tint)
+            .debug_selector(|| action.to_owned())
             .on_click(cx.listener(move |view, _, window, cx| {
                 view.action(action, cx);
                 if action == "close" { window.remove_window(); }
@@ -1235,6 +1401,7 @@ impl MeterSettings {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let mut tile = Self::home_card(id, glyph, label, detail, theme::MUTED)
+            .debug_selector(|| id.to_owned())
             .child(
                 div()
                     .absolute()
@@ -1265,6 +1432,7 @@ impl MeterSettings {
                 menu = menu.child(
                     div()
                         .id(gpui::SharedString::from(format!("sub:{action}")))
+                        .debug_selector(|| action.to_owned())
                         .h(px(30.))
                         .px_2()
                         .flex()
@@ -1746,6 +1914,7 @@ impl MeterSettings {
                 .child(
                     div()
                         .id(("server-enabled", index))
+                        .debug_selector(|| format!("server-enabled:{index}"))
                         .flex()
                         .items_center()
                         .gap(px(8.))
@@ -1780,6 +1949,7 @@ impl MeterSettings {
                             gpui::SharedString::from(format!("remove-server:{index}")),
                             1.,
                         )
+                        .debug_selector(|| format!("remove-server:{index}"))
                         .text_color(rgb(theme::BAD))
                         .child(theme::glyph("trash", 14., theme::BAD))
                         .child("Remove server")
@@ -1898,13 +2068,17 @@ impl Render for MeterSettings {
                         view.metric_picker = None;
                         view.export_menu = false;
                         view.github_menu = false;
+                        view.clear_message();
                         cx.notify();
                     })),
             );
         }
         let mut page_body = div().w_full().flex().flex_col();
         match self.page {
-            0 => page_body = page_body.child(self.render_home(cx)),
+            0 => {
+                self.follow_session();
+                page_body = page_body.child(self.render_home(cx))
+            }
             3 => page_body = page_body.child(self.render_layout(cx)),
             7 => page_body = page_body.child(self.render_servers(cx)),
             10 => page_body = page_body.child(self.render_chat_colors(cx)),
@@ -2093,10 +2267,7 @@ impl Render for MeterSettings {
                 }
             }
         }
-        if let Some(status) = &self.status {
-            page_body =
-                page_body.child(div().mt_3().text_color(rgb(theme::WARN)).child(status.clone()));
-        }
+        let message = self.message(cx);
         let (title, note) = PAGE_NOTES[self.page.min(PAGE_NOTES.len() - 1)];
         let header = div()
             .flex_shrink_0()
@@ -2129,6 +2300,7 @@ impl Render for MeterSettings {
             .when(self.page == 7, |header| {
                 header.child(
                     theme::accent_button("add-server-btn", 1.)
+                        .debug_selector(|| "server-add".to_owned())
                         .child(theme::glyph("plus", 14., theme::ACCENT))
                         .child("Add server")
                         .on_click(cx.listener(|view, _, _, cx| view.action("server-add", cx))),
@@ -2147,6 +2319,7 @@ impl Render for MeterSettings {
             .child(header)
             .child(page_body);
         div()
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -2243,6 +2416,7 @@ impl Render for MeterSettings {
                     .child(icon("Svg.Info", 14., 0xff000000 | theme::FAINT))
                     .child("Changes save when you close this window or the meter."),
             )
+            .children(message)
     }
 }
 
@@ -2299,6 +2473,13 @@ pub(super) fn exercise_settings(
         view.draft.hotkeys.copies.pop();view.expanded_preset=None;view.page=0;cx.notify();
         Ok(())
     })??;
+    if let Ok(text) = std::env::var("SHINRA_VERIFY_MESSAGE") {
+        let message = match text.strip_prefix('!') {
+            Some(text) => Err(text.replace("\\n", "\n")),
+            None => Ok(text.replace("\\n", "\n")),
+        };
+        handle.update(cx, |view, _, cx| view.tell(message, cx))?;
+    }
     if std::env::var_os("SHINRA_VERIFY_LAYOUT").is_some() {
         let original = handle.update(cx, |view, _, cx| {
             view.page = 3;
@@ -2374,4 +2555,227 @@ pub(super) fn exercise_settings(
         })?;
     }
     Ok(())
+}
+#[cfg(all(test, feature = "ui-verify"))]
+mod tests {
+    use super::*;
+    use std::{fs, path::Path};
+
+    struct Page {
+        window: gpui::WindowHandle<MeterSettings>,
+        view: gpui::VisualTestContext,
+        controller: Arc<Mutex<Controller>>,
+        app: gpui::TestAppContext,
+    }
+    impl Page {
+        fn go(&mut self, page: usize) {
+            let show = |view: &mut MeterSettings, _: &mut Window, cx: &mut Context<MeterSettings>| {
+                view.page = page;
+                view.status = None;
+                cx.notify();
+            };
+            self.window.update(&mut self.view.cx, show).unwrap();
+        }
+        fn at(&mut self, key: &str) -> Bounds<gpui::Pixels> {
+            self.view.update(|window, cx| {
+                let _ = window.draw(cx);
+            });
+            let key: &'static str = Box::leak(key.to_owned().into_boxed_str());
+            self.view.debug_bounds(key).unwrap_or_else(|| panic!("{key} is not on the page"))
+        }
+        fn click(&mut self, key: &str) {
+            let place = self.at(key).center();
+            self.view.simulate_click(place, gpui::Modifiers::default());
+            self.view.run_until_parked();
+        }
+        /// The setting the rest of the app uses now.
+        fn used(&self, path: &str) -> serde_json::Value {
+            let settings = self.controller.lock().unwrap().meter_preferences().unwrap();
+            let settings = serde_json::to_value(settings).unwrap();
+            settings.pointer(&format!("/{}", path.replace('.', "/"))).unwrap().clone()
+        }
+        fn status(&mut self) -> String {
+            self.window.update(&mut self.view.cx, |view, _, _| view.status.clone()).unwrap().unwrap_or_default()
+        }
+        fn windows(&self) -> usize {
+            self.app.windows().len()
+        }
+    }
+
+    #[test]
+    fn every_button_on_the_meter_settings_pages_does_its_job() {
+        let root = std::env::temp_dir().join(format!("toolbox-meter-settings-{}", std::process::id()));
+        let release = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../release");
+        let module = root.join("modules/shinra-meter-asura");
+        fs::create_dir_all(module.join("resources/config/events")).unwrap();
+        for file in ["profile.json", "camera-control.json", "module-catalog.json", "desktop-ui.json"] {
+            fs::copy(release.join("defaults").join(file), root.join(file)).unwrap();
+        }
+        let shipped = release.join("modules/shinra-meter-asura");
+        fs::copy(shipped.join("config.json"), module.join("config.json")).unwrap();
+        let rules = "resources/config/events/events-common.xml";
+        fs::copy(shipped.join(rules), module.join(rules)).unwrap();
+        let controller = Arc::new(Mutex::new(Controller::open(&root).unwrap()));
+        let app = gpui::TestAppContext::single();
+        let window = app.update(|cx| MeterSettings::open_page(controller.clone(), 0, 0, true, cx)).unwrap();
+        let view = gpui::VisualTestContext::from_window(window.into(), &app);
+        view.simulate_resize(size(px(800.), px(1500.)));
+        let mut page = Page { window, view, controller, app };
+
+        // Switches and sliders that only work with another one on.
+        for (at, key) in [(5, "advanced.boss_gauge.visible"), (6, "advanced.graph.enabled")] {
+            page.go(at);
+            if page.used(key) == false {
+                page.click(key);
+            }
+        }
+        let mode = page.used("advanced.graph.mode");
+        page.click("graph-mode");
+        assert_ne!(page.used("advanced.graph.mode"), mode);
+        if page.used("advanced.graph.mode") != "CMA" {
+            page.click("graph-mode");
+        }
+        let (mut switches, mut sliders, mut keys) = (0, 0, 0);
+        for at in 0..PAGES.len() {
+            page.go(at);
+            let fields = page.window.update(&mut page.view.cx, |view, _, _| view.fields()).unwrap();
+            for field in fields {
+                match field {
+                    Field::Toggle(path, _, enabled) => {
+                        assert!(enabled, "{path}");
+                        let before = page.used(path).as_bool().unwrap();
+                        page.click(path);
+                        assert_eq!(page.used(path), !before, "{path}");
+                        page.click(path);
+                        assert_eq!(page.used(path), before, "{path}");
+                        switches += 1;
+                    }
+                    Field::Number(path, _, min, max, step, enabled) => {
+                        assert!(enabled, "{path}");
+                        let before = page.used(path);
+                        page.click(path);
+                        let after = page.used(path).as_f64().unwrap();
+                        assert!((after - (min + max) / 2.).abs() <= step + 0.001, "{path}: {after}");
+                        page.window.update(&mut page.view.cx, |view, _, cx| view.set(path, before, cx)).unwrap();
+                        sliders += 1;
+                    }
+                    Field::Key(path, _) => {
+                        page.click(&format!("set-{path}"));
+                        page.view.simulate_keystrokes("ctrl-f9");
+                        let set = page.used(path);
+                        assert_eq!((&set["key"], &set["modifiers"]), (&"f9".into(), &2.into()), "{path}");
+                        page.click(&format!("clear-{path}"));
+                        assert_eq!(page.used(path)["key"], "None", "{path}");
+                        keys += 1;
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(page.status(), "", "page {at}");
+        }
+        println!("clicked {switches} switches, {sliders} sliders, {keys} shortcuts");
+
+        // Colors.
+        for (at, colors) in [
+            (2, vec!["appearance.background", "appearance.border", "appearance.self_color"]),
+            (3, vec!["appearance.dps_color", "appearance.tank_color", "appearance.healer_color"]),
+            (10, ["say", "emotes", "general", "trading", "group", "raid", "guild", "whisper", "area", "private_channel", "alliance"]
+                .iter().map(|name| &*Box::leak(format!("advanced.chat_colors.{name}").into_boxed_str())).collect()),
+        ] {
+            page.go(at);
+            for path in colors {
+                page.click(path);
+                page.click("preset:ff20b2aa");
+                assert_eq!(page.used(path), 0xff20b2aa_u32, "{path}");
+                page.click(path);
+            }
+        }
+
+        // Upload servers and copy presets.
+        page.go(7);
+        let servers = page.used("advanced.servers").as_array().unwrap().len();
+        let on = page.used("advanced.servers.0.enabled").as_bool().unwrap();
+        page.click("server-enabled:0");
+        assert_eq!(page.used("advanced.servers.0.enabled"), !on);
+        page.click("server-add");
+        assert_eq!(page.used("advanced.servers").as_array().unwrap().len(), servers + 1);
+        page.click(&format!("remove-server:{servers}"));
+        assert_eq!(page.used("advanced.servers").as_array().unwrap().len(), servers);
+        page.go(12);
+        let presets = page.used("hotkeys.copies").as_array().unwrap().len();
+        page.click("copy-add");
+        assert_eq!(page.used("hotkeys.copies").as_array().unwrap().len(), presets + 1);
+
+        // Without a game these say what is missing instead of doing nothing.
+        for (menu, action) in [
+            ("", "reset"), ("", "pause"), ("", "upload-glyphs"),
+            ("home-export", "upload"), ("home-export", "excel"), ("home-export", "json"),
+        ] {
+            page.go(0);
+            if !menu.is_empty() {
+                let place = page.at(menu).center();
+                page.view.simulate_mouse_move(gpui::point(px(5.), px(5.)), None, gpui::Modifiers::default());
+                page.view.simulate_mouse_move(place, None, gpui::Modifiers::default());
+            }
+            page.click(action);
+            assert!(page.status().contains("Start the engine first"), "{action}: {}", page.status());
+        }
+        page.go(0);
+        page.click("discord");
+        assert_eq!(page.app.opened_url().as_deref(), Some("https://discord.gg/anUXQTp"));
+        for (action, address) in [("wiki", "/wiki"), ("patch", "/wiki/Patch-note"), ("issues", "/issues")] {
+            page.view.simulate_mouse_move(gpui::point(px(5.), px(5.)), None, gpui::Modifiers::default());
+            let place = page.at("home-github").center();
+            page.view.simulate_mouse_move(place, None, gpui::Modifiers::default());
+            page.click(action);
+            assert!(page.app.opened_url().unwrap().ends_with(address), "{action}");
+        }
+
+        // Messages go away after 5 seconds, on another page, and with their own button.
+        let wait = |page: &mut Page, seconds| {
+            page.at("home-github");
+            page.view.executor().advance_clock(std::time::Duration::from_secs(seconds));
+            page.view.run_until_parked();
+        };
+        page.go(0);
+        page.click("reset");
+        wait(&mut page, 4);
+        assert!(!page.status().is_empty());
+        wait(&mut page, 2);
+        assert_eq!(page.status(), "");
+        page.click("reset");
+        assert!(!page.status().is_empty());
+        page.at("message");
+        page.view.simulate_click(gpui::point(px(100.), px(TITLE_HEIGHT + 10. + 37. + 18.)), gpui::Modifiers::default());
+        assert_eq!(page.status(), "");
+        assert_eq!(
+            saved_message(Path::new("C:\\Me\\Documents/ShinraMeter/Boss 1.7z")),
+            "Saved Boss 1.7z\nIn C:\\Me\\Documents\\ShinraMeter"
+        );
+        assert_eq!(upload_message("Fight", vec![Ok("https://a".into())]), Ok("Fight uploaded\nhttps://a".into()));
+        assert!(upload_message("Fight", vec![Ok("a".into()), Err("b".into())]).is_err());
+
+        // The windows behind the other buttons. Sound is muted, so this stays silent.
+        page.go(8);
+        page.click("advanced.mute_sound");
+        for (at, action) in [(8, "test-alert"), (8, "events"), (0, "history"), (0, "chat")] {
+            let before = page.windows();
+            page.go(at);
+            page.click(action);
+            assert_eq!(page.windows(), before + 1, "{action}: {}", page.status());
+            if action == "test-alert" {
+                assert!(page.status().starts_with("Sound is off"), "{}", page.status());
+            }
+        }
+
+        // Closing the window keeps the changes for the next start.
+        page.go(0);
+        page.click("close");
+        let saved: serde_json::Value = serde_json::from_slice(&fs::read(module.join("config.json")).unwrap()).unwrap();
+        assert_eq!(saved["advanced"]["mute_sound"], true);
+        assert_eq!(saved["appearance"]["dps_color"], 0xff20b2aa_u32);
+        assert_eq!(saved["hotkeys"]["copies"].as_array().unwrap().len(), presets + 1);
+        drop(page);
+        let _ = fs::remove_dir_all(root);
+    }
 }
