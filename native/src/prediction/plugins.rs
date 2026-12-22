@@ -962,6 +962,45 @@ pub(super) fn install_easy_ohs(
     )
 }
 
+/// The cooldowns that the server really gave. The skill tables only have the ones without gear, glyphs and
+/// buffs. Showing those made every cooldown start too long and jump as soon as the server answered.
+#[derive(Default)]
+struct RealCooldowns {
+    gear: u64,
+    /// When each skill was last used, to tell its own cooldown from one that another skill put on it.
+    used: BTreeMap<u32, f64>,
+    known: BTreeMap<(u32, Vec<u32>), RealCooldown>,
+}
+struct RealCooldown {
+    /// Without the buffs, so that one more stack of a buff does not make it unknown.
+    full: f64,
+    /// The server gave something else last time, so wait until it says the same twice.
+    changed: bool,
+}
+impl RealCooldowns {
+    /// Different gear means different cooldowns.
+    fn wear(&mut self, gear: u64) {
+        if self.gear != gear {
+            self.gear = gear;
+            self.known.clear();
+        }
+    }
+    fn learn(&mut self, skill: u32, (buffs, left): (Vec<u32>, f64), cooldown: f64, now: f64) {
+        if !self.used.get(&(skill / 10000)).is_some_and(|used| now - used < 10_000.) {
+            return;
+        }
+        let full = cooldown / left;
+        let known = self.known.entry((skill, buffs)).or_insert(RealCooldown { full, changed: false });
+        known.changed = (known.full - full).abs() > full * 0.02;
+        known.full = full;
+    }
+    /// What the server will most likely give, or nothing if that was not seen yet.
+    fn expect(&self, skill: u32, (buffs, left): &(Vec<u32>, f64)) -> Option<f64> {
+        let known = self.known.get(&(skill, buffs.clone())).filter(|known| !known.changed)?;
+        Some((known.full * left).round())
+    }
+}
+
 struct PredictedCooldown {
     skill: u32,
     owner: Option<std::sync::Weak<Mutex<super::state::CachedValue>>>,
@@ -978,17 +1017,30 @@ struct Cooldowns {
     gunner_timers: BTreeMap<u32, u64>,
     next: u64,
     pending: BTreeMap<u64, PendingReset>,
+    real: RealCooldowns,
+    /// The predicted cooldown being sent now is not for the game to show.
+    hidden: bool,
 }
 pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
     let state = Arc::new(Mutex::new(Cooldowns::default()));
     for name in ["S_DECREASE_COOLTIME_SKILL", "S_START_COOLTIME_SKILL"] {
+        let real = state.clone();
         host.hook_cow(
             dispatch,
             name,
             options(-5., Some(false), Some(false)),
-            |host, _, event, _| {
-                if !host.enabled(Some(skill(event)))? {
+            move |host, _, event, _| {
+                let skill = skill(event);
+                if !host.enabled(Some(skill))? {
                     return Ok(None);
+                }
+                let cooldown = n(&event["cooldown"]);
+                if name == "S_START_COOLTIME_SKILL" && cooldown > 0. && host.kernel.library.job() != 9 {
+                    let buffs = cooldown_buffs(host, skill, true);
+                    let gear = host.kernel.effects.gear_key();
+                    let real = &mut real.lock().unwrap().real;
+                    real.wear(gear);
+                    real.learn(skill, buffs, cooldown, host.now() as f64);
                 }
                 let (ping, jitter) = host.kernel.ping.values();
                 let offset = if host.kernel.library.job() == 9 {
@@ -1005,6 +1057,14 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
             },
         )?;
     }
+    // After everyone who follows predicted cooldowns: only the game must not see this one.
+    let hidden = state.clone();
+    host.hook_ro(
+        dispatch,
+        "S_START_COOLTIME_SKILL",
+        options(1000., Some(true), Some(false)),
+        move |_, _, _, _| Ok(hidden.lock().unwrap().hidden.then_some(false)),
+    )?;
     let crest_state = state.clone();
     host.hook_ro(
         dispatch,
@@ -1140,6 +1200,7 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
             let Some(cooltime) = typed.cooldown_cooltime else {
                 return Ok(None);
             };
+            shared.lock().unwrap().real.used.insert(skill / 10000, host.now() as f64);
             let action = host.kernel.core.action_snap();
             let timestamp = host.now() as f64
                 - host.kernel.ping.values().0
@@ -1162,18 +1223,32 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
                     return Ok(());
                 }
                 let mut predicted = Vec::new();
-                for skill in linked_skills(host, skill) {
-                    host.send(
+                let buffs = cooldown_buffs(host, skill, false);
+                let gear = host.kernel.effects.gear_key();
+                for linked in linked_skills(host, skill) {
+                    let real = {
+                        let mut state = state.lock().unwrap();
+                        state.real.wear(gear);
+                        // The tables use 1 for "ask the server", which shows nothing.
+                        let real = (cooltime > 1.)
+                            .then(|| state.real.expect(linked, &buffs).or_else(|| state.real.expect(skill, &buffs)))
+                            .flatten();
+                        state.hidden = real.is_none() && cooltime > 1.;
+                        real
+                    };
+                    let sent = host.send(
                         dispatch,
                         "S_START_COOLTIME_SKILL",
-                        json!({"skill":skill,"cooldown":cooltime}),
-                    )?;
+                        json!({"skill":linked,"cooldown":real.unwrap_or(cooltime)}),
+                    );
+                    state.lock().unwrap().hidden = false;
+                    sent?;
                     let owner = host
                         .kernel
                         .core
-                        .cooldown_data(skill, false)
+                        .cooldown_data(linked, false)
                         .map(|entry| Arc::downgrade(&entry));
-                    predicted.push(PredictedCooldown { skill, owner });
+                    predicted.push(PredictedCooldown { skill: linked, owner });
                 }
                 let key = {
                     let mut state = state.lock().unwrap();
@@ -1344,6 +1419,7 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
                             .filter_map(|entry| entry.timer.take())
                             .collect();
                         state.pending.clear();
+                        state.real = RealCooldowns::default();
                         (timer, gunner_timers, pending_timers)
                     };
                     host.cancel(timer);
@@ -1359,6 +1435,10 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
         )?;
     }
     Ok(())
+}
+fn cooldown_buffs(host: &Host, skill: u32, server: bool) -> (Vec<u32>, f64) {
+    let typed = host.kernel.tables.typed(skill);
+    host.kernel.effects.cooldown_buffs(typed.as_deref().map_or(&[], |typed| &typed.categories), server)
 }
 fn gunner_linked_skills(host: &Host, skill: u32) -> Vec<u32> {
     let mut linked = vec![skill];
@@ -2319,19 +2399,18 @@ mod tests {
         );
         rig.dispatch.emitted_packets.clear();
         rig.advance(1);
-        assert_eq!(rig.dispatch.emitted_packets.len(), 1);
-        let first = rig.dispatch.emitted_packets[0].data.clone();
-        assert_eq!(
-            n(&decode(&mut rig, "S_START_COOLTIME_SKILL", &first)["cooldown"]),
-            1000.
-        );
+        // On cooldown at once, but the game shows nothing until the real number is known.
+        assert!(rig.dispatch.emitted_packets.is_empty());
+        assert_eq!(n(&cooldown(&rig.host, 10100, false)["cooldown"]), 1000.);
+        assert!(rig.host.kernel.core.is_on_cooldown(10100, None).unwrap());
         rig.advance(161);
-        assert_eq!(rig.dispatch.emitted_packets.len(), 2);
-        let next = rig.dispatch.emitted_packets[1].data.clone();
+        assert_eq!(rig.dispatch.emitted_packets.len(), 1);
+        let next = rig.dispatch.emitted_packets[0].data.clone();
         assert_eq!(
             n(&decode(&mut rig, "S_DECREASE_COOLTIME_SKILL", &next)["cooldown"]),
             0.
         );
+        assert!(!rig.host.kernel.core.is_on_cooldown(10100, None).unwrap());
         rig.host.kernel.close(&mut rig.dispatch).unwrap();
         rig.host
             .runtime
@@ -2340,6 +2419,127 @@ mod tests {
         let count = rig.dispatch.emitted_packets.len();
         rig.advance(1000);
         assert_eq!(rig.dispatch.emitted_packets.len(), count);
+    }
+
+    /// Wallop, whose cooldown is 10 seconds in the skill tables.
+    struct Wallop {
+        rig: Rig,
+        casts: u32,
+        time: u64,
+    }
+    impl Wallop {
+        fn new() -> Option<Self> {
+            let mut rig = Rig::new(1)?;
+            install_cooldown(&rig.host, &mut rig.dispatch).unwrap();
+            let wallop = |delay| json!({"type":"normal","categories":[2025,12,102],"animLength":[1500],"applyCooldown":["25-30","25-0"],"cooldown":{"cooltime":10000,"delay":delay,"maxStack":1}});
+            rig.host.kernel.tables.replace(json!({"251000": wallop(80), "251030": wallop(60)}), json!({"1": true})).unwrap();
+            *rig.records.lock().unwrap() = json!({"abnormality": {
+                // Adrenaline Rush, Energy Stars, and a stacking one like the Warrior's.
+                "201904": {"id":201904,"bySkillCategory":[12],"AbnormalityEffect":[{"type":7,"value":1.08},{"type":208,"value":0.5}]},
+                "801510": {"id":801510,"bySkillCategory":[0],"AbnormalityEffect":[{"type":208,"value":0.95}]},
+                "103100": {"id":103100,"bySkillCategory":[0],"AbnormalityEffect":[{"type":208,"value":0.995}]},
+                // Has nothing to do with cooldowns.
+                "201831": {"id":201831,"bySkillCategory":[0],"AbnormalityEffect":[{"type":5,"value":1.1}]},
+            }});
+            rig.packet("S_SKILL_LIST", json!({"skills":[{"id":251000,"active":true},{"id":251030,"active":true}]}), false);
+            Some(Self { rig, casts: 0, time: 0 })
+        }
+        fn wait(&mut self, time: u64) {
+            self.time += time;
+            self.rig.advance(self.time);
+        }
+        fn buff(&mut self, id: u32, stacks: u32) {
+            let name = if stacks == 0 { "S_ABNORMALITY_END" } else { "S_ABNORMALITY_BEGIN" };
+            self.rig.packet(name, json!({"target":111,"source":111,"id":id,"stacks":stacks,"duration":60000}), false);
+        }
+        fn shown(&mut self) -> Vec<(u32, f64)> {
+            let sent = std::mem::take(&mut self.rig.dispatch.emitted_packets);
+            let start = self.rig.dispatch.opcode_for_name("S_START_COOLTIME_SKILL").unwrap();
+            let mut shown: Vec<_> = sent.into_iter().filter(|packet| packet.opcode == start).map(|packet| {
+                let event = decode(&mut self.rig, "S_START_COOLTIME_SKILL", &packet.data);
+                (skill(&event), n(&event["cooldown"]))
+            }).collect();
+            shown.sort_by_key(|(skill, _)| *skill);
+            shown
+        }
+        /// Uses it and returns what the game shows before the server answers with `real`.
+        fn cast(&mut self, id: u32, real: u32) -> Option<f64> {
+            self.casts += 1;
+            self.rig.packet("C_START_SKILL", json!({"skill":id,"loc":{"x":1,"y":2,"z":3},"w":0}), false);
+            self.rig.packet("S_ACTION_STAGE", json!({"gameId":111,"id":self.casts,"skill":id,"stage":0,"loc":{"x":1,"y":2,"z":3}}), true);
+            self.rig.dispatch.emitted_packets.clear();
+            self.wait(90);
+            assert!(self.rig.host.kernel.core.is_on_cooldown(251000, None).unwrap());
+            assert!(self.rig.host.kernel.core.is_on_cooldown(251030, None).unwrap());
+            let shown = self.shown();
+            self.wait(40);
+            for id in [251000, 251030] {
+                self.rig.packet("S_START_COOLTIME_SKILL", json!({"skill":id,"cooldown":real}), false);
+            }
+            self.wait(u64::from(real) + 500);
+            assert!(!self.rig.host.kernel.core.is_on_cooldown(251000, None).unwrap());
+            match shown[..] {
+                [] => None,
+                [(251000, a), (251030, b)] if a == b => Some(a),
+                _ => panic!("{shown:?}"),
+            }
+        }
+    }
+    #[test]
+    fn a_cooldown_is_shown_at_once_with_the_real_number_or_not_at_all() {
+        let Some(mut game) = Wallop::new() else { return; };
+        // The numbers of a recorded fight. Before, each of these casts showed 10 seconds first.
+        let (rush, stars) = (201904, 801510);
+        game.buff(rush, 1);
+        assert_eq!(game.cast(251000, 2573), None);
+        assert_eq!(game.cast(251030, 2573), Some(2573.));
+        game.buff(stars, 1);
+        assert_eq!(game.cast(251030, 2195), None);
+        game.buff(201831, 1);
+        assert_eq!(game.cast(251000, 2195), Some(2195.));
+        assert_eq!(game.cast(251030, 2195), Some(2195.));
+        game.buff(rush, 0);
+        assert_eq!(game.cast(251000, 6056), None);
+        // From here on every combination is known.
+        for _ in 0..2 {
+            assert_eq!(game.cast(251030, 6056), Some(6056.));
+            game.buff(rush, 1);
+            assert_eq!(game.cast(251000, 2195), Some(2195.));
+            game.buff(stars, 0);
+            assert_eq!(game.cast(251030, 2573), Some(2573.));
+            game.buff(stars, 1);
+            game.buff(rush, 0);
+        }
+        assert!(game.rig.host.runtime.errors().is_empty(), "{:?}", game.rig.host.runtime.errors());
+        game.rig.host.kernel.close(&mut game.rig.dispatch).unwrap();
+    }
+    #[test]
+    fn a_changed_cooldown_is_learned_again() {
+        let Some(mut game) = Wallop::new() else { return; };
+        assert_eq!(game.cast(251000, 6000), None);
+        // Another skill's cooldown on it, long after it was used, says nothing about its own.
+        game.wait(20_000);
+        game.rig.packet("S_START_COOLTIME_SKILL", json!({"skill":251000,"cooldown":1000}), false);
+        game.wait(2000);
+        assert_eq!(game.cast(251000, 6000), Some(6000.));
+        // One more stack of a known buff only makes it a little shorter.
+        game.buff(103100, 1);
+        assert_eq!(game.cast(251000, 5970), None);
+        game.buff(103100, 5);
+        assert_eq!(game.cast(251000, 5850), Some(5850.));
+        game.buff(103100, 0);
+        // A new glyph, crystal or item changes it, so nothing old is shown.
+        game.rig.packet("S_CREST_INFO", json!({"crests":[{"id":25001,"enable":true}]}), false);
+        assert_eq!(game.cast(251000, 5000), None);
+        assert_eq!(game.cast(251000, 5000), Some(5000.));
+        // Something unknown changed it: wrong once, then nothing until the server says the same twice.
+        assert_eq!(game.cast(251000, 4000), Some(5000.));
+        assert_eq!(game.cast(251000, 4000), None);
+        assert_eq!(game.cast(251000, 4000), Some(4000.));
+        // Another character starts over.
+        game.rig.packet("S_RETURN_TO_LOBBY", json!({}), false);
+        assert!(game.rig.host.runtime.errors().is_empty(), "{:?}", game.rig.host.runtime.errors());
+        game.rig.host.kernel.close(&mut game.rig.dispatch).unwrap();
     }
 
     #[test]

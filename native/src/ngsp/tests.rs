@@ -51,6 +51,7 @@ impl Sandbox {
             json!([
                 {"attributes":{"id":10101,"class":"warrior","race":"human","gender":"male"}},
                 {"attributes":{"id":10102,"class":"lancer","race":"human","gender":"male"}},
+                {"attributes":{"id":10104,"class":"berserker","race":"human","gender":"male"}},
                 {"attributes":{"id":10107,"class":"priest","race":"human","gender":"male"}},
                 {"attributes":{"id":10108,"class":"elementalist","race":"human","gender":"male"}}
             ]),
@@ -95,6 +96,7 @@ impl Sandbox {
             model,
             ping,
             settings: Settings::load(&folder.path().join("ngsp.json"), "ngsp_100").unwrap(),
+            log: log::Log::new(folder.path().join("logs")).unwrap(),
             session: Mutex::new(Session::default()),
             owner,
             runtime: runtime.clone(),
@@ -286,6 +288,88 @@ fn cooldown_display_and_timeout_keep_the_server_cooldown_as_the_prediction_gate(
     assert_eq!(integer(&sandbox.received(END.0, END.1), "type"), Some(6));
     let (packet, output) = sandbox.stage(50, 0, 10100);
     assert_eq!(output, Some(packet));
+}
+
+#[test]
+fn a_raised_base_attack_speed_plays_skills_as_fast_as_the_server() {
+    // Recorded: attack speed, bonus, skill and the server's speed for it.
+    for (job, speed, bonus, id, real) in [
+        (1, 100, 87, 251000, 1.87),
+        (1, 105, 39, 251000, 1.44),
+        (1, 105, 73, 251000, 1.78),
+        (1, 105, 82, 181100, 1.87),
+        (3, 95, 86, 101100, 2.011),
+    ] {
+        let Some(mut sandbox) = Sandbox::new() else { return; };
+        let template = 10101 + job;
+        let login = json!({"gameId":111,"templateId":template,"alive":true,"name":"Fixture"});
+        sandbox.packet("S_LOGIN", 14, login, false);
+        sandbox.packet("S_SPAWN_ME", 3, json!({"gameId":111,"alive":true}), false);
+        sandbox.actor.library.seed_guide_reference(
+            json!({
+                "gameId":111,"templateId":template,"job":job,"alive":true,
+                "inven":{"weapon":true},"attackSpeed":speed,"attackSpeedBonus":bonus,"stamina":1000
+            }),
+            json!({"gameId":222}),
+        );
+        sandbox.dispatch.emitted_packets.clear();
+        sandbox.packet("C_START_SKILL", 7, json!({"skill":id}), false);
+        // The server's own animation arrives and changes nothing on the screen.
+        let mut stage = crate::game_model::packet(&sandbox.received(STAGE.0, STAGE.1));
+        stage["id"] = json!(42);
+        stage["speed"] = json!(real);
+        let (_, forwarded) = sandbox.packet(STAGE.0, STAGE.1, Value::Object(stage), false);
+        assert!(forwarded.is_none(), "{speed}+{bonus} {id}");
+        assert!(sandbox.dispatch.emitted_packets.is_empty(), "{speed}+{bonus} {id}");
+    }
+}
+
+#[test]
+fn a_recording_shows_what_ngsp_played_and_what_the_server_sent() {
+    let Some(mut sandbox) = Sandbox::new() else { return; };
+    let folder = sandbox._directory.path().join("logs");
+    let actor = sandbox.actor.clone();
+    // Off by default: nothing is kept and no file is made.
+    sandbox.start(false);
+    let mut stage = crate::game_model::packet(&sandbox.received(STAGE.0, STAGE.1));
+    assert!(actor.save_log("empty").contains("Nothing is recorded"));
+    assert!(!folder.exists());
+    sandbox.actor.reset(false, true);
+
+    assert!(actor.toggle_log(&mut sandbox.dispatch).unwrap());
+    sandbox.start(false);
+    sandbox.received(STAGE.0, STAGE.1);
+    stage["id"] = json!(42);
+    stage["speed"] = json!(3.0);
+    sandbox.packet(STAGE.0, STAGE.1, Value::Object(stage), false);
+    // Another player's skill is not written down.
+    let other = json!({"gameId":999,"id":7,"skill":{"id":77777,"type":1},"speed":1.0});
+    sandbox.packet(STAGE.0, STAGE.1, other, false);
+    assert!(!actor.toggle_log(&mut sandbox.dispatch).unwrap());
+    sandbox.packet("C_CANCEL_SKILL", 3, json!({"skill":55555,"type":1}), false);
+
+    for bad in ["../outside", "con", "a:b"] {
+        assert!(actor.save_log(bad).contains("simple file name"), "{bad}");
+    }
+    assert_eq!(actor.save_log(" my fight "), "Saved to modules/ngsp_100/logs/my fight.txt");
+    let text = std::fs::read_to_string(folder.join("my fight.txt")).unwrap();
+    println!("{text}");
+    for part in [
+        "character template:10101 class:0 attackSpeed:120 attackSpeedBonus:30",
+        "[C_START_SKILL] R-> skill:10100",
+        "played skill:10100 speed:",
+        "[S_ACTION_STAGE] <-R skill:10100 stage:0 speed:3 ",
+        "RESTARTED skill:10100 speed shown:",
+    ] {
+        assert!(text.contains(part), "{part}");
+    }
+    assert!(!text.contains("77777") && !text.contains("55555"));
+
+    // A new recording starts empty.
+    actor.toggle_log(&mut sandbox.dispatch).unwrap();
+    actor.save_log("next");
+    let next = std::fs::read_to_string(folder.join("next.txt")).unwrap();
+    assert_eq!(next.lines().count(), 1, "{next}");
 }
 
 #[test]

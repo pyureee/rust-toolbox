@@ -2604,6 +2604,80 @@ fn card_fusion_waits_for_owned_contract_matching_results_and_updated_stacks() {
     assert!(s.runtime_errors().is_empty(),"{:?}",s.runtime_errors());
 }
 
+/// A connection with these mods, for characters of these classes.
+fn class_session(
+    root: &std::path::Path,
+    source: &std::path::Path,
+    modules: &[&str],
+    classes: &[(u32, &str)],
+    abnormalities: &[u32],
+    input: Arc<support::InputRecorder>,
+    bank: Arc<toolbox_native::settings::Bank>,
+) -> ModSession {
+    let time = input.time.clone();
+    let requests = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let sent = requests.clone();
+    let broker = toolbox_native::query::Broker::new(
+        Arc::new(move |_, _, payload| {
+            sent.lock().unwrap().push(payload);
+            Ok(())
+        }),
+        Arc::new(|| 0),
+    );
+    let answer = || {
+        let pending = std::mem::take(&mut *requests.lock().unwrap());
+        let any = !pending.is_empty();
+        for payload in pending {
+            let users: Vec<_> = classes
+                .iter()
+                .map(|(id, class)| json!({"attributes":{"id":id,"class":class,"race":"human","gender":"male"}}))
+                .collect();
+            let query = payload["query"].as_str().unwrap_or("");
+            let data = if query == "/UserData/" {
+                json!([{"children":users}])
+            } else if query.starts_with("/UserData") {
+                json!(users)
+            } else if query == "/WorldData/SkillConfig/" {
+                json!([{"children":[]}])
+            } else if query.starts_with("/Abnormality") {
+                abnormalities.iter().map(|id| json!({"attributes":{"id":id,"time":20000},"children":[]})).collect()
+            } else {
+                json!([])
+            };
+            broker.receive(1, json!({"id":payload["id"],"success":true,"data":data})).unwrap();
+        }
+        any
+    };
+    let data = toolbox_native::client_data::ClientData::start(1, 100, broker.clone()).unwrap();
+    while answer() {
+        data.poll().unwrap();
+    }
+    let services = toolbox_native::session::ClientServices {
+        input: Some(input),
+        ..client_services(broker.clone(), data, bank)
+    };
+    let config = profile(modules.iter().copied().map(module).collect());
+    let elapsed = time.clone();
+    let mut session = ModSession::with_clock_services(
+        root,
+        &config,
+        connection(source),
+        CameraStore::load(&root.join("camera-control.json")).unwrap(),
+        Arc::new(|_| Ok(())),
+        "eme",
+        "live",
+        Arc::new(move || elapsed.load(Ordering::Acquire)),
+        Arc::new(move || 1700000000000 + time.load(Ordering::Acquire)),
+        services,
+    )
+    .unwrap();
+    for _ in 0..32 {
+        answer();
+        session.tick().unwrap();
+    }
+    session
+}
+
 #[test]
 fn a_block_cancel_echo_does_not_stop_a_macro_while_ping_remover_plays_lancer() {
     // Recorded: Wallop after a block cancel. The late 20200 stage of that block
@@ -2647,64 +2721,15 @@ fn a_block_cancel_echo_does_not_stop_a_macro_while_ping_remover_plays_lancer() {
         ..Default::default()
     });
     let time = recorder.time.clone();
-    let requests = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
-    let sent = requests.clone();
-    let broker = toolbox_native::query::Broker::new(
-        Arc::new(move |_, _, payload| {
-            sent.lock().unwrap().push(payload);
-            Ok(())
-        }),
-        Arc::new(|| 0),
-    );
-    let answer = || {
-        let pending = std::mem::take(&mut *requests.lock().unwrap());
-        let any = !pending.is_empty();
-        for payload in pending {
-            let users = json!([{"attributes":{"id":10102,"class":"lancer","race":"human","gender":"male"}}]);
-            let query = payload["query"].as_str().unwrap_or("");
-            let data = if query == "/UserData/" {
-                json!([{"children":users}])
-            } else if query.starts_with("/UserData") {
-                users
-            } else if query == "/WorldData/SkillConfig/" {
-                json!([{"children":[]}])
-            } else if query.starts_with("/Abnormality") {
-                json!([201700, 201830, 201831, 201903].map(|id| json!({"attributes":{"id":id,"time":20000},"children":[]})))
-            } else {
-                json!([])
-            };
-            broker.receive(1, json!({"id":payload["id"],"success":true,"data":data})).unwrap();
-        }
-        any
-    };
-    let data = toolbox_native::client_data::ClientData::start(1, 100, broker.clone()).unwrap();
-    while answer() {
-        data.poll().unwrap();
-    }
-    let services = toolbox_native::session::ClientServices {
-        input: Some(recorder.clone()),
-        ..client_services(broker.clone(), data, bank.clone())
-    };
-    let config = profile(["command", "library", "tera-game-state", "ping", "macro-maker", "ping-remover-legacy"].map(module).into());
-    let elapsed = time.clone();
-    let wall = time.clone();
-    let mut s = ModSession::with_clock_services(
+    let mut s = class_session(
         root,
-        &config,
-        connection(&source),
-        CameraStore::load(&root.join("camera-control.json")).unwrap(),
-        Arc::new(|_| Ok(())),
-        "eme",
-        "live",
-        Arc::new(move || elapsed.load(Ordering::Acquire)),
-        Arc::new(move || 1700000000000 + wall.load(Ordering::Acquire)),
-        services,
-    )
-    .unwrap();
-    for _ in 0..32 {
-        answer();
-        s.tick().unwrap();
-    }
+        &source,
+        &["command", "library", "tera-game-state", "ping", "macro-maker", "ping-remover-legacy"],
+        &[(10102, "lancer")],
+        &[201700, 201830, 201831, 201903],
+        recorder.clone(),
+        bank.clone(),
+    );
     fn stage(s: &mut ModSession, id: u32, skill: u32) {
         packet(s, "S_ACTION_STAGE", 9, json!({"gameId":111,"templateId":10102,"skill":{"type":1,"id":skill},"stage":0,"speed":1.0,"projectileSpeed":1.0,"id":id,"effectScale":1.0}));
     }
@@ -2788,6 +2813,375 @@ fn a_block_cancel_echo_does_not_stop_a_macro_while_ping_remover_plays_lancer() {
     let (repaired, errors) = save(keys);
     assert!(!Arc::ptr_eq(&monitor, &repaired) && !repaired.closed.load(Ordering::Acquire));
     assert_eq!(errors, 1);
+}
+
+const BLAST: u32 = 111101;
+const FINAL: u32 = 271110;
+
+/// A Priest with Macro Maker and NGSP, both set up like a new installation.
+struct Healer {
+    root: tempfile::TempDir,
+    input: Arc<support::InputRecorder>,
+    session: ModSession,
+}
+impl Healer {
+    fn start(root: &std::path::Path, input: &Arc<support::InputRecorder>) -> Option<ModSession> {
+        let source = toolbox_native::test_env::reference_dir()?;
+        let bank = toolbox_native::settings::Bank::new(root);
+        let modules = ["command", "library", "tera-game-state", "ping", "macro-maker", "ngsp_100"];
+        let classes = [(10101, "warrior"), (10107, "priest")];
+        let mut session = class_session(root, &source, &modules, &classes, &[], input.clone(), bank);
+        login(&mut session, 10107);
+        Some(session)
+    }
+    fn new() -> Option<Self> {
+        let root = tempfile::tempdir().unwrap();
+        let write = |path: &str, value: Value| {
+            let path = root.path().join("modules").join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();
+        };
+        write("command/config.json", command_settings());
+        write("ping/config.json", json!({"useCustomPing":false,"useExternalPing":false,"pingHistoryMax":20}));
+        for file in ["macro-maker/config.json", "macro-maker/macros/Priest.json", "macro-maker/macros/Warrior.json", "ngsp_100/config.json"] {
+            let file = format!("modules/{file}");
+            fs::create_dir_all(root.path().join(&file).parent().unwrap()).unwrap();
+            fs::copy(toolbox_native::test_env::release_path(&file)?, root.path().join(&file)).unwrap();
+        }
+        let input = Arc::new(support::InputRecorder::default());
+        let session = Self::start(root.path(), &input)?;
+        Some(Self { root, input, session })
+    }
+    /// Closes the game and starts it again.
+    fn restart(self) -> Self {
+        let Self { root, input, session } = self;
+        assert!(session.runtime_errors().is_empty(), "{:?}", session.runtime_errors());
+        drop(session);
+        let session = Self::start(root.path(), &input).unwrap();
+        Self { root, input, session }
+    }
+    fn wait(&mut self, time: u64) {
+        for _ in 0..time {
+            self.input.time.fetch_add(1, Ordering::AcqRel);
+            self.session.tick().unwrap();
+        }
+        assert!(self.session.runtime_errors().is_empty(), "{:?}", self.session.runtime_errors());
+    }
+    fn command(&mut self, line: &str) -> String {
+        self.sent();
+        self.session.execute(line).unwrap();
+        self.wait(1);
+        let said: Vec<_> = self.sent().into_iter().filter(|(name, _)| name == "S_PRIVATE_CHAT").collect();
+        assert_eq!(said.len(), 1, "{said:?}");
+        said[0].1["message"].as_str().unwrap().to_owned()
+    }
+    /// Everything the mods sent to the game and the server since the last time.
+    fn sent(&mut self) -> Vec<(String, Value)> {
+        let dispatch = &mut self.session.connection().dispatch;
+        let packets = std::mem::take(&mut dispatch.emitted_packets);
+        packets
+            .into_iter()
+            .filter_map(|packet| {
+                let known = [
+                    ("C_START_SKILL", 7),
+                    ("C_PRESS_SKILL", 4),
+                    ("C_CAN_LOCKON_TARGET", 3),
+                    ("S_CAN_LOCKON_TARGET", 3),
+                    ("S_CANNOT_START_SKILL", 4),
+                    ("S_ACTION_STAGE", 9),
+                    ("S_ACTION_END", 5),
+                    ("S_PRIVATE_CHAT", 1),
+                ];
+                let (name, version) = known
+                    .into_iter()
+                    .find(|(name, _)| dispatch.opcode_for_name(name) == Some(packet.opcode))?;
+                let fields = dispatch.parse_packet(name, Some(version), &packet.data).unwrap();
+                Some((name.to_owned(), Value::Object(toolbox_native::game_model::packet(&fields))))
+            })
+            .collect()
+    }
+    /// The same, but only the names and skills.
+    fn skills(&mut self) -> Vec<(String, u64)> {
+        let sent = self.sent().into_iter();
+        sent.map(|(name, packet)| (name, packet["skill"]["id"].as_u64().unwrap())).collect()
+    }
+    /// Sends a packet as the game or the server does, and returns how it arrives.
+    fn packet(&mut self, name: &str, version: u32, value: Value) -> Option<(bool, Value)> {
+        let dispatch = &mut self.session.connection().dispatch;
+        let fields = toolbox_native::packet::event(dispatch, name, version, &value).unwrap();
+        let raw = dispatch.write_packet_bytes(name, Some(version), &fields).unwrap();
+        let out = dispatch.handle(raw.clone(), name.starts_with('S'), false).unwrap()?;
+        let fields = dispatch.parse_packet(name, Some(version), &out).unwrap();
+        Some((out == raw, Value::Object(toolbox_native::game_model::packet(&fields))))
+    }
+    fn press(&mut self, skill: u32) -> Option<(bool, Value)> {
+        self.packet("C_START_SKILL", 7, json!({"skill":{"type":1,"id":skill},"w":1.5,"loc":{"x":500,"y":600,"z":700},"dest":{"x":510,"y":600,"z":700},"unk":true,"moving":false,"continue":false,"target":0,"unk2":false}))
+    }
+    fn stage(&mut self, id: u32, skill: u32) {
+        self.packet("S_ACTION_STAGE", 9, json!({"gameId":111,"templateId":10107,"skill":{"type":1,"id":skill},"stage":0,"speed":1.0,"projectileSpeed":1.0,"id":id,"effectScale":1.0,"loc":{"x":500,"y":600,"z":700},"w":1.5}));
+    }
+    fn end(&mut self, id: u32, skill: u32) {
+        self.packet("S_ACTION_END", 5, json!({"gameId":111,"templateId":10107,"skill":{"type":1,"id":skill},"type":0,"id":id,"loc":{"x":500,"y":600,"z":700},"w":1.5}));
+    }
+    /// Presses Final Reprisal and plays the server's side. Returns the skills it gets.
+    fn combo(&mut self, id: u32) -> Vec<u64> {
+        self.sent();
+        let mut cast = vec![];
+        let (_, first) = self.press(FINAL).unwrap();
+        cast.push(first["skill"]["id"].as_u64().unwrap());
+        self.wait(50);
+        self.stage(id, cast[0] as u32);
+        self.packet("S_START_COOLTIME_SKILL", 3, json!({"skill":{"type":1,"id":cast[0]},"cooldown":900}));
+        self.wait(500);
+        for (name, packet) in self.sent() {
+            if name == "C_START_SKILL" {
+                assert_eq!(packet["w"].as_f64().unwrap() as f32, first["w"].as_f64().unwrap() as f32);
+                assert_eq!(packet["loc"], first["loc"]);
+                assert_eq!(packet["dest"], first["dest"]);
+                cast.push(packet["skill"]["id"].as_u64().unwrap());
+                self.stage(id + 1, FINAL);
+            }
+        }
+        self.end(id + 1, *cast.last().unwrap() as u32);
+        self.wait(3000);
+        cast
+    }
+}
+fn login(session: &mut ModSession, template: u32) {
+    packet(session, "S_LOGIN", 14, json!({"gameId":111,"templateId":template,"level":70,"name":"Hero","alive":true}));
+    packet(session, "S_SKILL_LIST", 2, json!({"skills":[{"id":111100,"active":true},{"id":271100,"active":true}]}));
+    packet(session, "S_LOAD_TOPO", 3, json!({"zone":2000}));
+    packet(session, "S_SPAWN_ME", 3, json!({"gameId":111,"alive":true,"loc":{"x":500,"y":600,"z":700}}));
+    packet(session, "S_PLAYER_STAT_UPDATE", 14, json!({"hp":100000,"maxHp":100000,"mp":5000,"maxMp":5000,"attackSpeed":105,"attackSpeedBonus":0,"alive":true}));
+    packet(session, "S_ITEMLIST", 4, json!({"gameId":111,"container":14,"pocket":0,"numPockets":1,"size":40,"first":true,"more":false,"lastInBatch":true,"items":[{"slot":1,"id":88001}]}));
+}
+
+#[test]
+fn priest_combo_is_off_until_its_command_and_then_stays_on() {
+    let Some(mut game) = Healer::new() else { return; };
+    let saved = game.root.path().join("modules/macro-maker/priest.json");
+    let config = game.root.path().join("modules/macro-maker/config.json");
+    let options = fs::read(&config).unwrap();
+    game.wait(2000);
+    let before = [vec![u64::from(FINAL)], vec![u64::from(BLAST), u64::from(FINAL)]];
+    assert_eq!(game.combo(10), before[0]);
+    assert!(game.press(FINAL).unwrap().0, "the packet must stay the same while it is off");
+    game.wait(3000);
+    // It doesn't give itself away.
+    for line in ["mm", "mm other", "mm priest other", "mm priest debug"] {
+        assert_eq!(game.command(line).split(']').next_back().unwrap().trim(), format!("Unknown command \"{line}\""));
+    }
+    assert!(!saved.exists());
+
+    assert!(game.command("mm priest").contains("Priest helper is on."));
+    assert_eq!(game.combo(20), before[1]);
+    assert_eq!(game.combo(30), before[1]);
+    // The next login, and a macro saved in the settings page.
+    packet(&mut game.session, "S_RETURN_TO_LOBBY", 1, json!({}));
+    login(&mut game.session, 10107);
+    assert_eq!(game.combo(40), before[1]);
+    game.session.execute("toolbox reload macro-maker").unwrap();
+    game.wait(100);
+    assert_eq!(game.combo(50), before[1]);
+    // The next start of the game.
+    let mut game = game.restart();
+    game.wait(2000);
+    assert_eq!(game.combo(60), before[1]);
+    assert!(game.command("mm priest status").contains("Priest helper is on."));
+
+    assert!(game.command("MM Priest Blast off").contains("auto Blast is off"));
+    let mut game = game.restart();
+    game.wait(2000);
+    assert_eq!(game.combo(70), before[0]);
+    assert!(game.command("mm priest blast").contains("auto Blast is on"));
+    assert_eq!(game.combo(80), before[1]);
+
+    assert!(game.command("mm priest").ends_with("Priest helper is off."));
+    assert_eq!(game.combo(90), before[0]);
+    let mut game = game.restart();
+    game.wait(2000);
+    assert_eq!(game.combo(100), before[0]);
+    assert!(game.press(FINAL).unwrap().0);
+    // The settings page shows everything in this file.
+    assert_eq!(fs::read(&config).unwrap(), options);
+}
+
+#[test]
+fn priest_combo_is_predicted_like_real_key_presses() {
+    let Some(mut game) = Healer::new() else { return; };
+    game.wait(2000);
+    game.command("mm priest");
+    game.sent();
+    let seen = |name: &str, skill: u32| (name.to_owned(), u64::from(skill));
+    assert_eq!(game.press(FINAL).unwrap().1["skill"]["id"], BLAST);
+    assert_eq!(game.skills(), [seen("S_ACTION_STAGE", BLAST)]);
+    game.wait(50);
+    game.stage(10, BLAST);
+    game.packet("S_START_COOLTIME_SKILL", 3, json!({"skill":{"type":1,"id":BLAST},"cooldown":900}));
+    // Holding the key doesn't send anything twice.
+    for _ in 0..30 {
+        assert!(game.press(FINAL).is_none());
+        game.wait(10);
+    }
+    assert_eq!(game.skills(), []);
+    game.wait(150);
+    assert_eq!(game.skills(), [seen("C_START_SKILL", FINAL)]);
+    game.stage(11, FINAL);
+    game.end(11, FINAL);
+    game.wait(5000);
+    game.sent();
+    // During Holy Burst the key waits, and then NGSP shows Blast at once.
+    game.stage(12, 423120);
+    assert!(game.press(FINAL).is_none());
+    game.wait(100);
+    assert_eq!(game.skills(), []);
+    game.end(12, 423120);
+    game.wait(10);
+    let mut sent = game.skills();
+    sent.sort();
+    assert_eq!(sent, [seen("C_START_SKILL", BLAST), seen("S_ACTION_STAGE", BLAST)]);
+    // NGSP doesn't touch what other mods send.
+    game.wait(5000);
+    game.sent();
+    let dispatch = &mut game.session.connection().dispatch;
+    let skill = json!({"skill":{"type":1,"id":FINAL},"w":1.5,"loc":{"x":500,"y":600,"z":700}});
+    toolbox_native::packet::send(dispatch, "C_START_SKILL", 7, skill).unwrap();
+    assert_eq!(game.skills(), [seen("C_START_SKILL", FINAL)]);
+}
+
+#[test]
+fn priest_energy_stars_and_mana_charge_wait_for_the_skill_before() {
+    let Some(mut game) = Healer::new() else { return; };
+    game.wait(2000);
+    game.command("mm priest");
+    let log = game.command("mm priest debug");
+    let log = log.split_once("Priest log is on: ").unwrap().1.to_owned();
+    let (vortex, stars, release, charge) = (401010, 350400, 350410, 280200);
+    let seen = |name: &str, skill: u32| (name.to_owned(), u64::from(skill));
+    let mut id = 100;
+    for allowed in [true, false] {
+        game.wait(5000);
+        game.sent();
+        id += 10;
+        let query = json!({"target":77,"skill":{"type":1,"id":stars}});
+        game.stage(id, vortex);
+        assert!(game.press(stars).is_none());
+        assert!(game.packet("C_CAN_LOCKON_TARGET", 3, query.clone()).is_none());
+        let release_at = json!({"skill":{"type":1,"id":release},"target":77,"w":1.5,"loc":{"x":500,"y":600,"z":700}});
+        assert!(game.packet("C_START_SKILL", 7, release_at).is_none());
+        game.wait(50);
+        assert_eq!(game.skills(), []);
+        game.end(id, vortex);
+        game.wait(10);
+        let sent = game.skills();
+        assert_eq!(sent.iter().filter(|(name, _)| name == "C_START_SKILL").collect::<Vec<_>>(), [&seen("C_START_SKILL", stars)]);
+        game.stage(id + 1, stars);
+        game.wait(10);
+        let sent = game.sent();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!((sent[0].0.as_str(), &sent[0].1["target"]), ("C_CAN_LOCKON_TARGET", &json!(77)));
+        let mut answer = query;
+        answer["success"] = json!(allowed);
+        let (same, _) = game.packet("S_CAN_LOCKON_TARGET", 3, answer).unwrap();
+        assert!(same);
+        game.wait(10);
+        let expected = if allowed { seen("C_START_SKILL", release) } else { seen("S_CANNOT_START_SKILL", stars) };
+        assert_eq!(game.skills(), [expected]);
+        game.end(id + 1, stars);
+    }
+    for held in [true, false] {
+        game.wait(5000);
+        game.sent();
+        id += 10;
+        let press = |press: bool| json!({"skill":{"type":1,"id":charge},"press":press,"w":1.5,"loc":{"x":500,"y":600,"z":700}});
+        game.stage(id, vortex);
+        assert!(game.packet("C_PRESS_SKILL", 4, press(true)).is_none());
+        game.wait(50);
+        if !held {
+            assert!(game.packet("C_PRESS_SKILL", 4, press(false)).is_none());
+        }
+        game.end(id, vortex);
+        game.wait(10);
+        let sent = game.skills();
+        assert_eq!(sent.contains(&seen("C_PRESS_SKILL", charge)), held, "{sent:?}");
+    }
+    assert!(game.command("mm priest debug").ends_with("Priest log is off."));
+    let log = fs::read_to_string(log).unwrap();
+    let kinds: std::collections::BTreeSet<_> = log
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap()["kind"].as_str().unwrap().to_owned())
+        .collect();
+    for kind in ["start", "queue", "send", "stage", "end", "input", "energy-lockon", "energy-input"] {
+        assert!(kinds.contains(kind), "{kind}: {kinds:?}");
+    }
+}
+
+#[test]
+fn priest_combo_leaves_other_classes_and_ngsp_off_alone() {
+    let Some(mut game) = Healer::new() else { return; };
+    game.wait(2000);
+    assert!(game.command("mm priest").ends_with("Priest helper is on."));
+    game.command("ngsp off");
+    assert!(game.command("mm priest status").ends_with("It starts working when NGSP is on."));
+    assert!(game.press(FINAL).unwrap().0);
+    game.command("ngsp on");
+    assert!(!game.press(FINAL).unwrap().0);
+    game.wait(5000);
+    packet(&mut game.session, "S_RETURN_TO_LOBBY", 1, json!({}));
+    login(&mut game.session, 10101);
+    assert!(game.command("mm priest status").ends_with("It starts working when you play a Priest."));
+    for skill in [10100, 40100, FINAL, 161110, 350400, 401010, 193010] {
+        assert!(game.press(skill).unwrap().0, "{skill}");
+        game.wait(200);
+        game.sent();
+    }
+}
+
+#[test]
+fn ngsp_records_a_fight_and_saves_it_by_command() {
+    let Some(mut game) = Healer::new() else { return; };
+    game.wait(2000);
+    let logs = game.root.path().join("modules/ngsp_100/logs");
+    assert!(game.command("ngsp save early").contains("Nothing is recorded yet"));
+    assert!(game.command("ngsp debug").contains("Recording started"));
+    game.press(FINAL).unwrap();
+    game.wait(3000);
+    assert!(game.command("ngsp debug").contains("Recording stopped"));
+    assert!(game.command("ngsp save Priest test").ends_with("Saved to modules/ngsp_100/logs/Priest test.txt"));
+    let text = fs::read_to_string(logs.join("Priest test.txt")).unwrap();
+    assert!(text.contains("character template:10107 class:6"), "{text}");
+    assert!(text.contains(&format!("played skill:{FINAL} ")), "{text}");
+    assert!(text.contains(&format!("NO ANSWER from the server in time skill:{FINAL}")), "{text}");
+    // Recording is off again after a restart, and the saved file stays.
+    let mut game = game.restart();
+    game.wait(2000);
+    assert!(game.command("ngsp save later").contains("Nothing is recorded yet"));
+    assert_eq!(fs::read_dir(logs).unwrap().count(), 1);
+}
+
+#[test]
+fn macros_follow_a_character_change_without_the_lobby() {
+    let Some(mut game) = Healer::new() else { return; };
+    for (file, key) in [("Priest", "1"), ("Warrior", "2")] {
+        let path = game.root.path().join(format!("modules/macro-maker/macros/{file}.json"));
+        let macros = json!({"enabled":true,"toggleRepeaterKey":"down","hotkeys":{"q":{"enabled":true,"repeater":false,"onPress":{"action":"keyTap","key":key}}},"skills":{}});
+        fs::write(path, serde_json::to_vec(&macros).unwrap()).unwrap();
+    }
+    packet(&mut game.session, "S_RETURN_TO_LOBBY", 1, json!({}));
+    login(&mut game.session, 10107);
+    let press = |game: &mut Healer| {
+        let input = game.input.latest();
+        input.event("q", true);
+        game.wait(5);
+        input.event("q", false);
+        game.wait(5);
+        game.input.take().iter().map(|event| event["key"].clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(press(&mut game), ["1"]);
+    login(&mut game.session, 10101);
+    assert_eq!(press(&mut game), ["2"]);
+    login(&mut game.session, 10107);
+    assert_eq!(press(&mut game), ["1"]);
 }
 
 /// Lotus Cycle 1.0.8: replays the traces recorded from the pinned original JavaScript

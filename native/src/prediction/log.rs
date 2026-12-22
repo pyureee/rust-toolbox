@@ -35,7 +35,7 @@ pub fn valid_name(name: &str) -> bool {
             && first.len() == 4
             && (b'1'..=b'9').contains(&first.as_bytes()[3]))
 }
-fn time_string(timestamp: u64) -> String {
+pub(crate) fn time_string(timestamp: u64) -> String {
     use chrono::{Datelike, Timelike};
     let Some(time) = i64::try_from(timestamp)
         .ok()
@@ -313,34 +313,7 @@ impl Log {
                             return None;
                         }
                     }
-                    let Some(values) = selected_debug_values(fields, &spec) else {
-                        return None;
-                    };
-                    let values = format_values(&Value::Array(values));
-                    let values = values.as_array().unwrap();
-                    let origin = if fake { "F" } else { "R" };
-                    let direction = if category.starts_with('C') {
-                        format!("{origin}->")
-                    } else {
-                        format!("<-{origin}")
-                    };
-                    let fields = spec["fields"].as_array().unwrap();
-                    let message = format!(
-                        "{direction} {}",
-                        values
-                            .iter()
-                            .enumerate()
-                            .map(|(index, value)| {
-                                let key = fields[index].as_str().unwrap();
-                                format!(
-                                    "{}:{}",
-                                    spec["fieldRename"][key].as_str().unwrap_or(key),
-                                    text(value)
-                                )
-                            })
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                    );
+                    let message = packet_line(&category, &spec, fields, fake)?;
                     {
                         let mut last = cached.lock().unwrap();
                         let generation = log.generation.load(Ordering::Relaxed);
@@ -365,6 +338,33 @@ impl Log {
         host.kernel.commands.remove("save");
         host.kernel.commands.remove("debug");
     }
+}
+/// One packet as a line of the log, or nothing when the list leaves it out.
+pub(crate) fn packet_line(
+    name: &str,
+    spec: &Value,
+    fields: &std::collections::BTreeMap<toolbox_core::Name, F>,
+    fake: bool,
+) -> Option<String> {
+    let values = format_values(&Value::Array(selected_debug_values(fields, spec)?));
+    let origin = if fake { "F" } else { "R" };
+    let direction = if name.starts_with('C') {
+        format!("{origin}->")
+    } else {
+        format!("<-{origin}")
+    };
+    let line = spec["fields"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .zip(values.as_array()?)
+        .map(|(key, value)| {
+            let label = spec["fieldRename"][key].as_str().unwrap_or(key);
+            format!("{label}:{}", text(value))
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some(format!("{direction} {line}"))
 }
 fn selected_debug_values(
     fields: &std::collections::BTreeMap<toolbox_core::Name, F>,

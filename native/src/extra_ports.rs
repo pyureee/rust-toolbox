@@ -35,7 +35,7 @@ pub(crate) fn install(
         );
     }
     if id == "ngsp_100" {
-        return crate::ngsp::install(runtime, owner, dispatch, chat, _clock, services);
+        return crate::ngsp::install(root, runtime, owner, dispatch, chat, _clock, services);
     }
     if id == "lotus-cycle" {
         return crate::lotus_cycle::install(root, runtime, owner, dispatch, chat, _clock, services);

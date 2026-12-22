@@ -1,5 +1,6 @@
 pub mod definition;
 mod engine;
+pub(crate) use engine::priest::is_replay as priest_replay;
 pub(crate) mod skill_keys;
 pub mod entry;
 pub mod retired;
@@ -55,6 +56,28 @@ pub(crate) fn install(
         state.stop(true);
         Ok(())
     })?;
+    // Changing the character without the lobby is one login after another, which
+    // GameState (-9999) doesn't report. The new class is known since -10000.
+    let state = engine.clone();
+    let game = services.game.clone();
+    runtime.hook_event(
+        owner,
+        dispatch,
+        "S_LOGIN",
+        HookOptions {
+            order: -9999.5,
+            ..Default::default()
+        },
+        move |_, _| {
+            if game.snapshot().state == crate::game::State::Ingame {
+                state.stop(true);
+                if let Err(error) = state.load(None) {
+                    state.error(error);
+                }
+            }
+            None
+        },
+    )?;
     if combat {
         for (name, enabled) in [
             ("game.me.enter_combat", true),
@@ -74,6 +97,7 @@ pub(crate) fn install(
         state.command(dispatch, args)?;
         Ok(Value::Null)
     })?;
+    engine.install_priest(runtime, dispatch)?;
     for (name, version) in [
         ("S_ACTION_STAGE", 9),
         ("S_START_COOLTIME_SKILL", 3),

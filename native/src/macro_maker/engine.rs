@@ -19,6 +19,8 @@ use std::{
     },
 };
 use toolbox_core::Dispatch;
+#[path = "priest.rs"]
+pub(crate) mod priest;
 struct State {
     skill_keys: super::skill_keys::Trace,
     file: Option<String>,
@@ -63,6 +65,8 @@ pub(super) struct Engine {
     lancer_blocks_predicted: Arc<AtomicBool>,
     chat_open: Arc<AtomicBool>,
     pub(super) abnormal_debug_flag: AtomicBool,
+    priest: Mutex<priest::Priest>,
+    settings: Arc<crate::settings::Bank>,
 }
 fn num(value: Option<&Value>) -> f64 {
     value.map(crate::js_number::number).unwrap_or(f64::NAN)
@@ -167,12 +171,15 @@ impl Engine {
             lancer_blocks_predicted: services.lancer_blocks_predicted.clone(),
             chat_open: Arc::new(AtomicBool::new(false)),
             abnormal_debug_flag: AtomicBool::new(false),
+            priest: Default::default(),
+            settings: services.settings.clone(),
         })
     }
     fn message(&self, dispatch: &mut Dispatch, message: &str) -> Result<()> {
         self.chat.message(dispatch, Some(&self.prefix), message)
     }
     pub fn stop(&self, reset: bool) {
+        self.priest_stop(reset);
         let (input, timers) = {
             let mut state = self.state.lock().unwrap();
             state.generation = state.generation.wrapping_add(1);
@@ -1032,9 +1039,10 @@ impl Engine {
         )
     }
     pub fn save_state(&self) -> Value {
-        json!({"macroFile":self.state.lock().unwrap().file})
+        json!({"macroFile":self.state.lock().unwrap().file,"blast":self.priest.lock().unwrap().learned})
     }
     pub fn restore_state(&self, value: Value) {
+        self.priest.lock().unwrap().learned = value["blast"].as_u64().map(|id| id as u32);
         self.state.lock().unwrap().pending_restore = value["macroFile"].as_str().map(str::to_owned);
     }
     pub fn after_reload(self: &Arc<Self>, dispatch: &mut Dispatch) -> Result<()> {

@@ -1,5 +1,6 @@
 //! Native NGSP patch-100 prediction for the local player's first animation stage.
 mod data;
+mod log;
 mod npc;
 #[cfg(test)]
 mod tests;
@@ -19,6 +20,7 @@ use data::{Rules, SkillBook};
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
+    path::Path,
     sync::{Arc, Mutex},
 };
 use timing::{matches_effect, Effects};
@@ -99,6 +101,7 @@ struct Ngsp {
     model: Arc<Model>,
     ping: Arc<crate::ping::Ping>,
     settings: Arc<Settings>,
+    log: log::Log,
     session: Mutex<Session>,
     owner: Owner,
     runtime: Runtime,
@@ -115,6 +118,10 @@ fn skill(packet: &Packet) -> Option<SkillId> {
         _ => None,
     }
 }
+
+/// The attack speed each class started with, Warrior to Mystic. The server raised some
+/// of them since, but still plays skills relative to these, so the raise adds speed.
+const CLASS_SPEED: [f64; 8] = [120.0, 100.0, 110.0, 90.0, 110.0, 120.0, 105.0, 105.0];
 
 fn options(order: f64, incoming: bool) -> HookOptions {
     HookOptions {
@@ -272,6 +279,7 @@ impl Ngsp {
         let pending = self.session.lock().unwrap().pending.take();
         if let Some(pending) = pending {
             self.runtime.clone().cancel_timer(pending.timer);
+            self.note(|| format!("stopped skill:{}", pending.visual.skill.id));
             pending.visual.end(dispatch, reason)?;
         }
         Ok(())
@@ -326,9 +334,14 @@ impl Ngsp {
             && equivalent_stage(&pending.stage, packet)
         {
             session.confirmed = Some((id, pending.visual.id));
+            self.note(|| format!("matched skill:{}", pending.visual.skill.id));
             return Ok(P::Silenced);
         }
         drop(session);
+        self.note(|| {
+            let differences = log::differences(&pending.stage, packet);
+            format!("RESTARTED skill:{} {differences}", pending.visual.skill.id)
+        });
         pending.visual.end(dispatch, 6)?;
         Ok(P::Pass)
     }
@@ -430,7 +443,7 @@ impl Ngsp {
         }
         let attack_speed = self.library.player_number("attackSpeed");
         let bonus = self.library.player_number("attackSpeedBonus");
-        let divider = if book.job >= 8 { 100.0 } else { attack_speed };
+        let divider = CLASS_SPEED.get(book.job as usize).copied().unwrap_or(100.0);
         let aspd = (attack_speed + bonus) / divider;
         let Some(motion) = effects.motion(name, book.job, input.id / 10000, aspd, &rule) else {
             return Ok(None);
@@ -476,6 +489,7 @@ impl Ngsp {
             || self.model.me.in_battleground()
             || self.model.me.in_civil_unrest()
         {
+            self.note(|| format!("not played skill:{} (NGSP is off or it cannot be played now)", input.id));
             return Ok(());
         }
         let (Some(F::Vec3(location)), Some(F::Angle(heading))) =
@@ -491,9 +505,11 @@ impl Ngsp {
                 .get(&input.id)
                 .is_some_and(|end| *end > (self.clock)())
         {
+            self.note(|| format!("not played skill:{} (another skill or its cooldown is running)", input.id));
             return Ok(());
         }
         let Some(mut stage) = self.motion_fields(name, &mut session, input)? else {
+            self.note(|| format!("not played skill:{} (left to the server)", input.id));
             return Ok(());
         };
         let visual = Visual {
@@ -518,10 +534,20 @@ impl Ngsp {
             .unwrap()
             .extend(visual.fields().as_object().unwrap().clone());
 
+        let wait = self.timeout();
+        self.note(|| {
+            format!(
+                "played skill:{} speed:{} attackSpeed:{} attackSpeedBonus:{} wait:{wait}",
+                input.id,
+                stage["speed"],
+                self.library.player_number("attackSpeed"),
+                self.library.player_number("attackSpeedBonus"),
+            )
+        });
         let actor = Arc::downgrade(self);
         let timer = self.runtime.clone().timer(
             &self.owner,
-            self.timeout(),
+            wait,
             None,
             move |_, dispatch, _| {
                 let Some(actor) = actor.upgrade() else {
@@ -537,6 +563,7 @@ impl Ngsp {
                 }
                 session.pending = None;
                 drop(session);
+                actor.note(|| format!("NO ANSWER from the server in time skill:{}", visual.skill.id));
                 visual.end(dispatch, 6)
             },
         )?;
@@ -558,6 +585,7 @@ impl Ngsp {
 }
 
 pub(crate) fn install(
+    root: &Path,
     runtime: &mut Runtime,
     owner: &Owner,
     dispatch: &mut Dispatch,
@@ -597,6 +625,7 @@ pub(crate) fn install(
         library,
         ping,
         settings,
+        log: log::Log::new(root.join("modules/ngsp_100/logs"))?,
         owner: owner.clone(),
         runtime: runtime.clone(),
         clock,
@@ -671,13 +700,21 @@ impl Ngsp {
             ("C_PRESS_SKILL", 4),
         ] {
             let ngsp = self.clone();
+            let mut options = options(999_999.0, false);
+            if matches!(name, "C_START_SKILL" | "C_PRESS_SKILL") {
+                options.filter.fake = None;
+            }
             runtime.hook_parsed_readonly(
                 owner,
                 dispatch,
                 name,
                 version,
-                options(999_999.0, false),
-                move |dispatch, packet, _, _| {
+                options,
+                move |dispatch, packet, fake, _| {
+                    let replay = |skill: SkillId| crate::macro_maker::priest_replay(name, skill.id);
+                    if fake && !skill(packet).is_some_and(replay) {
+                        return None;
+                    }
                     if let Err(error) = ngsp.predict(name, dispatch, packet) {
                         ngsp.runtime.record_error(format!("NGSP {name}: {error:#}"));
                     }
@@ -774,6 +811,7 @@ impl Ngsp {
             "S_LOGIN",
             options(999_999.0, true),
             move |_, _| {
+                ngsp.note_character();
                 if let Err(error) = ngsp.start_notices(&notices_chat) {
                     ngsp.runtime
                         .record_error(format!("NGSP notifications: {error:#}"));
@@ -861,12 +899,22 @@ impl Ngsp {
                     chat.message(dispatch, Some("NGSP"), &line)?;
                     return Ok(Value::Null);
                 }
+                Some("debug") => {
+                    let line = if ngsp.toggle_log(dispatch)? {
+                        "Recording started. Type ngsp save and a name to save it."
+                    } else {
+                        "Recording stopped. You can still save it with ngsp save and a name."
+                    };
+                    chat.message(dispatch, Some("NGSP"), line)?;
+                    return Ok(Value::Null);
+                }
+                Some("save") => {
+                    let line = ngsp.save_log(&args[1..].join(" "));
+                    chat.message(dispatch, Some("NGSP"), &line)?;
+                    return Ok(Value::Null);
+                }
                 _ => {
-                    chat.message(
-                        dispatch,
-                        Some("NGSP"),
-                        "Use ngsp on, ngsp off, ngsp status, or ngsp ping.",
-                    )?;
+                    chat.message(dispatch, Some("NGSP"), log::HELP)?;
                     return Ok(Value::Null);
                 }
             };
