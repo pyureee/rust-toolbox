@@ -25,6 +25,8 @@ pub struct Bank {
     reload_requests: Mutex<std::collections::HashMap<String, u64>>,
     reload_seq: AtomicU64,
     wakers: Mutex<Vec<std::sync::Weak<Mutex<Option<crate::transport::Wake>>>>>,
+    /// What Emulator Swapper turned on last.
+    emulator: Mutex<Option<&'static str>>,
 }
 impl Bank {
     pub fn new(root: &Path) -> Arc<Self> {
@@ -42,6 +44,7 @@ impl Bank {
             reload_requests: Mutex::new(std::collections::HashMap::new()),
             reload_seq: AtomicU64::new(0),
             wakers: Mutex::new(Vec::new()),
+            emulator: Mutex::new(None),
         })
     }
     pub(crate) fn track_session(&self, manager: &Arc<crate::ports::Manager>) {
@@ -55,6 +58,13 @@ impl Bank {
         let sessions: Vec<_> = self.sessions.lock().unwrap().iter()
             .filter_map(std::sync::Weak::upgrade).collect();
         (!sessions.is_empty()).then(|| sessions.iter().flat_map(|m| m.active()).collect())
+    }
+    pub(crate) fn emulator(&self) -> Option<&'static str> {
+        *self.emulator.lock().unwrap()
+    }
+    /// Returns whether it was another one before.
+    pub(crate) fn set_emulator(&self, id: &'static str) -> bool {
+        self.emulator.lock().unwrap().replace(id) != Some(id)
     }
     pub fn get(&self, id: &str) -> Result<Arc<Settings>> {
         let mut stores = self.stores.lock().unwrap();
@@ -297,6 +307,7 @@ impl Settings {
             "salt-remover" => (None, json!({"enabled":true})),
             "achievement-tracker" => (Some(1.0), crate::achievements::defaults()),
             "party-deaths-notifier" => (Some(1.0), crate::party_deaths::defaults()),
+            crate::emulator_swapper::ID => (None, crate::emulator_swapper::defaults()),
             "broker-watcher" => (None, crate::broker_watcher::defaults()),
             _ => anyhow::bail!("No native settings schema for {id}"),
         };

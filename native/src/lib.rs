@@ -20,6 +20,7 @@ pub mod const_data;
 pub mod desktop;
 pub mod disk_space;
 mod dynamic_day;
+pub mod emulator_swapper;
 pub mod engine;
 pub mod external;
 mod extra_ports;

@@ -32,6 +32,7 @@ pub fn implemented(id: &str) -> bool {
             | "salt-remover"
             | "achievement-tracker"
             | "party-deaths-notifier"
+            | "emulator-swapper"
             | "tera-swear-words"
             | "tera-game-state"
             | "anti-bodyblock"
@@ -364,7 +365,6 @@ impl Manager {
         &self,
         action: &str,
         name: &str,
-        _mode: &str,
         dispatch: &mut Dispatch,
     ) -> Result<bool> {
         match action {
@@ -476,7 +476,7 @@ impl Manager {
                 changed
             };
             for id in pending {
-                match self.control("reload", &id, "", dispatch) {
+                match self.control("reload", &id, dispatch) {
                     Ok(true) | Ok(false) => {}
                     Err(error) => {
                         let message = format!("[mods] Reload failed for {id}: {error:#}");
@@ -492,7 +492,7 @@ impl Manager {
             let macro_rev = self.services.settings.mod_config_revision("macro-maker");
             if self.macro_config_seen.load(Ordering::Acquire) != macro_rev {
                 self.macro_config_seen.store(macro_rev, Ordering::Release);
-                if let Err(error) = self.control("reload", "macro-maker", "", dispatch) {
+                if let Err(error) = self.control("reload", "macro-maker", dispatch) {
                     let message = format!("Macro Maker settings reload failed: {error:#}");
                     self.chat.log(&message);
                     self.runtime.record_error(message);

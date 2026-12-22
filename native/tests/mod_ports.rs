@@ -4127,3 +4127,302 @@ fn party_deaths_settings_keep_what_someone_chose() {
     fs::write(&file, r#"{"enabled":true}"#).unwrap();
     assert_eq!(load(), json!({"enabled":true,"classBasedBeams":true,"beamsStyle":shipped["data"]["beamsStyle"]}));
 }
+
+const SWAPPER: &str = toolbox_native::emulator_swapper::ID;
+use toolbox_native::emulator_swapper::{NGSP, PING_REMOVER};
+
+/// Games that share one Toolbox, with the real skill tables of Ping Remover.
+struct EmulatorGames {
+    root: tempfile::TempDir,
+    source: std::path::PathBuf,
+    bank: Arc<toolbox_native::settings::Bank>,
+    broker: Arc<toolbox_native::query::Broker>,
+    asked: Arc<std::sync::Mutex<Vec<Value>>>,
+    time: Arc<AtomicU64>,
+    camera: Arc<CameraStore>,
+    /// The emulator that is on in the mod list.
+    listed: &'static str,
+}
+impl EmulatorGames {
+    /// `swapper` holds its settings, if it is installed.
+    fn new(listed: &'static str, swapper: Option<Value>) -> Option<Self> {
+        let source = toolbox_native::test_env::reference_dir()?;
+        let installed = toolbox_native::test_env::release_path("modules/ping-remover-legacy")?;
+        let root = tempfile::tempdir().unwrap();
+        fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
+            fs::create_dir_all(to).unwrap();
+            for entry in fs::read_dir(from).unwrap().map(Result::unwrap) {
+                let to = to.join(entry.file_name());
+                if entry.file_type().unwrap().is_dir() {
+                    copy_tree(&entry.path(), &to);
+                } else {
+                    fs::copy(entry.path(), &to).unwrap();
+                }
+            }
+        }
+        copy_tree(&installed.join("skills"), &root.path().join("modules/ping-remover-legacy/skills"));
+        fs::copy(installed.join("skills.json"), root.path().join("modules/ping-remover-legacy/skills.json")).unwrap();
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sent = asked.clone();
+        let broker = toolbox_native::query::Broker::new(
+            Arc::new(move |_, _, payload| {
+                sent.lock().unwrap().push(payload);
+                Ok(())
+            }),
+            Arc::new(|| 0),
+        );
+        let games = Self {
+            source,
+            bank: toolbox_native::settings::Bank::new(root.path()),
+            camera: CameraStore::load(&root.path().join("camera-control.json")).unwrap(),
+            root,
+            broker,
+            asked,
+            time: Arc::new(AtomicU64::new(0)),
+            listed,
+        };
+        games.write("command", command_settings());
+        games.write("ping", json!({"useCustomPing":false,"useExternalPing":false,"pingHistoryMax":20}));
+        // The one that is off in My Mods has its own switch off as well.
+        let release = |id: &str| -> Value {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../release/modules").join(id).join("config.json");
+            serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+        };
+        for id in [PING_REMOVER, NGSP] {
+            let mut settings = release(id);
+            settings["enabled"] = json!(id == listed);
+            games.write(id, settings);
+        }
+        if let Some(settings) = swapper {
+            games.write(SWAPPER, settings);
+        }
+        Some(games)
+    }
+    fn file(&self, id: &str) -> std::path::PathBuf {
+        self.root.path().join("modules").join(id).join("config.json")
+    }
+    fn write(&self, id: &str, value: Value) {
+        fs::create_dir_all(self.file(id).parent().unwrap()).unwrap();
+        fs::write(self.file(id), serde_json::to_vec(&value).unwrap()).unwrap();
+    }
+    fn saved(&self, id: &str) -> Value {
+        serde_json::from_slice(&fs::read(self.file(id)).unwrap()).unwrap()
+    }
+    fn answer(&self) -> bool {
+        let pending = std::mem::take(&mut *self.asked.lock().unwrap());
+        let any = !pending.is_empty();
+        for payload in pending {
+            let users = json!([
+                {"attributes":{"id":10101,"class":"warrior","race":"human","gender":"male"}},
+                {"attributes":{"id":10102,"class":"lancer","race":"human","gender":"male"}},
+                {"attributes":{"id":10106,"class":"archer","race":"human","gender":"male"}}
+            ]);
+            let query = payload["query"].as_str().unwrap_or("");
+            let data = if query == "/UserData/" {
+                json!([{"children":users}])
+            } else if query.starts_with("/UserData") {
+                users
+            } else if query == "/WorldData/SkillConfig/" {
+                json!([{"children":[]}])
+            } else {
+                json!([])
+            };
+            self.broker.receive(1, json!({"id":payload["id"],"success":true,"data":data})).unwrap();
+        }
+        any
+    }
+    fn open(&self, modules: &[&str]) -> ModSession {
+        let data = toolbox_native::client_data::ClientData::start(1, 100, self.broker.clone()).unwrap();
+        while self.answer() {
+            data.poll().unwrap();
+        }
+        let mut modules: Vec<_> = modules.iter().copied().map(module).collect();
+        for module in &mut modules {
+            if [PING_REMOVER, NGSP].contains(&module.id.as_str()) {
+                module.enabled = module.id == self.listed;
+            }
+            if [PING_REMOVER, NGSP, SWAPPER].contains(&module.id.as_str()) {
+                module.dependencies = ["library", "ping", "tera-game-state"].map(str::to_owned).into();
+            }
+        }
+        let elapsed = self.time.clone();
+        let wall = self.time.clone();
+        let mut game = ModSession::with_clock_services(
+            self.root.path(),
+            &profile(modules),
+            connection(&self.source),
+            self.camera.clone(),
+            Arc::new(|_| Ok(())),
+            "eme",
+            "live",
+            Arc::new(move || elapsed.load(Ordering::Acquire)),
+            Arc::new(move || 1700000000000 + wall.load(Ordering::Acquire)),
+            toolbox_native::session::ClientServices {
+                input: Some(Arc::new(support::InputRecorder::default())),
+                ..client_services(self.broker.clone(), data, self.bank.clone())
+            },
+        )
+        .unwrap();
+        self.settle(&mut game);
+        game
+    }
+    fn settle(&self, game: &mut ModSession) {
+        for _ in 0..32 {
+            self.answer();
+            game.tick().unwrap();
+        }
+        assert!(game.runtime_errors().is_empty(), "{:?}", game.runtime_errors());
+        let errors = &game.connection().dispatch.hook_errors;
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+    /// Logs in. The game sends all of this in one go, with no pause for the mods in between.
+    fn login(&self, game: &mut ModSession, class: u32) {
+        let id = u64::from(class) + 1000;
+        let template = 10101 + class;
+        let dispatch = &mut game.connection().dispatch;
+        dispatch.emitted_packets.clear();
+        for (name, version, value) in [
+            ("S_LOGIN", 14, json!({"gameId":id,"templateId":template,"level":70,"name":"Someone","alive":true})),
+            ("S_SKILL_LIST", 2, json!({"skills":[{"id":10100,"active":true},{"id":60100,"active":true},{"id":32061,"active":false}]})),
+            ("S_ITEMLIST", 4, json!({"gameId":id,"container":14,"pocket":0,"numPockets":1,"size":40,"first":true,"more":false,"lastInBatch":true,"items":[{"slot":1,"id":88001}]})),
+            ("S_PLAYER_STAT_UPDATE", 14, json!({"hp":100000,"maxHp":100000,"mp":5000,"maxMp":5000,"stamina":1500,"attackSpeed":120,"attackSpeedBonus":30,"alive":true})),
+            ("S_LOAD_TOPO", 3, json!({"zone":2000,"loc":{"x":500,"y":600,"z":700}})),
+            ("S_SPAWN_ME", 3, json!({"gameId":id,"alive":true,"loc":{"x":500,"y":600,"z":700}})),
+            ("S_USER_STATUS", 3, json!({"gameId":id,"status":1})),
+        ] {
+            let fields = toolbox_native::packet::event(dispatch, name, version, &value).unwrap();
+            let raw = dispatch.write_packet_bytes(name, Some(version), &fields).unwrap();
+            assert!(dispatch.handle(raw, true, false).unwrap().is_some(), "{name} reaches the game");
+            if name == "S_LOGIN" {
+                assert!(dispatch.emitted_packets.is_empty(), "Swapping sends the game nothing");
+            }
+        }
+        self.settle(game);
+    }
+    fn lobby(&self, game: &mut ModSession) {
+        packet(game, "S_RETURN_TO_LOBBY", 1, json!({}));
+    }
+    /// Uses a skill and returns every packet the mods made for it.
+    fn cast(&self, game: &mut ModSession, skill: u32) -> Vec<(bool, u16, String)> {
+        self.time.fetch_add(5000, Ordering::AcqRel);
+        self.settle(game);
+        game.connection().dispatch.emitted_packets.clear();
+        packet(game, "C_START_SKILL", 7, json!({"skill":{"type":1,"id":skill},"loc":{"x":500,"y":600,"z":700},"dest":{"x":0,"y":0,"z":0},"w":0,"unk":true}));
+        let mut made = Vec::new();
+        for _ in 0..60 {
+            self.time.fetch_add(25, Ordering::AcqRel);
+            game.tick().unwrap();
+            let emitted = std::mem::take(&mut game.connection().dispatch.emitted_packets);
+            made.extend(emitted.iter().map(|packet| (packet.outgoing, packet.opcode, hex(&packet.data))));
+        }
+        assert!(game.runtime_errors().is_empty(), "{:?}", game.runtime_errors());
+        made
+    }
+    fn on(game: &ModSession) -> Vec<String> {
+        game.active_modules().into_iter().filter(|id| [PING_REMOVER, NGSP].contains(&id.as_str())).collect()
+    }
+}
+const EMULATORS: [&str; 8] =
+    ["command", "library", "tera-game-state", "ping", "ngsp_100", "ping-remover-legacy", "emulator-swapper", "afker"];
+
+#[test]
+fn a_swapped_in_emulator_works_like_one_that_was_on_from_the_start() {
+    for (emulator, before) in [(NGSP, PING_REMOVER), (PING_REMOVER, NGSP)] {
+        let Some(plain) = EmulatorGames::new(emulator, None) else { return };
+        let mut alone = plain.open(&["command", "library", "tera-game-state", "ping", emulator, "afker"]);
+        let picks = json!({"enabled":true,"classes":{"warrior":emulator,"lancer":before}});
+        let swapping = EmulatorGames::new(before, Some(picks)).unwrap();
+        let mut swapped = swapping.open(&EMULATORS);
+        assert_eq!(EmulatorGames::on(&swapped), [before], "Nothing is swapped before a login");
+        plain.login(&mut alone, 0);
+        swapping.login(&mut swapped, 0);
+        assert_eq!(EmulatorGames::on(&swapped), [emulator]);
+        // Its own switch was off. It is saved as on, and the rest of its settings stay.
+        assert_eq!(swapping.saved(emulator), plain.saved(emulator));
+        for skill in [10100, 60100] {
+            let expected = plain.cast(&mut alone, skill);
+            assert!(skill != 10100 || !expected.is_empty(), "{emulator} plays {skill} before the server answers");
+            assert_eq!(swapping.cast(&mut swapped, skill), expected, "{emulator} {skill}");
+        }
+        // Back on this character after another one that used the other emulator.
+        for class in [1, 0] {
+            plain.lobby(&mut alone);
+            swapping.lobby(&mut swapped);
+            plain.login(&mut alone, class);
+            swapping.login(&mut swapped, class);
+        }
+        assert_eq!(EmulatorGames::on(&swapped), [emulator]);
+        // Only the number of the action differs: a swap starts counting again.
+        let cast = |games: &EmulatorGames, game: &mut ModSession| {
+            let made = games.cast(game, 10100);
+            made.into_iter()
+                .map(|(sent, code, data)| (sent, code, data.replace("02000000", "01000000")))
+                .collect::<Vec<_>>()
+        };
+        let expected = cast(&plain, &mut alone);
+        assert!(!expected.is_empty());
+        assert_eq!(cast(&swapping, &mut swapped), expected, "{emulator}");
+    }
+}
+
+#[test]
+fn the_emulator_follows_the_class_of_each_login() {
+    let picks = json!({"enabled":true,"classes":{"warrior":NGSP,"lancer":PING_REMOVER}});
+    let Some(games) = EmulatorGames::new(PING_REMOVER, Some(picks)) else { return };
+    let mut game = games.open(&EMULATORS);
+    // Archer was never set, so it uses Ping Remover. The same class again changes nothing.
+    for (class, emulator) in [(0, NGSP), (0, NGSP), (5, PING_REMOVER), (0, NGSP), (1, PING_REMOVER), (0, NGSP)] {
+        games.login(&mut game, class);
+        assert_eq!(EmulatorGames::on(&game), [emulator], "class {class}");
+        assert!(game.active_modules().contains(&"afker".to_owned()), "Other mods stay on");
+        if class == 0 {
+            assert!(!games.cast(&mut game, 10100).is_empty());
+        }
+        games.lobby(&mut game);
+        assert_eq!(EmulatorGames::on(&game), [emulator], "Character selection changes nothing");
+    }
+    // A second game has its own emulator, and starts with the one that was used last.
+    let mut second = games.open(&EMULATORS);
+    assert_eq!(EmulatorGames::on(&second), [NGSP]);
+    games.login(&mut second, 1);
+    games.login(&mut game, 0);
+    assert_eq!((EmulatorGames::on(&game), EmulatorGames::on(&second)), (vec![NGSP.into()], vec![PING_REMOVER.into()]));
+    assert!(!games.cast(&mut game, 10100).is_empty());
+
+    // The page changes the next login, not the character that is playing.
+    let settings = games.bank.get(SWAPPER).unwrap();
+    settings.change("classes", json!({"warrior":PING_REMOVER}), true).unwrap();
+    games.settle(&mut game);
+    assert_eq!(EmulatorGames::on(&game), [NGSP]);
+    games.lobby(&mut game);
+    games.login(&mut game, 0);
+    assert_eq!(EmulatorGames::on(&game), [PING_REMOVER]);
+    // Off, it leaves the emulators alone.
+    settings.change("classes", json!({"warrior":NGSP}), true).unwrap();
+    settings.change("enabled", json!(false), true).unwrap();
+    games.lobby(&mut game);
+    games.login(&mut game, 0);
+    assert_eq!(EmulatorGames::on(&game), [PING_REMOVER]);
+    settings.change("enabled", json!(true), true).unwrap();
+    // Turned off in chat, the emulator is on again at the next login.
+    game.execute("pr off").unwrap();
+    games.settle(&mut game);
+    settings.change("classes", json!({}), true).unwrap();
+    games.lobby(&mut game);
+    games.login(&mut game, 0);
+    assert!(!games.cast(&mut game, 10100).is_empty());
+}
+
+#[test]
+fn a_missing_emulator_leaves_the_other_one_on() {
+    let picks = json!({"enabled":true,"classes":{"warrior":NGSP}});
+    let Some(games) = EmulatorGames::new(PING_REMOVER, Some(picks)) else { return };
+    let mut game = games.open(&["command", "library", "tera-game-state", "ping", "ping-remover-legacy", "emulator-swapper"]);
+    let dispatch = &mut game.connection().dispatch;
+    let login = json!({"gameId":1000,"templateId":10101,"level":70,"name":"Someone","alive":true});
+    let fields = toolbox_native::packet::event(dispatch, "S_LOGIN", 14, &login).unwrap();
+    let raw = dispatch.write_packet_bytes("S_LOGIN", Some(14), &fields).unwrap();
+    assert!(dispatch.handle(raw, true, false).unwrap().is_some());
+    assert_eq!(EmulatorGames::on(&game), [PING_REMOVER]);
+    assert!(game.runtime_errors()[0].starts_with("[Emulator Swapper] Could not swap the emulator for this warrior"), "{:?}", game.runtime_errors());
+}

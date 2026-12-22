@@ -368,7 +368,11 @@ pub struct Dispatch {
     integrity: Option<PacketIntegrity>,
     dispatch_depth: usize,
     packet_epoch: u64,
+    first: Option<(u16, First)>,
 }
+
+/// See [`Dispatch::set_first`].
+pub type First = Arc<dyn Fn(&mut Dispatch, &[u8]) + Send + Sync>;
 
 static GLOBAL_PACKET_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
@@ -485,6 +489,7 @@ impl Dispatch {
                 .then(|| PacketIntegrity::new(None)),
             dispatch_depth: 0,
             packet_epoch: 0,
+            first: None,
         }
     }
 
@@ -1020,7 +1025,21 @@ impl Dispatch {
         }
     }
 
+    /// Runs `callback` each time the server sends this packet, before any hook sees it. Hooks
+    /// added or removed there count for this packet already. There can be one at a time.
+    pub fn set_first(&mut self, name: &str, callback: First) -> Result<()> {
+        let code = self
+            .opcode_for_name(name)
+            .ok_or_else(|| anyhow!("Unmapped message {name}"))?;
+        self.first = Some((code, callback));
+        Ok(())
+    }
+    pub fn clear_first(&mut self) {
+        self.first = None;
+    }
+
     pub fn reset(&mut self) {
+        self.clear_first();
         self.global_hooks.clear();
         self.code_hooks.clear();
         self.hook_presence.0.fill(0);
@@ -1126,6 +1145,13 @@ impl Dispatch {
                     self.integrity = Some(PacketIntegrity::new(Some(*seed)))
                 }
                 _ => {}
+            }
+        }
+
+        if incoming && !fake {
+            if let Some((_, callback)) = self.first.as_ref().filter(|(first, _)| *first == code) {
+                let callback = Arc::clone(callback);
+                callback(self, &data);
             }
         }
 

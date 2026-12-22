@@ -1063,6 +1063,7 @@ mod nostrum;
 #[cfg(all(test, feature = "ui-verify"))]
 mod page_test;
 mod scrollbar;
+mod swapper;
 mod translate;
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1281,6 +1282,7 @@ impl Render for SettingsWindow {
                 "ngsp_100" => "Shows your skills right away instead of waiting for the server, so the game feels smoother with a high ping.",
                 "translate-chat" => "Translates chat while you play, using Google Translate. The messages are sent to Google for this.",
                 "achievement-tracker" => "Tells you each time you get closer to finishing an achievement.",
+                "emulator-swapper" => "Turns on Ping Remover or NGSP for you, depending on the class you log in to.",
                 "camera-control" => "Changes show in game right away. Your settings stay on, even after you die or change area.",
                 id if Controller::mod_settings_apply_on_game_start(id) => {
                     "Changes save automatically. They apply the next time TERA starts, once every TERA client is closed."
@@ -1303,6 +1305,10 @@ impl Render for SettingsWindow {
             "ngsp_100" => Some(self.ngsp_section(on, by_chat, loaded("ping-remover-legacy"), cx)),
             "translate-chat" => Some(self.translate_section(on, cx)),
             "achievement-tracker" => Some(self.achievements_section(on, cx)),
+            "emulator-swapper" => {
+                let installed = |id: &str| modules.iter().any(|module| module.id == id);
+                Some(self.swapper_section(on, installed, cx))
+            }
             "camera-control" => Some(self.camera_section(cx)),
             _ => None,
         };

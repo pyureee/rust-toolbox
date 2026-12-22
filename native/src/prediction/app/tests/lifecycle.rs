@@ -1255,7 +1255,7 @@ fn reload_and_unload_load_while_logged_in_hydrates_tables_and_preserves_state() 
     assert_predicts(&runtime, &mut dispatch, &time, 25, "initial login");
 
     // 2. Direct reload while logged in (no new S_LOGIN): tables hydrate, state survives, tick fires.
-    assert!(manager.control("reload", "ping-remover-legacy", "", &mut dispatch).unwrap());
+    assert!(manager.control("reload", "ping-remover-legacy", &mut dispatch).unwrap());
     let (core_after, effects_after) = {
         let cache = pr_cache.lock().unwrap();
         (cache.core.clone().unwrap(), cache.effects.clone().unwrap())
@@ -1282,7 +1282,7 @@ fn reload_and_unload_load_while_logged_in_hydrates_tables_and_preserves_state() 
     assert_predicts(&runtime, &mut dispatch, &time, 650, "after unload+load");
 
     // 4. Transitive reload of library -> ping -> ping-remover-legacy while logged in.
-    assert!(manager.control("reload", "library", "", &mut dispatch).unwrap());
+    assert!(manager.control("reload", "library", &mut dispatch).unwrap());
     assert_predicts(&runtime, &mut dispatch, &time, 675, "after transitive library reload");
 
     // 5. Switching character while PR is unloaded must not carry over old character's state.

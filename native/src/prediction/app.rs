@@ -1402,6 +1402,12 @@ impl Default for SessionCache {
         }
     }
 }
+impl SessionCache {
+    /// Keeps the game's data and drops what belongs to a character.
+    pub(crate) fn forget_character(&mut self) {
+        *self = Self { records: self.records.take(), ..Default::default() };
+    }
+}
 pub struct Graph {
     pub emulator: Arc<Emulator>,
     movement: Arc<super::movement::Movement>,

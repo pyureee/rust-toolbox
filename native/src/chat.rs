@@ -15,7 +15,7 @@ use std::{
     },
 };
 use toolbox_core::{Dispatch, FieldValue, HookFilter, HookOptions, ParsedHookOutcome};
-pub type Control = Arc<dyn Fn(&str, &str, &str, &mut Dispatch) -> Result<bool> + Send + Sync>;
+pub type Control = Arc<dyn Fn(&str, &str, &mut Dispatch) -> Result<bool> + Send + Sync>;
 struct State {
     loaded: bool,
     queue: Option<Vec<(Option<String>, String)>>,
@@ -310,6 +310,11 @@ impl Chat {
         })?;
         Ok(chat)
     }
+    /// Loads, unloads or reloads a mod of this connection.
+    pub(crate) fn control(&self, action: &str, name: &str, dispatch: &mut Dispatch) -> Result<bool> {
+        let control = self.control.lock().unwrap().clone();
+        control.map_or(Ok(false), |control| control(action, name, dispatch))
+    }
     pub fn set_control(&self, control: Control) {
         *self.control.lock().unwrap() = Some(control);
     }
@@ -490,19 +495,12 @@ impl Chat {
                     return self.message(dispatch, None, "No module name specified!");
                 };
                 let mode = args.get(2).map(String::as_str).unwrap_or("0");
-                let control = self.control.lock().unwrap().clone();
-                let success = match control {
-                    Some(control) => match control(&sub, name, mode, dispatch) {
-                        Ok(ok) => ok,
-                        Err(error) => {
-                            self.log(&format!(
-                                "Error running toolbox {sub} for \"{name}\": {error:#}"
-                            ));
-                            false
-                        }
-                    },
-                    None => false,
-                };
+                let success = self.control(&sub, name, dispatch).unwrap_or_else(|error| {
+                    self.log(&format!(
+                        "Error running toolbox {sub} for \"{name}\": {error:#}"
+                    ));
+                    false
+                });
                 if sub == "reload" {
                     if success {
                         format!("Reloaded \"{name}\"!")

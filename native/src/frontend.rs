@@ -762,7 +762,28 @@ impl Controller {
             .context("Start the native engine before using Packet Logger")?
             .control(json!({"command":"logger","session":session,"action":action,"args":args}))
     }
+    /// Emulator Swapper turns one emulator on and the other off while a game runs. This saves
+    /// it in the mod list, so My Mods and the next start show the same.
+    pub fn sync_emulator(&mut self) {
+        let emulator = self.engine.as_ref().and_then(|engine| engine.settings.emulator());
+        let on = |module: &Module| crate::emulator_swapper::is_on(module, emulator);
+        if self.profile.modules.iter().all(|module| module.enabled == on(module)) {
+            return;
+        }
+        let mut profile = self.profile.clone();
+        for module in &mut profile.modules {
+            module.enabled = on(module);
+        }
+        if let Err(error) = crate::desktop::write_json(&self.root.join("profile.json"), &profile) {
+            self.note("ERR", format!("[mods] Saving which emulator is on: {error:#}"));
+        }
+        self.replace_profile(profile);
+        self.last_change = None;
+        self.refresh_startup_blocker();
+        self.touch();
+    }
     pub fn stop(&mut self) -> Result<()> {
+        self.sync_emulator();
         if let Some(mut engine) = self.engine.take() {
             engine.stop();
             drop(engine);
@@ -1152,7 +1173,7 @@ impl Controller {
         Ok(())
     }
 
-    fn read_separate_mod_config(path: &Path) -> Result<Value> {
+    pub(crate) fn read_separate_mod_config(path: &Path) -> Result<Value> {
         let raw = std::fs::read_to_string(path).context("Reading mod configuration")?;
         let doc: Value = serde_json::from_str(raw.trim_start_matches('\u{feff}'))
             .context("Parsing mod configuration")?;
@@ -1659,6 +1680,67 @@ mod tests {
         assert_eq!(ui.snapshot().logs.len(), 1000);
         ui.clear_logs();
         assert!(ui.snapshot().logs.is_empty());
+    }
+    #[test]
+    fn my_mods_follows_the_emulator_that_was_swapped_in() {
+        use crate::emulator_swapper::{ID, NGSP, PING_REMOVER};
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("native");
+        crate::profile::init_demo(&root).unwrap();
+        let mut profile = Profile::load(&root).unwrap();
+        for (id, enabled) in [(PING_REMOVER, true), (NGSP, false), (ID, true)] {
+            profile.modules.push(Module {
+                id: id.into(), enabled, implementation: "native-fixture".into(),
+                source_hash: String::new(), settings_hash: String::new(),
+                dependencies: vec![], conflicts: vec![], reason: String::new(),
+                command_prefix: id.into(), reloadable: true,
+            });
+        }
+        let conflicts = |id: &str| if id == NGSP { vec![PING_REMOVER.to_owned()] } else { vec![] };
+        for module in &mut profile.modules {
+            module.conflicts = conflicts(&module.id);
+        }
+        crate::desktop::write_json(&root.join("profile.json"), &profile).unwrap();
+        let before = profile.modules.clone();
+        // The mod list on screen, and the one that is saved.
+        let on = |ui: &Controller| {
+            let shown = ui.snapshot().modules.iter().filter(|module| module.enabled).map(|module| module.id.clone()).collect::<Vec<_>>();
+            let saved = Profile::load(&root).unwrap().modules;
+            assert_eq!(saved[..], ui.snapshot().modules[..]);
+            shown.into_iter().filter(|id| [PING_REMOVER, NGSP].contains(&id.as_str())).collect::<Vec<_>>()
+        };
+        let mut ui = Controller::open(&root).unwrap();
+        ui.sync_emulator();
+        ui.start().unwrap();
+        ui.sync_emulator();
+        assert_eq!(on(&ui), [PING_REMOVER], "Nothing was swapped yet");
+        let swap = |ui: &Controller, emulator| ui.engine.as_ref().unwrap().settings.set_emulator(emulator);
+        for emulator in [NGSP, PING_REMOVER, NGSP] {
+            assert!(swap(&ui, emulator));
+            let (_, mut seen) = ui.snapshot_with_token();
+            ui.sync_emulator();
+            assert!(ui.poll_snapshot(&mut seen).is_some(), "The window is told about it");
+            assert_eq!(on(&ui), [emulator]);
+            let file = root.join("profile.json");
+            std::fs::remove_file(&file).unwrap();
+            ui.sync_emulator();
+            assert!(!file.exists(), "It is saved once for each swap");
+            crate::desktop::write_json(&file, &ui.profile).unwrap();
+        }
+        // A swap right before Stop is kept as well, and Toolbox can start with it.
+        assert!(swap(&ui, PING_REMOVER));
+        ui.stop().unwrap();
+        assert_eq!(on(&ui), [PING_REMOVER]);
+        assert_eq!(ui.snapshot().modules[..], before[..], "Everything else in the list stays");
+        ui.start().unwrap();
+        assert!(swap(&ui, NGSP));
+        ui.stop().unwrap();
+        drop(ui);
+        let mut ui = Controller::open(&root).unwrap();
+        assert_eq!(on(&ui), [NGSP]);
+        ui.start().unwrap();
+        ui.stop().unwrap();
+        assert_eq!(on(&ui), [NGSP]);
     }
     #[test]
     fn separate_mod_configs_preserve_fields_and_signal_live_updates_while_running() {

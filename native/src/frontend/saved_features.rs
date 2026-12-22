@@ -41,6 +41,7 @@ const IDS: &[&str] = &[
     "salt-remover",
     "achievement-tracker",
     "party-deaths-notifier",
+    "emulator-swapper",
     "tera-guide",
     "translate-chat",
 ];
@@ -58,7 +59,7 @@ fn path(dir: &Path, id: &str) -> std::path::PathBuf {
 pub fn live_switch(id: &str) -> bool {
     matches!(id, "tera-guide" | "afker" | "auto-banker" | "auto-cutscene"
         | "auto-pet" | "auto-vanguard" | "auto-wine" | "true-everful-nostrum" | "justspamf" | "no-more-motes"
-        | "salt-remover" | "achievement-tracker" | "party-deaths-notifier" | "translate-chat")
+        | "salt-remover" | "achievement-tracker" | "party-deaths-notifier" | "emulator-swapper" | "translate-chat")
 }
 pub(super) fn key(id: &str) -> &'static str {
     if id == "auto-cutscene" {
@@ -90,6 +91,9 @@ fn load(file: &Path, id: &str) -> std::io::Result<Vec<u8>> {
         }
         Err(e) if id == crate::party_deaths::ID && e.kind() == std::io::ErrorKind::NotFound => {
             Ok(crate::party_deaths::SETTINGS.into())
+        }
+        Err(e) if id == crate::emulator_swapper::ID && e.kind() == std::io::ErrorKind::NotFound => {
+            Ok(crate::emulator_swapper::SETTINGS.into())
         }
         Err(e) if id == crate::achievements::ID && e.kind() == std::io::ErrorKind::NotFound => {
             Ok(serde_json::to_vec(&crate::achievements::settings_file())?)

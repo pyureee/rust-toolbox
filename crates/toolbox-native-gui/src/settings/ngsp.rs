@@ -47,7 +47,7 @@ impl SettingsWindow {
             cards.insert(0, self.mod_off(if by_chat {
                 "NGSP is off. To turn it on, type \"ngsp on\" in the Toolbox chat channel, or stop Toolbox and use My Mods."
             } else if ping_remover {
-                "NGSP is off. It can't be on together with Ping-Remover. In My Mods, turn Ping-Remover off, then turn NGSP on."
+                "NGSP is off. It can't be on together with Ping-Remover. In My Mods, turn Ping-Remover off, then turn NGSP on. Emulator Swapper can do this for you."
             } else {
                 "NGSP is off. Turn it on in My Mods."
             }));

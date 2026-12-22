@@ -580,7 +580,8 @@ impl Launcher {
                 let (next_token, state, activity_update, settings_request, ping_ms) = cx
                     .background_executor()
                     .spawn(async move {
-                        let controller = controller.lock().unwrap();
+                        let mut controller = controller.lock().unwrap();
+                        controller.sync_emulator();
                         #[cfg(feature = "shinra-preview")]
                         let activity_update = {
                             let seq = controller.discord_presence_seq();
@@ -1284,6 +1285,7 @@ impl Launcher {
                 | "ngsp_100"
                 | "translate-chat"
                 | "achievement-tracker"
+                | "emulator-swapper"
         )
     }
     fn mod_settings(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -1654,6 +1656,7 @@ mod mod_index_tests {
             "ngsp_100",
             "translate-chat",
             "achievement-tracker",
+            "emulator-swapper",
         ] {
             assert!(Launcher::mod_settings_enabled(id), "{id}");
         }

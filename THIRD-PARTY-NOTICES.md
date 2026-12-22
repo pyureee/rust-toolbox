@@ -58,7 +58,7 @@ review and removal on request):
 | `auto-pet` | HSDN / PsykoDev | Unspecified |
 | `auto-pot` | Fukki | Unspecified |
 | `auto-vanguard` | seraphinush / baldera-mods | Unspecified |
-| `auto-wine` | Rust Toolbox contributor | MIT |
+| `auto-wine`, `emulator-swapper` | Rust Toolbox contributor | MIT |
 | `true-everful-nostrum` | Caali | GPL-3.0 (file included) |
 | `battle-notify` | Caali / wuaw | Unspecified |
 | `broker-watcher` | eemj / CEM | Unspecified |

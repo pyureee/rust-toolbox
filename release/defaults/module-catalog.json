@@ -269,6 +269,12 @@
                                   "version":  "",
                                   "settings":  true
                               },
+    "emulator-swapper":  {
+                             "name":  "Emulator Swapper",
+                             "author":  "pyu",
+                             "version":  "",
+                             "settings":  true
+                         },
     "shinra-meter-asura":  {
                                "name":  "Shinra Meter Native Preview",
                                "author":  "Shinra contributors; native port",

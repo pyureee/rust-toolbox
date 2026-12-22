@@ -621,6 +621,24 @@
                         "reloadable":  true
                     },
                     {
+                        "id":  "emulator-swapper",
+                        "enabled":  true,
+                        "implementation":  "native-fixture",
+                        "sourceHash":  "74e1cfa497be3afca13d25858bf3eeca9f76ac5adc5d0198c6443604e01e51e5",
+                        "settingsHash":  "4549f1b49315178a92e7b348b27661b8d1401d32d704387c0a10d3bd7e106aff",
+                        "dependencies":  [
+                                             "library",
+                                             "ping",
+                                             "tera-game-state"
+                                         ],
+                        "conflicts":  [
+
+                                      ],
+                        "reason":  "Made for Rust Toolbox",
+                        "commandPrefix":  "Emulator Swapper",
+                        "reloadable":  true
+                    },
+                    {
                         "id":  "tera-game-state",
                         "enabled":  true,
                         "implementation":  "native-fixture",

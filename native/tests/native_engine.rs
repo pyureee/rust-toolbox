@@ -151,6 +151,48 @@ fn unhook_keeps_the_active_group_snapshot_and_parsed_pass_keeps_original_values(
 }
 
 #[test]
+fn the_first_callback_can_swap_hooks_for_the_packet_that_is_coming_in() {
+    let (_temp, catalog) = catalog();
+    let mut dispatch = dispatch(catalog);
+    let trace = Arc::new(Mutex::new(Vec::new()));
+    let calls = trace.clone();
+    dispatch
+        .hook_event("old", "S_PING", all(), move |_, _| {
+            calls.lock().unwrap().push("old");
+            None
+        })
+        .unwrap();
+    let calls = trace.clone();
+    let first: toolbox_core::dispatch::First = Arc::new(move |dispatch, packet| {
+        assert_eq!(packet, [4, 0, 1, 0]);
+        calls.lock().unwrap().push("first");
+        dispatch.unhook_module("old");
+        dispatch.unhook_module("new");
+        let calls = calls.clone();
+        dispatch
+            .hook_event("new", "S_PING", all(), move |_, _| {
+                calls.lock().unwrap().push("new");
+                None
+            })
+            .unwrap();
+    });
+    assert!(dispatch.set_first("S_NOTHING", first.clone()).is_err());
+    dispatch.set_first("S_PING", first).unwrap();
+    // Only a packet from the server itself counts, not one that a mod made or another one.
+    dispatch.handle(vec![4, 0, 1, 0], true, true).unwrap();
+    dispatch.handle(vec![4, 0, 1, 0], false, false).unwrap();
+    dispatch.handle(vec![8, 0, 3, 0, 7, 0, 0, 0], true, false).unwrap();
+    assert!(!trace.lock().unwrap().contains(&"first"));
+    trace.lock().unwrap().clear();
+    let packet = vec![4, 0, 1, 0];
+    assert_eq!(dispatch.handle(packet.clone(), true, false).unwrap(), Some(packet));
+    assert_eq!(*trace.lock().unwrap(), ["first", "new"]);
+    dispatch.clear_first();
+    dispatch.handle(vec![4, 0, 1, 0], true, false).unwrap();
+    assert_eq!(*trace.lock().unwrap(), ["first", "new", "new"]);
+}
+
+#[test]
 fn malformed_parsed_hook_does_not_remove_it_or_skip_later_raw_hooks() {
     let (_temp, catalog) = catalog();
     let mut dispatch = dispatch(catalog);

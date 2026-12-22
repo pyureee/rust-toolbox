@@ -268,9 +268,9 @@ impl ModSession {
             },
         );
         let weak = Arc::downgrade(&manager);
-        chat.set_control(Arc::new(move |action, name, mode, dispatch| {
+        chat.set_control(Arc::new(move |action, name, dispatch| {
             weak.upgrade()
-                .map(|manager| manager.control(action, name, mode, dispatch))
+                .map(|manager| manager.control(action, name, dispatch))
                 .unwrap_or(Ok(false))
         }));
         if profile
@@ -280,8 +280,9 @@ impl ModSession {
         {
             manager.load("library", base.dispatch_mut())?;
         }
+        let emulator = bank.emulator();
         for module in profile.modules.iter().filter(|module| {
-            module.enabled
+            crate::emulator_swapper::is_on(module, emulator)
                 && !matches!(
                     module.id.as_str(),
                     "camera-control" | "command" | "tera-game-state" | "library"
