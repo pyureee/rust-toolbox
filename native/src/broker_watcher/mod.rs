@@ -1121,7 +1121,11 @@ impl WatcherState {
 
         match sub.as_str() {
             "watch" => {
-                let id = parse_item_id(arg)?;
+                // Shift + left-clicking an item puts its link in the chat line.
+                let id = match arg.and_then(crate::auto_pot::linked_item) {
+                    Some(id) => id,
+                    None => parse_item_id(arg)?,
+                };
                 let resolved_name = self.item_name(id);
                 self.update_settings(|doc| {
                     if !doc.watches.iter().any(|w| w.id == id) {
@@ -1573,12 +1577,7 @@ pub(crate) fn install(
     let seen = SeenStore::open(&mod_dir, clock())?;
 
     let (scope, server_id, language) = resolve_scope(services, dispatch.protocol_version);
-    let prefix = services
-        .labels
-        .get("broker-watcher")
-        .cloned()
-        .filter(|label| !label.is_empty())
-        .unwrap_or_else(|| "Broker Watcher".into());
+    let prefix = services.label("broker-watcher", "Broker Watcher");
     let game_pid = services.client.as_ref().map(|c| c.game_pid).unwrap_or(0);
 
     let state = Arc::new(Mutex::new(WatcherState {
@@ -2055,16 +2054,19 @@ pub(crate) fn install(
             if last_rev.swap(rev, Ordering::AcqRel) == rev {
                 return Ok(());
             }
-            let enabled = poll_driver
-                .state
-                .lock()
-                .unwrap()
-                .doc()
-                .map(|doc| doc.enabled)
-                .unwrap_or(false);
             let mut actions = Actions::default();
             {
                 let mut st = poll_driver.state.lock().unwrap();
+                let doc = st.doc().ok();
+                let enabled = doc.as_ref().is_some_and(|doc| doc.enabled);
+                // The item being learned can be removed outside this game. Waiting
+                // for its search would then keep every other item paused.
+                if let (Some(id), Some(doc)) = (st.learning, &doc) {
+                    if !doc.watches.iter().any(|watch| watch.id == id) {
+                        st.learning = None;
+                        st.candidate = None;
+                    }
+                }
                 if !enabled {
                     st.cancel(&mut actions);
                 } else if st.ready && !st.busy && !st.capturing && st.learning.is_none() && st.current.is_none() {

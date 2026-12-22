@@ -183,14 +183,6 @@ impl ActionFrame {
         }
     }
     #[inline]
-    pub fn speed_value(&self) -> &Value {
-        match self {
-            Self::Json(v) => &v["speed"],
-            Self::Snap(s) => &s.speed,
-            Self::Live(l) => &l.action.speed,
-        }
-    }
-    #[inline]
     pub fn speed_typed(&self) -> Result<Speed> {
         match self {
             Self::Json(v) => {
@@ -457,20 +449,6 @@ impl Evaluate<'_> {
                     x: n(start.get("x")),
                     y: n(start.get("y")),
                     z: n(start.get("z")),
-                })
-            }
-        }
-    }
-    #[inline]
-    pub fn start_dest(&self) -> Option<Vec3> {
-        match &self.frame.action {
-            ActionFrame::Live(l) => l.last.latest_dest,
-            _ => {
-                let dest = &self.start()["dest"];
-                truth(dest).then(|| Vec3 {
-                    x: n(dest.get("x")),
-                    y: n(dest.get("y")),
-                    z: n(dest.get("z")),
                 })
             }
         }

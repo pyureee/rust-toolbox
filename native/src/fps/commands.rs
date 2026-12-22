@@ -1,7 +1,7 @@
 use super::engine::*;
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
-use std::sync::Arc;
+use std::sync::{atomic::Ordering, Arc};
 use toolbox_core::Dispatch;
 pub(super) fn ids(map: &indexmap::IndexMap<u64, Cached>) -> Vec<u64> {
     let mut keys: Vec<_> = map.keys().copied().collect();
@@ -34,10 +34,14 @@ impl Engine {
         self.settings.mutate(false, |cfg| {
             callback(cfg);
             Ok(())
-        })
+        })?;
+        self.chat_changes.fetch_add(1, Ordering::Relaxed);
+        Ok(())
     }
     fn toggle(&self, key: &str) -> Result<bool> {
-        self.settings.toggle(key, false)
+        let enabled = self.settings.toggle(key, false)?;
+        self.chat_changes.fetch_add(1, Ordering::Relaxed);
+        Ok(enabled)
     }
     fn status(&self, enabled: bool, on: &str, off: &str) -> String {
         format!(
@@ -175,6 +179,8 @@ impl Engine {
     ) -> Result<()> {
         let cfg = self.settings.data_shared();
         if kind == "pet" {
+            // Only the pets being changed. Marking your own pet as hidden along
+            // with the others would stop it from moving.
             let entries = {
                 let mut state = self.state.lock().unwrap();
                 let map = if hide {
@@ -185,13 +191,17 @@ impl Engine {
                 let entries = ids(map)
                     .into_iter()
                     .map(|id| (id, map[&id].clone()))
+                    .filter(|(_, cache)| {
+                        let owner = gid(&cache.lock().unwrap(), "ownerId");
+                        (state.me == Some(owner)) == (whose == "own")
+                    })
                     .collect::<Vec<_>>();
-                if hide {
-                    for (id, cache) in &entries {
+                for (id, cache) in &entries {
+                    if hide {
                         state.hidden_pets.insert(*id, cache.clone());
+                    } else {
+                        state.hidden_pets.shift_remove(id);
                     }
-                } else {
-                    state.hidden_pets.clear();
                 }
                 entries
             };
@@ -265,6 +275,88 @@ impl Engine {
         }
         Ok(())
     }
+    /// Show and hide what is already on screen so it matches the settings.
+    /// Used when they changed somewhere other than this game's chat commands.
+    pub(super) fn apply_settings(
+        self: &Arc<Self>,
+        dispatch: &mut Dispatch,
+        prev: &Value,
+        next: &Value,
+    ) -> Result<()> {
+        let changed = |key: &str| flag(prev, key) != flag(next, key);
+        let mut effects = vec![];
+        let shown_npcs = {
+            let mut state = self.state.lock().unwrap();
+            if changed("RaidAutoChange") && !flag(next, "GuardianAutoChange") {
+                state.previous_raid = None;
+            }
+            if changed("GuardianAutoChange") && !flag(next, "GuardianAutoChange") {
+                state.previous_guardian = None;
+            }
+            for id in ids(&state.users) {
+                let cached = state.users[&id].clone();
+                let mut event = cached.lock().unwrap();
+                let name = string(&event, "name");
+                let hide = super::packets::user_blocked(next, &state.party, &event, &name);
+                if hide == state.hidden_users.contains_key(&id) {
+                    continue;
+                }
+                if hide {
+                    state.hidden_users.insert(id, cached.clone());
+                    effects.push(Effect::Packet(
+                        "S_DESPAWN_USER".into(),
+                        3,
+                        json!({"gameId":id,"type":1}),
+                    ));
+                } else {
+                    state.hidden_users.shift_remove(&id);
+                    self.appearance(&mut event, next);
+                    effects.push(Effect::Cached(
+                        "S_SPAWN_USER".into(),
+                        self.user_version(),
+                        event.clone(),
+                    ));
+                }
+            }
+            ids(&state.npcs)
+                .into_iter()
+                .filter_map(|id| {
+                    let hide =
+                        self.npc_blocked(next, state.me, &state.npcs[&id].lock().unwrap());
+                    (hide != state.hidden_npcs.contains_key(&id)).then_some((id, hide))
+                })
+                .collect::<Vec<_>>()
+        };
+        self.run(dispatch, effects)?;
+        for (id, hide) in shown_npcs {
+            self.one_npc(dispatch, id, hide)?;
+        }
+        for (key, whose) in [("HideMyServants", "own"), ("HideOthersServants", "others")] {
+            if changed(key) {
+                self.npcs(dispatch, "pet", whose, flag(next, key))?;
+            }
+        }
+        if ["ShowStyle", "Hideguildlogos", "MuteOthersVoice"].into_iter().any(changed) {
+            self.reload_players(dispatch)?;
+        }
+        Ok(())
+    }
+    /// Ask the server for everyone nearby again so their look is rebuilt. Waits
+    /// its turn if that is already happening. Until the game has said how far it
+    /// sees there is nothing to go back to, so new looks wait for new players.
+    fn reload_players(self: &Arc<Self>, dispatch: &mut Dispatch) -> Result<()> {
+        {
+            let mut state = self.state.lock().unwrap();
+            if state.me.is_none() || crate::js_number::number(&state.range) <= 0.0 {
+                return Ok(());
+            }
+            if state.switch {
+                state.reload_again = true;
+                return Ok(());
+            }
+        }
+        self.refresh(dispatch)
+    }
     pub(super) fn refresh(self: &Arc<Self>, dispatch: &mut Dispatch) -> Result<()> {
         crate::packet::send(dispatch, "C_SET_VISIBLE_RANGE", 1, json!({"range":0}))?;
         self.state.lock().unwrap().switch = true;
@@ -286,9 +378,16 @@ impl Engine {
         let weak = Arc::downgrade(self);
         self.runtime
             .clone()
-            .timer(&self.owner, 2800, None, move |_, _, _| {
+            .timer(&self.owner, 2800, None, move |_, dispatch, _| {
                 if let Some(engine) = weak.upgrade() {
-                    engine.state.lock().unwrap().switch = false;
+                    let again = {
+                        let mut state = engine.state.lock().unwrap();
+                        state.switch = false;
+                        std::mem::take(&mut state.reload_again)
+                    };
+                    if again {
+                        engine.reload_players(dispatch)?;
+                    }
                 }
                 Ok(())
             })?;

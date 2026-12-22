@@ -2,8 +2,7 @@
 //! query transport remain separate ports; this does not qualify the whole mod.
 use anyhow::{Context, Result};
 use serde::Deserialize;
-use std::collections::{BTreeMap, HashMap};
-use toolbox_core::{Dispatch, FieldValue};
+use std::collections::HashMap;
 
 // Packet coordinates arrive as float32; JS performs subsequent geometry in
 // float64. Keep that precision until explicitly encoding the next packet.
@@ -147,9 +146,6 @@ pub fn from_angle(radians: f64) -> f64 {
 pub fn to_angle(angle: f64) -> f64 {
     angle / 32768.0 * std::f64::consts::PI
 }
-pub fn direction_to(from: Position, to: Position) -> f64 {
-    from_angle((to.y - from.y).atan2(to.x - from.x))
-}
 pub fn opposite_direction(angle: f64) -> f64 {
     (angle + 65536.0) % 65536.0 - 32768.0
 }
@@ -161,25 +157,6 @@ pub fn apply_distance(mut location: Position, radians: f64, distance: f64) -> Po
 pub fn positions_intersect(a: Position, b: Position, a_radius: f64, b_radius: f64) -> bool {
     let sum = (a.x - b.x).powi(2) + (a.y - b.y).powi(2);
     (a_radius - b_radius).powi(2) <= sum && sum <= (a_radius + b_radius).powi(2)
-}
-pub fn arrays_intersect<T: PartialEq>(a: &[T], b: &[T]) -> bool {
-    a.iter().any(|item| b.contains(item))
-}
-pub fn parse_event(
-    dispatch: &mut Dispatch,
-    name: &str,
-    version: u32,
-    payload: &[u8],
-) -> Result<BTreeMap<String, FieldValue>> {
-    dispatch.parse_packet(name, Some(version), payload)
-}
-pub fn packet_payload(
-    dispatch: &mut Dispatch,
-    name: &str,
-    version: u32,
-    event: &BTreeMap<String, FieldValue>,
-) -> Result<Vec<u8>> {
-    dispatch.write_packet_bytes(name, Some(version), event)
 }
 
 #[cfg(test)]

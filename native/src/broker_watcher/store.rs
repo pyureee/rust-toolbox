@@ -1,6 +1,8 @@
 //! Validated settings schema and bounded, atomic per-root seen-listing history.
 
-use crate::broker_watcher::catalog::{default_981035_watch, is_valid_stat_name};
+use crate::broker_watcher::catalog::{
+    default_981035_watch, is_valid_stat_name, SUPPORT_ROLL_STAT_FAMILIES,
+};
 use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use indexmap::IndexMap;
@@ -143,6 +145,40 @@ pub fn parse_settings_value(value: &Value) -> Result<SettingsDoc> {
         serde_json::from_value(value.clone()).context("Invalid broker-watcher settings.")?;
     validate_settings_doc(&doc)?;
     Ok(doc)
+}
+
+/// A change to one watched item, made on the settings page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WatchEdit {
+    Remove,
+    /// Pick a stat, or stop picking it.
+    Stat(String),
+}
+
+pub(crate) fn edit_watch(raw: &mut Value, id: u32, edit: &WatchEdit) -> Result<()> {
+    let mut doc = parse_settings_value(raw)?;
+    match edit {
+        WatchEdit::Remove => doc.watches.retain(|watch| watch.id != id),
+        WatchEdit::Stat(name) => {
+            let picked = &mut doc
+                .watches
+                .iter_mut()
+                .find(|watch| watch.id == id)
+                .and_then(|watch| watch.rules.as_mut())
+                .context("This item is no longer on the list")?
+                .allowed_stats;
+            if picked.contains(name) {
+                ensure!(picked.len() > 1, "Pick at least one stat");
+                picked.retain(|stat| stat != name);
+            } else {
+                picked.push(name.clone());
+                picked.sort_by_key(|stat| SUPPORT_ROLL_STAT_FAMILIES.iter().position(|s| s == stat));
+            }
+        }
+    }
+    validate_settings_doc(&doc)?;
+    *raw = serde_json::to_value(&doc)?;
+    Ok(())
 }
 
 #[derive(Serialize, Deserialize)]

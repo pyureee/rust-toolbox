@@ -1,14 +1,27 @@
 use super::*;
 
-/// One number on the Camera Control page. Shake is saved as a multiplier and
-/// shown as a percentage, where 100% is how the game normally shakes.
-struct Dial {
-    key: &'static str,
-    label: &'static str,
+/// How a number is written in the mod's own settings.
+#[derive(Clone, Copy)]
+enum Saved {
+    AsShown,
+    /// NGSP only reads whole numbers.
+    Whole,
+    /// As a multiplier: 100% is saved as 1.
+    Percent,
+    /// Shown in seconds, but saved in thousandths like the original mod.
+    Thousandths,
+}
+
+/// One number on a settings page.
+pub(super) struct Dial {
+    pub(super) key: &'static str,
+    pub(super) label: &'static str,
     min: f64,
     max: f64,
     step: f64,
-    percent: bool,
+    saved: Saved,
+    /// Shown after the number.
+    unit: &'static str,
     /// Shown in the empty box: a range most people will be happy with.
     hint: &'static str,
     presets: &'static [(&'static str, f64)],
@@ -20,7 +33,8 @@ const DISTANCE: Dial = Dial {
     min: 10.,
     max: 1000.,
     step: 10.,
-    percent: false,
+    saved: Saved::AsShown,
+    unit: "",
     hint: "Try 100 – 150",
     presets: &[("Default", 170.), ("Far", 300.), ("Very Far", 500.)],
 };
@@ -30,7 +44,8 @@ const FOV: Dial = Dial {
     min: 30.,
     max: 120.,
     step: 1.,
-    percent: false,
+    saved: Saved::AsShown,
+    unit: "",
     hint: "Try 80 – 110",
     presets: &[("Default", 71.), ("Wide", 90.), ("Very Wide", 110.)],
 };
@@ -40,7 +55,8 @@ const POWER: Dial = Dial {
     min: 0.,
     max: 10_000.,
     step: 25.,
-    percent: true,
+    saved: Saved::Percent,
+    unit: "%",
     hint: "Try 25 – 100",
     presets: &[],
 };
@@ -50,11 +66,72 @@ const SPEED: Dial = Dial {
     min: 0.,
     max: 10_000.,
     step: 25.,
-    percent: true,
+    saved: Saved::Percent,
+    unit: "%",
     hint: "Try 50 – 100",
     presets: &[],
 };
-const DIALS: [&Dial; 4] = [&DISTANCE, &FOV, &POWER, &SPEED];
+pub(super) const PET_FEED: Dial = Dial {
+    key: "feedWhenBelow",
+    label: "Feed When Stamina Drops To",
+    min: 1.,
+    max: 99.,
+    step: 5.,
+    saved: Saved::AsShown,
+    unit: "%",
+    hint: "Try 10 – 50",
+    presets: &[("Low", 10.), ("Half", 50.), ("Almost Full", 90.)],
+};
+pub(super) const BROKER_EVERY: Dial = Dial {
+    key: "intervalSeconds",
+    label: "Time Between Checks",
+    min: 10.,
+    max: 3600.,
+    step: 10.,
+    saved: Saved::AsShown,
+    unit: "s",
+    hint: "Try 60 – 300",
+    presets: &[("30 Seconds", 30.), ("1 Minute", 60.), ("5 Minutes", 300.)],
+};
+pub(super) const SERVER_WAIT: Dial = Dial {
+    key: "serverTimeout",
+    label: "How Long to Wait for the Server",
+    min: 50.,
+    max: 2000.,
+    step: 50.,
+    saved: Saved::Whole,
+    unit: " ms",
+    hint: "Try 100 – 300",
+    presets: &[("Default", 150.), ("Longer", 300.)],
+};
+pub(super) const NOSTRUM_EVERY: Dial = Dial {
+    key: "interval",
+    label: "Time Between Checks",
+    min: 0.5,
+    max: 5.,
+    step: 0.5,
+    saved: Saved::Thousandths,
+    unit: "s",
+    hint: "Try 1 – 3",
+    presets: &[("Default", 1.), ("3 Seconds", 3.)],
+};
+/// Every number and the mod it belongs to.
+const DIALS: [(&str, &Dial); 8] = [
+    ("camera-control", &DISTANCE),
+    ("camera-control", &FOV),
+    ("camera-control", &POWER),
+    ("camera-control", &SPEED),
+    ("auto-pet", &PET_FEED),
+    ("broker-watcher", &BROKER_EVERY),
+    ("ngsp_100", &SERVER_WAIT),
+    ("true-everful-nostrum", &NOSTRUM_EVERY),
+];
+fn dials(module: &str) -> impl Iterator<Item = &'static Dial> + '_ {
+    DIALS.into_iter().filter(move |(id, _)| *id == module).map(|(_, dial)| dial)
+}
+pub(super) fn dial(module: &str, key: &str) -> Option<&'static Dial> {
+    dials(module).find(|dial| dial.key == key)
+}
 
 #[derive(Clone, Copy)]
 enum Change {
@@ -65,18 +142,27 @@ enum Change {
 impl Dial {
     fn shown(&self, data: &Value) -> f64 {
         let value = data[self.key].as_f64().unwrap_or(0.);
+        let value = match self.saved {
+            Saved::Percent => value * 100.,
+            Saved::Thousandths => value / 1000.,
+            Saved::AsShown | Saved::Whole => value,
+        };
         // Two decimals are plenty, and hide floating point leftovers.
-        (if self.percent { value * 100. } else { value } * 100.).round() / 100.
+        (value * 100.).round() / 100.
     }
-    fn saved(&self, shown: f64) -> Value {
-        let value = if self.percent { shown / 100. } else { shown };
+    fn to_save(&self, shown: f64) -> Value {
+        let value = match self.saved {
+            Saved::Percent => shown / 100.,
+            Saved::Thousandths => (shown * 1000.).round(),
+            Saved::AsShown | Saved::Whole => shown,
+        };
         if value.fract() == 0. {
             serde_json::json!(value as i64)
         } else {
             serde_json::json!(value)
         }
     }
-    fn parse(&self, raw: &str) -> Result<Value, String> {
+    pub(super) fn parse(&self, raw: &str) -> Result<Value, String> {
         let help = || {
             format!(
                 "Type a number from {} to {}.",
@@ -84,74 +170,50 @@ impl Dial {
             )
         };
         let text = raw.trim();
-        let text = if self.percent { text.trim_end_matches('%').trim_end() } else { text };
-        let value: f64 = text.parse().map_err(|_| help())?;
+        let unit = self.unit.trim();
+        let text = if unit.is_empty() { text } else { text.trim_end_matches(unit).trim_end() };
+        let mut value: f64 = text.parse().map_err(|_| help())?;
+        if matches!(self.saved, Saved::Whole) {
+            value = value.round();
+        }
         if (self.min..=self.max).contains(&value) {
-            Ok(self.saved(value))
+            Ok(self.to_save(value))
         } else {
             Err(help())
         }
     }
 }
 
-fn dial(key: &str) -> Option<&'static Dial> {
-    DIALS.into_iter().find(|dial| dial.key == key)
-}
-
-pub(super) fn is_dial(module: &str, key: &str) -> bool {
-    module == "camera-control" && dial(key).is_some()
-}
-
-pub(super) fn validate(key: &str, raw: &str) -> Result<Value, String> {
-    dial(key)
-        .ok_or_else(|| "This setting is no longer available.".to_owned())?
-        .parse(raw)
-}
-
+/// The switches on the Camera Control page.
 pub(super) fn saved_label(key: &str) -> Option<&'static str> {
     match key {
         "distanceEnabled" => Some(DISTANCE.label),
         "fovEnabled" => Some(FOV.label),
         "shakeEnabled" => Some("Screen Shake"),
-        _ => dial(key).map(|dial| dial.label),
+        _ => None,
     }
-}
-
-/// Every button on the page, so each keeps its keyboard focus between frames.
-pub(super) fn focus_keys() -> Vec<String> {
-    DIALS
-        .into_iter()
-        .flat_map(|dial| {
-            (0..2 + dial.presets.len()).map(|part| format!("camera.{}.{part}", dial.key))
-        })
-        .collect()
 }
 
 impl SettingsWindow {
     #[cfg(feature = "ui-verify")]
     pub(crate) fn preview_camera_input(&mut self, text: &str, cx: &mut Context<Self>) {
-        self.editing = Some(DISTANCE.key.into());
+        let dial = dials(&self.id).next().unwrap();
+        self.editing = Some(dial.key.into());
         self.input.update(cx, |input, cx| {
-            input.set_placeholder(DISTANCE.hint);
+            input.set_placeholder(dial.hint);
             input.set_text(text.into(), cx);
         });
-        self.error = validate(DISTANCE.key, text)
-            .err()
-            .map(|message| (DISTANCE.key.into(), message));
+        self.error = dial.parse(text).err().map(|message| (dial.key.into(), message));
     }
 
-    pub(super) fn camera_commit(&mut self, key: &str, raw: &str, cx: &mut Context<Self>) -> bool {
+    pub(super) fn camera_commit(&mut self, dial: &Dial, raw: &str, cx: &mut Context<Self>) -> bool {
         // Leaving the box empty keeps the current number.
         if raw.trim().is_empty() {
             return true;
         }
-        match validate(key, raw) {
-            Ok(value) => self.persist(key, value, cx),
-            Err(message) => {
-                self.error = Some((key.into(), message));
-                cx.notify();
-                false
-            }
+        match dial.parse(raw) {
+            Ok(value) => self.persist(dial.key, value, cx),
+            Err(message) => self.refuse(dial.key, message, cx),
         }
     }
 
@@ -164,20 +226,7 @@ impl SettingsWindow {
             Change::Step(by) => (dial.shown(&self.data) + by).clamp(dial.min, dial.max),
             Change::Set(value) => value,
         };
-        self.persist(dial.key, dial.saved(next), cx);
-    }
-
-    fn camera_edit(&mut self, dial: &Dial, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.finish_edit(cx) {
-            return;
-        }
-        self.editing = Some(dial.key.into());
-        self.input.update(cx, |input, cx| {
-            input.set_placeholder(dial.hint);
-            input.set_text(String::new(), cx);
-        });
-        self.input.read(cx).focus.clone().focus(window, cx);
-        cx.notify();
+        self.persist(dial.key, dial.to_save(next), cx);
     }
 
     fn camera_button(
@@ -192,8 +241,8 @@ impl SettingsWindow {
         let p = self.colors;
         let id = format!("camera.{}.{part}", dial.key);
         let selected = matches!(change, Change::Set(value) if value == dial.shown(&self.data));
-        let focus = self.focus.get(&id).cloned();
         div()
+            .debug_selector(|| id.clone())
             .id(SharedString::from(id))
             .h(px(32.))
             .min_w(px(34.))
@@ -210,15 +259,16 @@ impl SettingsWindow {
             .child(label)
             .when(!locked, |button| {
                 button
-                    .when_some(focus, |button, focus| {
-                        button.track_focus(&focus.tab_index(0).tab_stop(true))
-                    })
+                    .tab_index(0)
                     .cursor_pointer()
                     .hover(move |s| s.bg(tint(p.accent, 0x24)).border_color(tint(p.accent, 0xa8)))
                     .focus_visible(move |s| s.border_color(rgb(p.accent)))
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.camera_change(dial, change, cx);
+                    .on_click(cx.listener(move |view, event, _, cx| {
+                        if !cards::is_key(event) {
+                            view.camera_change(dial, change, cx);
+                        }
                     }))
+                    // Holding the key keeps stepping.
                     .on_key_down(cx.listener(move |view, event: &KeyDownEvent, _, cx| {
                         if !event.keystroke.modifiers.control
                             && matches!(event.keystroke.key.as_str(), "space" | "enter")
@@ -231,67 +281,7 @@ impl SettingsWindow {
             .into_any_element()
     }
 
-    fn camera_dial(
-        &self,
-        dial: &'static Dial,
-        locked: bool,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
-        let p = self.colors;
-        let editing = self.editing.as_deref() == Some(dial.key);
-        let invalid = self.error.as_ref().is_some_and(|(key, _)| key == dial.key);
-        let value = dial.shown(&self.data);
-        let manual = if editing {
-            div()
-                .w(px(120.))
-                .flex_shrink_0()
-                .px_2()
-                .py_1()
-                .rounded(px(8.))
-                .border_1()
-                .border_color(rgb(if invalid { p.error() } else { p.accent }))
-                .bg(tint(p.ink, 0x08))
-                .child(self.input.clone())
-                .into_any_element()
-        } else {
-            let focus = self.focus.get(dial.key).cloned();
-            div()
-                .id(SharedString::from(format!("value-{}", dial.key)))
-                .w(px(120.))
-                .h(px(32.))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .px_2()
-                .rounded(px(8.))
-                .border_1()
-                .border_color(p.edge())
-                .bg(tint(p.ink, 0x06))
-                .text_sm()
-                .text_color(tint(p.muted, 0xa0))
-                .child(dial.hint)
-                .when(!locked, |button| {
-                    button
-                        .when_some(focus, |button, focus| {
-                            button.track_focus(&focus.tab_index(0).tab_stop(true))
-                        })
-                        .cursor_text()
-                        .hover(move |s| s.border_color(tint(p.accent, 0xa8)))
-                        .focus_visible(move |s| s.border_color(rgb(p.accent)))
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            view.camera_edit(dial, window, cx);
-                        }))
-                        .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
-                            if !event.is_held
-                                && matches!(event.keystroke.key.as_str(), "space" | "enter")
-                            {
-                                view.camera_edit(dial, window, cx);
-                                cx.stop_propagation();
-                            }
-                        }))
-                })
-                .into_any_element()
-        };
+    fn camera_dial(&self, dial: &'static Dial, locked: bool, cx: &mut Context<Self>) -> gpui::Div {
         div()
             .flex()
             .items_center()
@@ -299,16 +289,51 @@ impl SettingsWindow {
             .child(self.camera_button(dial, 0, "−", Change::Step(-dial.step), locked, cx))
             .child(
                 div()
-                    .w(px(64.))
+                    .min_w(px(64.))
                     .flex_shrink_0()
                     .text_center()
                     .text_size(px(16.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(if dial.percent { format!("{value}%") } else { value.to_string() }),
+                    .child(format!("{}{}", dial.shown(&self.data), dial.unit)),
             )
             .child(self.camera_button(dial, 1, "+", Change::Step(dial.step), locked, cx))
-            .child(div().pl(px(6.)).text_sm().text_color(rgb(p.muted)).child("or type"))
-            .child(manual)
+            .child(div().pl(px(6.)).text_sm().text_color(rgb(self.colors.muted)).child("or type"))
+            .child(self.pot_box(dial.key.into(), String::new(), dial.hint, 120., locked, cx))
+    }
+
+    /// Numbers with their quick picks. Two or more also get their names.
+    pub(super) fn camera_controls(
+        &self,
+        dials: &[&'static Dial],
+        locked: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let mut controls = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x(px(22.))
+            .gap_y(px(6.))
+            .when(locked, |row| row.opacity(0.4));
+        for &dial in dials {
+            controls = controls.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .when(dials.len() > 1, |row| row.child(div().text_sm().child(dial.label)))
+                    .child(self.camera_dial(dial, locked, cx)),
+            );
+            if !dial.presets.is_empty() {
+                let mut presets = div().flex().items_center().gap(px(6.));
+                for (index, &(label, value)) in dial.presets.iter().enumerate() {
+                    let change = Change::Set(value);
+                    presets = presets.child(self.camera_button(dial, index + 2, label, change, locked, cx));
+                }
+                controls = controls.child(presets);
+            }
+        }
+        controls
     }
 
     fn camera_card(
@@ -319,127 +344,12 @@ impl SettingsWindow {
         dials: &[&'static Dial],
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let p = self.colors;
         let on = self.data[switch] == true;
-        let mut controls = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_x(px(22.))
-            .gap_y(px(6.))
-            .when(!on, |row| row.opacity(0.4));
-        for &dial in dials {
-            controls = controls.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .when(dials.len() > 1, |row| {
-                        row.child(div().text_sm().child(dial.label))
-                    })
-                    .child(self.camera_dial(dial, !on, cx)),
-            );
-            if !dial.presets.is_empty() {
-                let mut presets = div().flex().items_center().gap(px(6.));
-                for (index, &(label, value)) in dial.presets.iter().enumerate() {
-                    presets = presets.child(self.camera_button(
-                        dial,
-                        index + 2,
-                        label,
-                        Change::Set(value),
-                        !on,
-                        cx,
-                    ));
-                }
-                controls = controls.child(presets);
-            }
-        }
-        let error = self
-            .error
-            .as_ref()
-            .filter(|(key, _)| key == switch || dials.iter().any(|dial| dial.key == key))
-            .map(|(_, message)| message.clone());
-        let editing = dials
-            .iter()
-            .any(|dial| self.editing.as_deref() == Some(dial.key));
-        div()
-            .flex()
-            .flex_col()
-            .flex_shrink_0()
-            .gap(px(7.))
-            .px(px(16.))
-            .py(px(8.))
-            .rounded(px(11.))
-            .border_1()
-            .border_color(if on { tint(p.accent, 0x86) } else { p.edge() })
-            .bg(if on { tint(p.accent, 0x14) } else { tint(p.ink, 0x08) })
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_4()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .min_w_0()
-                            .flex_1()
-                            .child(
-                                div()
-                                    .text_size(px(15.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(title),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(p.muted))
-                                    .child(tips[usize::from(!on)]),
-                            ),
-                    )
-                    .when(self.focus.contains_key(switch), |row| {
-                        row.child(self.control(switch, &Value::Bool(on), 0, false, cx))
-                    }),
-            )
-            .child(controls)
-            .when(editing && error.is_none(), |card| {
-                card.child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(p.muted))
-                        .child("Press Enter to save, or Esc to cancel."),
-                )
-            })
-            .when_some(error, |card, message| {
-                card.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(p.error()))
-                                .child(format!("Not saved: {message}")),
-                        )
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("discard-{switch}")))
-                                .text_xs()
-                                .px_2()
-                                .py_1()
-                                .rounded(px(5.))
-                                .border_1()
-                                .border_color(p.edge())
-                                .cursor_pointer()
-                                .child("Cancel")
-                                .on_click(cx.listener(|view, _, _, cx| view.discard(cx))),
-                        ),
-                )
-            })
+        let mut keys = std::iter::once(switch).chain(dials.iter().map(|dial| dial.key));
+        self.pot_card(on)
+            .child(self.switch_row(switch, title, tips[usize::from(!on)], on, cx))
+            .child(self.camera_controls(dials, !on, cx))
+            .children(keys.find_map(|key| self.pot_note(key, cx)))
             .into_any_element()
     }
 
@@ -486,10 +396,11 @@ mod tests {
 
     #[test]
     fn numbers_are_checked_and_shake_is_shown_as_a_percentage() {
-        assert_eq!(validate("fovValue", " 90 "), Ok(json!(90)));
-        assert_eq!(validate("distanceValue", "1000"), Ok(json!(1000)));
-        assert_eq!(validate("shakePower", "25%"), Ok(json!(0.25)));
-        assert_eq!(validate("shakeSpeed", "100"), Ok(json!(1)));
+        let typed = |key, raw| dial("camera-control", key).unwrap().parse(raw);
+        assert_eq!(typed("fovValue", " 90 "), Ok(json!(90)));
+        assert_eq!(typed("distanceValue", "1000"), Ok(json!(1000)));
+        assert_eq!(typed("shakePower", "25%"), Ok(json!(0.25)));
+        assert_eq!(typed("shakeSpeed", "100"), Ok(json!(1)));
         for (key, raw) in [
             ("fovValue", "29"),
             ("fovValue", "121"),
@@ -498,17 +409,17 @@ mod tests {
             ("distanceValue", "1001"),
             ("shakePower", "-1"),
         ] {
-            assert!(validate(key, raw).is_err(), "{key} {raw}");
+            assert!(typed(key, raw).is_err(), "{key} {raw}");
         }
         let data = json!({"shakePower":0.07,"fovValue":71.5});
         assert_eq!(POWER.shown(&data), 7.);
         assert_eq!(FOV.shown(&data), 71.5);
-        for dial in DIALS {
+        for (_, dial) in DIALS {
             for (_, value) in dial.presets {
                 assert!((dial.min..=dial.max).contains(value));
             }
         }
-        assert!(is_dial("camera-control", "fovValue"));
-        assert!(!is_dial("other", "fovValue"));
+        assert!(dial("camera-control", "fovValue").is_some());
+        assert!(dial("other", "fovValue").is_none());
     }
 }

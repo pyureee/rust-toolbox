@@ -840,3 +840,134 @@ fn search_learning_confirm_and_disk_reload() {
     assert!(status2[0].contains("interval 45s"));
 }
 
+
+#[test]
+fn changes_on_the_settings_page_reach_a_running_game() {
+    use super::store::{edit_watch, WatchEdit};
+    let query = json!({"packet": default_981035_search_packet_b64(), "scope": DEFAULT_SCOPE});
+    let plain = |id: u32| json!({"id": id, "name": format!("Item {id}"), "query": query});
+    let mut h = Harness::new(Some(json!({
+        "enabled": true,
+        "intervalSeconds": 600,
+        "watches": [super::catalog::default_981035_watch(), plain(20), plain(30)],
+    })));
+    h.login_and_spawn("NinjaTester");
+    h.advance_ms(2_000);
+    h.dispatch.drain_emitted_packets();
+    let settings = h.port.settings.clone().unwrap();
+    let page = |h: &mut Harness, id: u32, edit: WatchEdit| {
+        settings.mutate(true, |raw| edit_watch(raw, id, &edit)).unwrap();
+        (h.port.poll.as_ref().unwrap())(&mut h.dispatch).unwrap();
+    };
+    let searches = |h: &mut Harness| {
+        let sent = h.dispatch.drain_emitted_packets();
+        sent.iter().filter(|p| h.dispatch.name_for_opcode(p.opcode) == Some(SEARCH)).count()
+    };
+
+    // Picking a stat changes what the very next check announces.
+    let crit = |h: &mut Harness| {
+        let listing = make_listing(1, 77, 981035, 1, 10_000, 10_000, 0, "Seller");
+        assert!(h.send_broker_list(0, 1, vec![listing]));
+        h.advance_ms(1_000);
+        h.dispatch.drain_emitted_packets();
+        // Storm Suppressor V, with Magic Amplification and Crit Factor.
+        h.send_tooltip(77, 981035, &[0, 0, 0, STORM_SUPPRESSOR_V_ID as i32, 5100010, 5100045]);
+        h.drain_chat_messages()
+    };
+    assert!(crit(&mut h).is_empty());
+    page(&mut h, 981035, WatchEdit::Stat("Crit Factor".into()));
+    // The mod looks again right away. Its last lookup of this listing has to expire first.
+    h.advance_ms(1_000);
+    assert_eq!(searches(&mut h), 1);
+    for _ in 0..2 {
+        assert!(h.send_broker_list(0, 1, vec![]));
+        h.advance_ms(1_000);
+        assert_eq!(searches(&mut h), 1, "The other two items");
+    }
+    assert!(h.send_broker_list(0, 1, vec![]));
+    h.advance_ms(1_000);
+    assert_eq!(searches(&mut h), 0);
+    h.advance_ms(600_000);
+    assert_eq!(searches(&mut h), 1);
+    let found = crit(&mut h);
+    assert!(found.len() == 1 && found[0].contains("Seller"), "{found:?}");
+    h.advance_ms(1_000);
+    assert_eq!(searches(&mut h), 1);
+
+    // A removed item is dropped even while its answer is on the way.
+    page(&mut h, 20, WatchEdit::Remove);
+    let listing = make_listing(2, 78, 20, 1, 10_000, 10_000, 0, "Seller");
+    assert!(h.send_broker_list(0, 1, vec![listing]));
+    assert!(h.drain_chat_messages().is_empty());
+    let list = h.run_cmd(&["bw", "list"]);
+    assert_eq!(list.len(), 2);
+    h.dispatch.drain_emitted_packets();
+
+    // A shorter wait starts now, not after the old one runs out.
+    h.advance_ms(1_000);
+    for left in [1, 0] {
+        assert!(h.send_broker_list(0, 1, vec![]));
+        h.dispatch.drain_emitted_packets();
+        h.advance_ms(1_000);
+        assert_eq!(searches(&mut h), left);
+    }
+    settings.mutate(true, |raw| { raw["intervalSeconds"] = json!(10); Ok(()) }).unwrap();
+    (h.port.poll.as_ref().unwrap())(&mut h.dispatch).unwrap();
+    h.advance_ms(1_000);
+    for left in [1, 0] {
+        h.dispatch.drain_emitted_packets();
+        assert!(h.send_broker_list(0, 1, vec![]));
+        h.advance_ms(1_000);
+        assert_eq!(searches(&mut h), left);
+    }
+    h.advance_ms(9_000);
+    assert_eq!(searches(&mut h), 0);
+    h.advance_ms(1_000);
+    assert_eq!(searches(&mut h), 1);
+}
+
+#[test]
+fn removing_the_item_being_added_does_not_leave_the_others_paused() {
+    use super::store::{edit_watch, WatchEdit};
+    let mut h = Harness::new(None);
+    h.login_and_spawn("NinjaTester");
+    h.advance_ms(2_000);
+    h.dispatch.drain_emitted_packets();
+    // A Shift + left-clicked item works as well as its number.
+    let link = "<ChatLinkAction param=\"1#981068@123456@Me\">&lt;Occult Mahtnan Sleeves&gt;</ChatLinkAction>";
+    let added = h.run_cmd(&["bw", "watch", link]);
+    assert!(added[0].contains("Watching item 981068"), "{added:?}");
+    assert!(h.run_cmd(&["bw", "status"])[0].contains("learning item 981068"));
+
+    let settings = h.port.settings.clone().unwrap();
+    settings.mutate(true, |raw| edit_watch(raw, 981068, &WatchEdit::Remove)).unwrap();
+    (h.port.poll.as_ref().unwrap())(&mut h.dispatch).unwrap();
+    h.dispatch.drain_emitted_packets();
+    h.advance_ms(1_000);
+    let sent = h.dispatch.drain_emitted_packets();
+    assert_eq!(sent.len(), 1, "The item still on the list is checked again");
+    assert_eq!(h.dispatch.name_for_opcode(sent[0].opcode), Some(SEARCH));
+}
+
+#[test]
+fn page_edits_never_save_a_broken_list() {
+    use super::store::{edit_watch, WatchEdit};
+    let stat = |name: &str| WatchEdit::Stat(name.into());
+    let mut raw = super::defaults();
+    let start = raw.clone();
+    edit_watch(&mut raw, DEFAULT_ITEM_ID, &stat("Magic Piercing")).unwrap();
+    edit_watch(&mut raw, DEFAULT_ITEM_ID, &stat("Magic Piercing")).unwrap();
+    assert_eq!(raw, start, "Dropping and picking a stat again changes nothing");
+    for bad in [stat("Luck"), stat("")] {
+        assert!(edit_watch(&mut raw, DEFAULT_ITEM_ID, &bad).is_err());
+    }
+    assert!(edit_watch(&mut raw, 5, &stat("Max HP")).is_err(), "Not on the list");
+    edit_watch(&mut raw, DEFAULT_ITEM_ID, &stat("Magic Piercing")).unwrap();
+    edit_watch(&mut raw, DEFAULT_ITEM_ID, &stat("Magic Amplification")).unwrap();
+    let last = edit_watch(&mut raw, DEFAULT_ITEM_ID, &stat("Ignore Magic Resistance"));
+    assert_eq!(last.unwrap_err().to_string(), "Pick at least one stat");
+    edit_watch(&mut raw, 5, &WatchEdit::Remove).unwrap();
+    assert_eq!(raw["watches"].as_array().unwrap().len(), 1);
+    edit_watch(&mut raw, DEFAULT_ITEM_ID, &WatchEdit::Remove).unwrap();
+    assert_eq!(raw["watches"], json!([]));
+}

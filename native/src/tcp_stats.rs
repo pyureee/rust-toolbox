@@ -36,9 +36,6 @@ impl Sampler {
         self.endpoints = Some((stream.local_addr()?, stream.peer_addr()?));
         Ok(())
     }
-    pub fn remote_addr(&self) -> Option<SocketAddr> {
-        self.endpoints.map(|(_, remote)| remote)
-    }
     pub fn sample(&mut self) -> Result<Option<(f64, f64)>> {
         let Some((local, remote)) = self.endpoints else {
             return Ok(None);

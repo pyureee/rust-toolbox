@@ -147,10 +147,6 @@ fn write_collections_cache(root: &Path, catalog: &Catalog) -> Result<()> {
     Ok(())
 }
 
-pub fn flat_shred(mresist: f64) -> f64 {
-    damage::HealerShred::flat_for(mresist)
-}
-
 fn id(value: &Value) -> Id {
     value
         .as_u64()

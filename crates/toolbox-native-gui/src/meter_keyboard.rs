@@ -15,19 +15,6 @@ struct TargetCache {
     last: std::cell::RefCell<Option<(u32, Weak<Preferences>, Hotkeys)>>,
 }
 impl TargetCache {
-    #[allow(dead_code)]
-    fn should_update(&self, pid: u32, keys: &Hotkeys) -> bool {
-        if self
-            .last
-            .borrow()
-            .as_ref()
-            .is_some_and(|(last_pid, _, last)| *last_pid == pid && last == keys)
-        {
-            return false;
-        }
-        self.last.replace(Some((pid, Weak::new(), keys.clone())));
-        true
-    }
     fn should_update_shared(&self, pid: u32, prefs: &Arc<Preferences>) -> bool {
         let hit = self
             .last
@@ -79,16 +66,6 @@ impl Keyboard {
         {
             anyhow::bail!("Meter global shortcuts require Windows")
         }
-    }
-    #[allow(dead_code)]
-    pub fn set_target(&self, pid: u32, keys: &Hotkeys) {
-        if !self.target_cache.should_update(pid, keys) {
-            return;
-        }
-        #[cfg(windows)]
-        self.inner.set(pid, keys);
-        #[cfg(not(windows))]
-        let _ = (pid, keys);
     }
     pub fn set_target_shared(&self, pid: u32, prefs: &Arc<Preferences>) {
         if !self.target_cache.should_update_shared(pid, prefs) {
@@ -371,23 +348,5 @@ mod windows {
         } else {
             unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn set_target_cache_hits_and_invalidates() {
-        let cache = TargetCache::default();
-        let mut keys = Hotkeys::default();
-        assert!(cache.should_update(1234, &keys));
-        assert!(!cache.should_update(1234, &keys));
-        assert!(cache.should_update(5678, &keys));
-        assert!(!cache.should_update(5678, &keys));
-        keys.remove_alt_enter = !keys.remove_alt_enter;
-        assert!(cache.should_update(5678, &keys));
-        assert!(!cache.should_update(5678, &keys));
     }
 }

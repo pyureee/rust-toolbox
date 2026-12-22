@@ -922,13 +922,6 @@ impl Library {
     pub fn effects(&self) -> Value {
         self.state.lock().unwrap().effects.clone()
     }
-    pub fn has_effect(&self, effect: u32) -> bool {
-        let state = self.state.lock().unwrap();
-        let key = effect.to_string();
-        ["glyphs", "permanentBuffs", "abnormals"]
-            .iter()
-            .any(|kind| flag(&state.effects[*kind][&key]))
-    }
     pub fn entity_data(&self, game_id: u64) -> Option<Value> {
         self.state.lock().unwrap().legacy.get(&game_id).cloned()
     }
@@ -991,24 +984,6 @@ impl Library {
                     entity_radius,
                 )
             })
-    }
-    pub fn entities_data(&self, zone: u32, template: u32) -> Vec<Value> {
-        let state = self.state.lock().unwrap();
-        let mut result = vec![];
-        let mut added = std::collections::HashSet::new();
-        for group in ["npcs", "mobs", "players", "unknown"] {
-            for game_id in state.groups.get(group).into_iter().flatten() {
-                if let Some(data) = state.legacy.get(game_id) {
-                    if id(&data["info"]["huntingZoneId"]) == u64::from(zone)
-                        && id(&data["info"]["templateId"]) == u64::from(template)
-                        && added.insert(*game_id)
-                    {
-                        result.push(data.clone());
-                    }
-                }
-            }
-        }
-        result
     }
     pub fn snapshot(&self) -> Value {
         let state = self.state.lock().unwrap();

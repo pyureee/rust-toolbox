@@ -158,16 +158,6 @@ pub struct EncounterView {
     pub name: String,
     pub area: String,
 }
-#[derive(Clone, Serialize)]
-pub struct SkillView {
-    pub id: u32,
-    pub name: String,
-    pub periodic: bool,
-    pub kind: String,
-    pub amount: i128,
-    pub hits: u64,
-    pub crit_rate: f64,
-}
 #[derive(Clone, PartialEq, Eq)]
 struct SummaryCacheKey {
     packet_count: u64,
@@ -230,7 +220,7 @@ impl Registry {
         activity
     }
 
-    pub fn take_pending_inspect(&self, id: u64) -> Vec<String> {
+    fn take_pending_inspect(&self, id: u64) -> Vec<String> {
         let Some(state) = self.sessions.lock().unwrap().get(&id).cloned() else {
             return Vec::new();
         };
@@ -379,7 +369,7 @@ impl Registry {
     pub fn reload_rules(&self) {
         self.evaluators.lock().unwrap().clear();
     }
-    pub fn notifications(&self, id: u64, focused: bool) -> Result<Vec<events::Notify>> {
+    fn notifications(&self, id: u64, focused: bool) -> Result<Vec<events::Notify>> {
         let state = self
             .sessions
             .lock()
@@ -578,10 +568,6 @@ impl Registry {
             )
             .context("Player has no records in this encounter")?;
         Ok((report, key))
-    }
-    pub fn player_report(&self, id: u64, server: u32, player: u32) -> Result<report::PlayerReport> {
-        self.player_report_with_key(id, server, player)
-            .map(|(report, _)| report)
     }
     pub fn player_logs(
         &self,
@@ -949,43 +935,6 @@ impl Registry {
             _ => anyhow::bail!("Unknown meter action"),
         };
         Ok(())
-    }
-    pub fn skills(&self, id: u64, server: u32, player: u32) -> Result<Vec<SkillView>> {
-        let state = self
-            .sessions
-            .lock()
-            .unwrap()
-            .get(&id)
-            .cloned()
-            .context("Meter session is closed")?;
-        let preferences = self
-            .preferences
-            .lock()
-            .unwrap()
-            .get(&id)
-            .map(|(_, settings)| settings.clone())
-            .unwrap_or_else(|| Arc::new(Preferences::default()));
-        let state = state.lock().unwrap();
-        let key = toolbox_meter::entity::PlayerKey { server, player };
-        let selection = selection(&state, &preferences);
-        let mut rows: Vec<_> = toolbox_meter::aggregate::skills(&state.meter.hits, key, selection)
-            .into_iter()
-            .map(|(skill, stats)| SkillView {
-                id: skill.id,
-                name: state.skill_label(key, skill.id, skill.periodic),
-                periodic: skill.periodic,
-                kind: format!("{:?}", skill.kind),
-                amount: stats.amount,
-                hits: stats.hits,
-                crit_rate: if stats.hits == 0 {
-                    0.0
-                } else {
-                    stats.critical_hits as f64 * 100.0 / stats.hits as f64
-                },
-            })
-            .collect();
-        rows.sort_by(|a, b| b.amount.cmp(&a.amount));
-        Ok(rows)
     }
     pub fn configure(&self, id: u64, settings: Preferences) -> Result<()> {
         self.configure_live(id, settings, true)

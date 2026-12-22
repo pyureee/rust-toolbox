@@ -899,20 +899,6 @@ impl State {
             }
         }
     }
-    pub fn skill_label(&self, player: PlayerKey, skill: u32, periodic: bool) -> String {
-        if periodic {
-            return self.catalog.hotdots.get(skill).name.to_string();
-        }
-        let entity = self
-            .meter
-            .entities
-            .all()
-            .find(|entity| entity.player() == Some(player));
-        entity
-            .and_then(|entity| self.catalog.skill_for_template(entity.template, skill))
-            .map(|skill| skill.name.to_string())
-            .unwrap_or_else(|| skill.to_string())
-    }
     fn disposition(&mut self, result: std::result::Result<(), Rejected>) {
         if let Err(reason) = result {
             *self.rejected.entry(format!("{reason:?}")).or_default() += 1;

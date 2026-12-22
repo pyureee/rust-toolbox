@@ -4,7 +4,7 @@ Automatically banks items that exist in both your bank and inventory with minima
 
 # Commands
 
-**/8 banker** | Toggles the module on/off (default on)
+**/8 banker** | Toggles the module on/off (default off)
 
 **/8 banker delay number** | Sets the amount of delay between each item banking in ms (default 150ms)
 

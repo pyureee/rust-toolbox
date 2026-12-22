@@ -11,6 +11,7 @@ use std::{
 use toolbox_native::frontend::{block_settings, Controller};
 
 mod auto_block;
+mod auto_pet;
 mod auto_pot;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -86,15 +87,24 @@ impl Section {
 
 // Preserve common acronyms and split snake_case, camelCase and acronym boundaries.
 fn field_label(module: &str, key: &str) -> String {
-    if module == "auto-pot" {
-        if let Some(name) = auto_pot::saved_label(key) {
-            return name.into();
-        }
+    let switches: &[&[cards::Switch]] = match module {
+        "fps-utils" => &fps::SWITCHES,
+        "tera-guide" => &[&guide::SWITCHES],
+        "ngsp_100" => &[ngsp::SWITCHES],
+        "true-everful-nostrum" => &[nostrum::SWITCHES],
+        "achievement-tracker" => &[achievements::SWITCHES],
+        _ => &[],
+    };
+    let switch = switches.iter().copied().flatten().find(|(name, ..)| *name == key);
+    if let Some(name) = match module {
+        "auto-pot" => auto_pot::saved_label(key),
+        "camera-control" => camera::saved_label(key),
+        "translate-chat" => translate::saved_label(key),
+        _ => switch.map(|(_, title, _)| *title),
     }
-    if module == "camera-control" {
-        if let Some(name) = camera::saved_label(key) {
-            return name.into();
-        }
+    .or_else(|| camera::dial(module, key).map(|dial| dial.label))
+    {
+        return name.into();
     }
     if module == "macro-maker" {
         match key {
@@ -336,6 +346,10 @@ pub struct SettingsWindow {
     boss_cards_menu: Option<boss_cards::BossCardsSlot>,
     potions: Value,
     potions_error: Option<String>,
+    fps: fps::Page,
+    guide: guide::Page,
+    /// The Translate Chat setting whose list of languages is open.
+    language_menu: Option<&'static str>,
     boss_cards_bounds: [gpui::Bounds<gpui::Pixels>; 2],
     colors: Colors,
     focus: BTreeMap<String, FocusHandle>,
@@ -368,52 +382,27 @@ impl SettingsWindow {
         } else {
             Vec::new()
         };
+        let fps = if id == "fps-utils" {
+            fps::Page::load(controller.lock().unwrap().fps_names())
+        } else {
+            fps::Page::default()
+        };
         Ok(cx.new(move |cx: &mut Context<Self>| {
             let input = cx.new(|cx| TextField::new("Enter a value", cx));
             cx.subscribe(&input, |view, _, event, cx| {
                 match event {
                     TextEvent::Changed(text) => {
-                        if let Some(key) = &view.editing {
-                            // Ignore deferred notifications from a previously active field.
-                            if view.error.is_some() && view.input.read(cx).text == *text {
-                                if ninja::is_ninja_key(key) {
-                                    view.error = ninja::validate_edit(key, text)
-                                        .err()
-                                        .map(|error| (key.clone(), error));
-                                } else if auto_pot::is_box(&view.id, key) {
-                                    view.error = auto_pot::validate(key, text)
-                                        .err()
-                                        .filter(|_| !text.trim().is_empty())
-                                        .map(|error| (key.clone(), error));
-                                } else if camera::is_dial(&view.id, key) {
-                                    view.error = camera::validate(key, text)
-                                        .err()
-                                        .filter(|_| !text.trim().is_empty())
-                                        .map(|error| (key.clone(), error));
-                                } else if boss_cards::is_mresist_key(key) {
-                                    view.error = boss_cards::validate_mresist(text)
-                                        .err()
-                                        .map(|error| (key.clone(), error));
-                                } else {
-                                    view.error = view.field(key).and_then(|old| {
-                                        let parsed = match parse_value(old, text) {
-                                            Ok(v) => v,
-                                            Err(error) => return Some((key.clone(), error)),
-                                        };
-                                        if view.id == "ping-remover-legacy" && key == "pb" {
-                                            let n = parsed.as_f64().unwrap_or(f64::NAN);
-                                            if !(210.0..=420.0).contains(&n) {
-                                                return Some((
-                                                    key.clone(),
-                                                    "PB speed should be between 210 and 420.".into(),
-                                                ));
-                                            }
-                                        }
-                                        None
-                                    });
-                                }
-                                cx.notify();
-                            }
+                        // Ignore deferred notifications from a previously active field.
+                        let typing = |_: &String| view.input.read(cx).text == *text;
+                        let Some(key) = view.editing.clone().filter(typing) else { return };
+                        match key.as_str() {
+                            fps::SEARCH => view.fps_search(text, cx),
+                            guide::SEARCH => view.guide_search(text, cx),
+                            _ => {}
+                        }
+                        if view.error.is_some() {
+                            view.error = view.typing_error(&key, text).map(|error| (key, error));
+                            cx.notify();
                         }
                     }
                     TextEvent::Cancel => {
@@ -457,6 +446,9 @@ impl SettingsWindow {
                 boss_cards_menu: None,
                 potions: Value::Null,
                 potions_error: None,
+                fps,
+                guide: Default::default(),
+                language_menu: None,
                 boss_cards_bounds: Default::default(),
                 colors: Colors {
                     ink: 0xf4f6f9,
@@ -469,6 +461,8 @@ impl SettingsWindow {
                 blur_registered: false,
             };
             view.load_potions();
+            view.fps_refresh(cx);
+            view.guide_voices(cx);
             view
         }))
     }
@@ -495,6 +489,9 @@ impl SettingsWindow {
                 return self.data.get(parent)?.get("enabled").filter(|v| v.is_boolean());
             }
         }
+        if self.id == "tera-guide" {
+            return guide::field(&self.data, key);
+        }
         self.class_fields.get(key).or_else(|| self.data.get(key))
     }
 
@@ -520,6 +517,10 @@ impl SettingsWindow {
                         }
                     }
                     c.set_macro_field(class, key, value)
+                } else if let Some(action) = fps::switch(key).filter(|_| self.id == "fps-utils") {
+                    c.fps_action(&action)
+                } else if let Some(action) = guide::switch(key, &value).filter(|_| self.id == "tera-guide") {
+                    c.guide_action(&action)
                 } else {
                     c.set_setting(&self.id, key, value)
                 }
@@ -548,77 +549,102 @@ impl SettingsWindow {
             }
         }
     }
+    /// Runs a change made on a mod's own page, then shows that it was saved or why not.
+    fn save(
+        &mut self,
+        key: &str,
+        label: &str,
+        change: impl FnOnce(&mut Controller) -> anyhow::Result<Value>,
+        cx: &mut Context<Self>,
+    ) -> Option<Value> {
+        let result = self
+            .controller
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Toolbox settings are unavailable"))
+            .and_then(|mut c| change(&mut c));
+        cx.notify();
+        match result {
+            Ok(saved) => {
+                self.error = None;
+                self.saved = Some(label.into());
+                Some(saved)
+            }
+            Err(error) => {
+                self.error = Some((key.into(), format!("{error:#}.")));
+                None
+            }
+        }
+    }
+    /// Shows why a value was not saved.
+    fn refuse(&mut self, key: &str, message: String, cx: &mut Context<Self>) -> bool {
+        self.error = Some((key.into(), message));
+        cx.notify();
+        false
+    }
+    /// Reads what was typed into a plain field.
+    fn parse_field(&self, key: &str, old: &Value, raw: &str) -> Result<Value, String> {
+        let value = parse_value(old, raw)?;
+        if self.id == "ping-remover-legacy"
+            && key == "pb"
+            && !value.as_f64().is_some_and(|n| (210.0..=420.0).contains(&n))
+        {
+            return Err("PB speed should be between 210 and 420.".into());
+        }
+        Ok(value)
+    }
+    /// What is wrong with the text typed so far.
+    fn typing_error(&self, key: &str, text: &str) -> Option<String> {
+        let error = if ninja::is_ninja_key(key) {
+            return ninja::validate_edit(key, text).err();
+        } else if boss_cards::is_mresist_key(key) {
+            return boss_cards::validate_mresist(text).err();
+        } else if auto_pot::is_box(&self.id, key) {
+            auto_pot::validate(key, text).err()
+        } else if fps::is_box(&self.id, key) {
+            fps::validate(key, text).err()
+        } else if let Some(dial) = camera::dial(&self.id, key) {
+            dial.parse(text).err()
+        } else {
+            return self.parse_field(key, self.field(key)?, text).err();
+        };
+        // These boxes may be left empty.
+        error.filter(|_| !text.trim().is_empty())
+    }
+    /// Saves what was typed into a box. If it is refused, `error` says why.
+    fn commit(&mut self, key: &str, raw: &str, cx: &mut Context<Self>) -> bool {
+        if ninja::is_ninja_key(key) {
+            self.ninja_commit_edit(key, raw, cx)
+        } else if boss_cards::is_mresist_key(key) {
+            self.boss_cards_commit_mresist(raw, cx)
+        } else if auto_pot::is_box(&self.id, key) {
+            self.pot_commit(key, raw, cx)
+        } else if fps::is_box(&self.id, key) {
+            self.fps_commit(key, raw, cx)
+        } else if key == guide::SEARCH {
+            // Searching saves nothing.
+            true
+        } else if let Some(dial) = camera::dial(&self.id, key) {
+            self.camera_commit(dial, raw, cx)
+        } else {
+            let value = match self.field(key) {
+                Some(old) => self.parse_field(key, old, raw),
+                None => Err("This setting is no longer available.".into()),
+            };
+            match value {
+                Ok(value) => self.persist(key, value, cx),
+                Err(message) => self.refuse(key, message, cx),
+            }
+        }
+    }
     /// Flush the active editor even if its Enter/blur event has not been delivered yet.
     /// Re-read the actual input entity and complete the write before allowing the tab to close.
     pub fn finish_edit(&mut self, cx: &mut Context<Self>) -> bool {
         // Only Enter commits a recorded binding, never blur or a page change.
         self.cancel_recording(cx);
         if let Some(key) = self.editing.clone() {
-            if ninja::is_ninja_key(&key) {
-                let raw = self.input.read(cx).text.clone();
-                if !self.ninja_commit_edit(&key, &raw, cx) {
-                    return false;
-                }
-                self.editing = None;
-                self.error = None;
-                cx.notify();
-                return true;
-            }
-            if auto_pot::is_box(&self.id, &key) {
-                let raw = self.input.read(cx).text.clone();
-                if !self.pot_commit(&key, &raw, cx) {
-                    return false;
-                }
-                self.editing = None;
-                self.error = None;
-                cx.notify();
-                return true;
-            }
-            if camera::is_dial(&self.id, &key) {
-                let raw = self.input.read(cx).text.clone();
-                if !self.camera_commit(&key, &raw, cx) {
-                    return false;
-                }
-                self.editing = None;
-                self.error = None;
-                cx.notify();
-                return true;
-            }
-            if boss_cards::is_mresist_key(&key) {
-                let raw = self.input.read(cx).text.clone();
-                if !self.boss_cards_commit_mresist(&raw, cx) {
-                    return false;
-                }
-                self.editing = None;
-                self.error = None;
-                cx.notify();
-                return true;
-            }
-            let Some(old) = self.field(&key) else {
-                self.error = Some((key, "This setting is no longer available.".into()));
-                cx.notify();
+            let raw = self.input.read(cx).text.clone();
+            if !self.commit(&key, &raw, cx) {
                 return false;
-            };
-            match parse_value(old, &self.input.read(cx).text) {
-                Ok(value) => {
-                    if self.id == "ping-remover-legacy" && key == "pb" {
-                        let n = value.as_f64().unwrap_or(f64::NAN);
-                        if !(210.0..=420.0).contains(&n) {
-                            self.error =
-                                Some((key, "PB speed should be between 210 and 420.".into()));
-                            cx.notify();
-                            return false;
-                        }
-                    }
-                    if !self.persist(&key, value, cx) {
-                        return false;
-                    }
-                }
-                Err(message) => {
-                    self.error = Some((key, message));
-                    cx.notify();
-                    return false;
-                }
             }
             self.editing = None;
             self.error = None;
@@ -633,12 +659,18 @@ impl SettingsWindow {
         }
         true
     }
+    /// Finishes the active edit before something else is pressed. If that fails,
+    /// the box keeps the keyboard.
+    fn finish_or_refocus(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let done = self.finish_edit(cx);
+        if !done && self.editing.is_some() {
+            self.input.read(cx).focus.clone().focus(window, cx);
+        }
+        done
+    }
     fn activate(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let retrying_this_switch = self.retry.as_ref().is_some_and(|(id, _)| id == key);
-        if !self.finish_edit(cx) {
-            if self.editing.is_some() {
-                self.input.read(cx).focus.clone().focus(window, cx);
-            }
+        if !self.finish_or_refocus(window, cx) {
             return;
         }
         // An explicit retry that succeeded already performed the user's toggle.
@@ -695,6 +727,7 @@ impl SettingsWindow {
             cx.notify();
         }
         let before = (self.potions.clone(), self.potions_error.clone());
+        self.fps_refresh(cx);
         self.load_potions();
         if (&self.potions, &self.potions_error) != (&before.0, &before.1) {
             cx.notify();
@@ -710,7 +743,7 @@ impl SettingsWindow {
     ) -> gpui::AnyElement {
         let p = self.colors;
         let skill_key = key.starts_with("macro.key.");
-        let compact = self.id == "ping-remover-legacy"
+        let compact = matches!(self.id.as_str(), "ping-remover-legacy" | "fps-utils" | "tera-guide" | "ngsp_100" | "true-everful-nostrum" | "translate-chat" | "achievement-tracker")
             || skill_key
             || key.starts_with("macro.repeat.")
             || key.starts_with("macro.active.");
@@ -741,8 +774,7 @@ impl SettingsWindow {
                 .child("Not set")
                 .into_any_element();
         }
-        let click = key.to_string();
-        let press = click.clone();
+        let press = key.to_string();
         let on = value.as_bool();
         let button = div()
             .id(SharedString::from(format!("value-{key}")))
@@ -778,24 +810,14 @@ impl SettingsWindow {
             })
             .when(locked && !value.is_boolean(), |b| b.opacity(0.4))
             .when(!locked, |b| {
-                b.hover(move |s| {
-                    s.bg(tint(p.accent, 0x20))
-                        .border_color(tint(p.accent, 0xb3))
-                })
-                .focus_visible(move |s| s.border_color(rgb(p.accent)))
-                .cursor_pointer()
-                .on_click(cx.listener(move |view, _, window, cx| view.activate(&click, window, cx)))
-                .on_key_down(cx.listener(
-                    move |view, event: &KeyDownEvent, window, cx| {
-                        if !event.is_held
-                            && !event.keystroke.modifiers.control
-                            && matches!(event.keystroke.key.as_str(), "space" | "enter")
-                        {
-                            view.activate(&press, window, cx);
-                            cx.stop_propagation();
-                        }
-                    },
-                ))
+                let b = b
+                    .hover(move |s| {
+                        s.bg(tint(p.accent, 0x20))
+                            .border_color(tint(p.accent, 0xb3))
+                    })
+                    .focus_visible(move |s| s.border_color(rgb(p.accent)))
+                    .cursor_pointer();
+                cards::on_press(b, move |view, window, cx| view.activate(&press, window, cx), cx)
             });
         if let Some(on) = on {
             button
@@ -1025,13 +1047,23 @@ impl SettingsWindow {
         row.into_any_element()
     }
 }
+mod achievements;
 mod actions;
 mod key_capture;
 mod boss_cards;
+mod broker;
 mod camera;
+mod cards;
 mod classes;
+mod fps;
+mod guide;
+mod ngsp;
 mod ninja;
+mod nostrum;
+#[cfg(all(test, feature = "ui-verify"))]
+mod page_test;
 mod scrollbar;
+mod translate;
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.blur_registered {
@@ -1052,47 +1084,31 @@ impl Render for SettingsWindow {
             )
             .detach();
         }
-        if let Some(object) = self.data.as_object() {
-            for key in object.keys().chain(
-                self.class_fields
-                    .as_object()
-                    .into_iter()
-                    .flat_map(|map| map.keys()),
-            ) {
-                self.focus
-                    .entry(key.clone())
-                    .or_insert_with(|| cx.focus_handle());
-            }
-            if self.id == "auto-pot" {
-                for key in auto_pot::focus_keys(&self.potions) {
-                    self.focus.entry(key).or_insert_with(|| cx.focus_handle());
-                }
-            }
-            if self.id == "camera-control" {
-                for key in camera::focus_keys() {
-                    self.focus.entry(key).or_insert_with(|| cx.focus_handle());
-                }
-            }
-            if self.id == "ping-remover-legacy" {
+        let mut keys: Vec<String> = [&self.data, &self.class_fields]
+            .into_iter()
+            .filter_map(Value::as_object)
+            .flat_map(|fields| fields.keys().cloned())
+            .collect();
+        match self.id.as_str() {
+            "auto-pot" => keys.extend(auto_pot::focus_keys(&self.potions)),
+            "fps-utils" => keys.extend(fps::BOXES.map(str::to_owned)),
+            "tera-guide" => keys.extend([guide::SEARCH, guide::SPEAK].map(str::to_owned)),
+            "ping-remover-legacy" => {
                 if self.block_panel.is_some_and(|plugin| self.data[plugin]["enabled"] != true) {
                     self.block_panel = None;
                 }
                 if let Some(plugin) = self.block_panel {
-                    for key in block_settings::fields(&self.data, plugin) {
-                        self.focus.entry(key).or_insert_with(|| cx.focus_handle());
-                    }
+                    keys.extend(block_settings::fields(&self.data, plugin));
                 }
                 for &(key, _) in PR_PLUGINS {
-                    if let Some(plugin) = self.block_plugin(key) {
-                        self.focus.entry(plugin.into()).or_insert_with(|| cx.focus_handle());
-                    }
-                    if self.field(key).is_some() {
-                        self.focus
-                            .entry(key.into())
-                            .or_insert_with(|| cx.focus_handle());
-                    }
+                    keys.extend(self.block_plugin(key).map(str::to_owned));
+                    keys.extend(self.field(key).map(|_| key.to_owned()));
                 }
             }
+            _ => {}
+        }
+        for key in keys {
+            self.focus.entry(key).or_insert_with(|| cx.focus_handle());
         }
         if let Some(key) = self.restore_focus.take() {
             if let Some(target) = self.focus.get(&key) {
@@ -1101,15 +1117,16 @@ impl Render for SettingsWindow {
         }
         let p = self.colors;
         let live = Controller::mod_settings_apply_live(&self.id);
-        let (running, can_reload) = {
+        let (running, can_reload, modules) = {
             let c = self.controller.lock().unwrap();
-            (c.snapshot().engine.is_some(), c.can_reload_module(&self.id))
+            let state = c.snapshot();
+            (state.engine.is_some(), c.can_reload_module(&self.id), state.modules)
         };
+        let loaded = |id: &str| modules.iter().any(|module| module.id == id && module.enabled);
         let is_macro = self.id == "macro-maker";
         let is_ninja = self.id == "ninja-skill-effects";
         let is_boss_cards = self.id == "auto-boss-cards";
-        let is_camera = self.id == "camera-control";
-        let is_pot = self.id == "auto-pot";
+        let is_pr = self.id == "ping-remover-legacy";
         let status = if self.error.as_ref().is_some_and(|(key, _)| key == "reload") {
             "Reload failed".into()
         } else if self.error.is_some() {
@@ -1216,7 +1233,14 @@ impl Render for SettingsWindow {
                             .truncate()
                             .text_size(px(23.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(if self.id == "macro-maker" { "Macro Maker".to_string() } else { self.name.clone() }),
+                            .child(match self.id.as_str() {
+                                "macro-maker" => "Macro Maker".to_string(),
+                                "ngsp_100" => "NGSP".to_string(),
+                                "translate-chat" => "Translate Chat".to_string(),
+                                "achievement-tracker" => "Achievement Tracker".to_string(),
+                                "tera-guide" => "TERA Guide".to_string(),
+                                _ => self.name.clone(),
+                            }),
                     )
                     .child(
                         div()
@@ -1245,24 +1269,58 @@ impl Render for SettingsWindow {
                             ),
                     ),
             )
-            .child(div().text_xs().text_color(rgb(p.muted)).child(
-                if is_macro {
-                    "Click a key, press a new binding, then Enter to confirm or Esc to cancel. Use Save Macro for actions."
-                } else if is_boss_cards {
-                    "Turns on your best card bonuses when you get near a boss. If you are fighting, it waits until you finish."
-                } else if is_pot {
-                    "Don't know an item number? In the Toolbox chat channel in game, type \"pot id\" and a space, Shift + left-click the potion, then press Enter."
-                } else if is_camera {
-                    "Changes show in game right away. Your settings stay on, even after you die or change area."
-                } else if Controller::mod_settings_apply_on_game_start(&self.id) {
+            .child(div().text_xs().text_color(rgb(p.muted)).child(match self.id.as_str() {
+                "macro-maker" => "Click a key, press a new binding, then Enter to confirm or Esc to cancel. Use Save Macro for actions.",
+                "auto-boss-cards" => "Turns on your best card bonuses when you get near a boss. If you are fighting, it waits until you finish.",
+                "auto-pot" => "Don't know an item number? In the Toolbox chat channel in game, type \"pot id\" and a space, Shift + left-click the potion, then press Enter.",
+                "auto-pet" => "Summons and feeds your pet for you.",
+                "true-everful-nostrum" => "Takes nostrum for you before its buff runs out. You need the nostrum or noctenium from Elite status or TERA Club, on your premium item bar.",
+                "fps-utils" => "Hides things you don't need to see, so the game runs smoother. Changes show in game right away.",
+                "tera-guide" => "In game, type \"guide\" in the Toolbox chat channel to turn the guide on or off. Changes here show in game right away.",
+                "broker-watcher" => "Keeps checking the Trade Broker for items you want, and tells you when one is for sale.",
+                "ngsp_100" => "Shows your skills right away instead of waiting for the server, so the game feels smoother with a high ping.",
+                "translate-chat" => "Translates chat while you play, using Google Translate. The messages are sent to Google for this.",
+                "achievement-tracker" => "Tells you each time you get closer to finishing an achievement.",
+                "camera-control" => "Changes show in game right away. Your settings stay on, even after you die or change area.",
+                id if Controller::mod_settings_apply_on_game_start(id) => {
                     "Changes save automatically. They apply the next time TERA starts, once every TERA client is closed."
-                } else {
-                    "Changes save automatically and apply live while connected. Use Reload after editing extra config files on disk."
-                },
-            ));
+                }
+                _ => "Changes save automatically and apply live while connected. Use Reload after editing extra config files on disk.",
+            }));
+        let on = loaded(&self.id) && self.data["enabled"] == true;
+        // Some mods can be turned back on in chat without a restart. My Mods cannot do that.
+        let by_chat = running && loaded(&self.id);
+        // A page made for this mod. Other mods get a plain list of their settings.
+        let own_page = match self.id.as_str() {
+            "ninja-skill-effects" => Some(self.ninja_section(cx)),
+            "auto-boss-cards" => Some(self.boss_cards_section(cx)),
+            "auto-pot" => Some(self.pot_section(cx)),
+            "auto-pet" => Some(self.pet_section(cx)),
+            "true-everful-nostrum" => Some(self.nostrum_section(on, cx)),
+            "fps-utils" => Some(self.fps_section(cx)),
+            "tera-guide" => Some(self.guide_section(on, cx)),
+            "broker-watcher" => Some(self.broker_section(on, by_chat, cx)),
+            "ngsp_100" => Some(self.ngsp_section(on, by_chat, loaded("ping-remover-legacy"), cx)),
+            "translate-chat" => Some(self.translate_section(on, cx)),
+            "achievement-tracker" => Some(self.achievements_section(on, cx)),
+            "camera-control" => Some(self.camera_section(cx)),
+            _ => None,
+        };
+        let is_plain = own_page.is_none();
+        let is_cards = !is_plain && !is_ninja && !is_boss_cards;
+        let tabs = match self.id.as_str() {
+            "fps-utils" => Some(self.fps_tabs(cx)),
+            "tera-guide" => Some(self.guide_tabs(cx)),
+            _ => None,
+        };
+        // Pages with their own scroll bar.
+        let scrolls = is_macro
+            || is_pr
+            || is_ninja
+            || is_cards && !matches!(self.id.as_str(), "camera-control" | "auto-pet");
         let mut list = div()
             .id("mod-settings-scroll")
-            .when(is_macro || is_ninja || is_pot || self.id == "ping-remover-legacy", |list| {
+            .when(scrolls, |list| {
                 list.track_scroll(&self.scroll).min_w_0()
             })
             .when(self.picker_open, |list| {
@@ -1276,24 +1334,11 @@ impl Render for SettingsWindow {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap(px(if is_macro || is_ninja { 7. } else if is_camera || is_pot { 9. } else { 15. }));
-        let mut index = 0;
+            .gap(px(if is_macro || is_ninja { 7. } else if is_cards { 9. } else { 15. }));
+        let mut index = usize::from(!is_plain);
         let mut class_section = 0;
-        let is_pr = self.id == "ping-remover-legacy";
-        if is_ninja {
-            list = list.children(self.ninja_section(cx));
-            index = 1;
-        } else if is_boss_cards {
-            list = list.children(self.boss_cards_section(cx));
-            index = 1;
-        } else if is_pot {
-            list = list.children(self.pot_section(cx));
-            index = 1;
-        } else if is_camera {
-            list = list.children(self.camera_section(cx));
-            index = 1;
-        }
-        for &section in if is_ninja || is_boss_cards || is_camera || is_pot {
+        list = list.children(own_page.into_iter().flatten());
+        for &section in if !is_plain {
             &[][..]
         } else if is_pr {
             &Section::PR[..]
@@ -1404,11 +1449,12 @@ impl Render for SettingsWindow {
             .gap(px(17.))
             .p_5()
             .when(is_macro || is_ninja, |page| page.py_3().gap(px(8.)))
-            .when(is_boss_cards || is_camera || is_pot, |page| page.py_3().gap(px(14.)))
+            .when(is_boss_cards || is_cards, |page| page.py_3().gap(px(14.)))
             .font_family("Segoe UI")
             .text_color(rgb(p.ink))
             .child(header)
-            .child(if is_macro || is_ninja || is_pr || is_pot {
+            .children(tabs)
+            .child(if scrolls {
                 self.scrollable_macros(list, cx).into_any_element()
             } else {
                 list.into_any_element()

@@ -1,4 +1,3 @@
-use serde_json::Value;
 use toolbox_native::logger::format::{self, Packet};
 fn bytes(text: &str) -> Vec<u8> {
     (0..text.len())

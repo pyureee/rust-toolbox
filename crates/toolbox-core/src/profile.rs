@@ -260,10 +260,6 @@ pub fn resolve_profile_dir(arg_profile: Option<&Path>) -> PathBuf {
     normalize_windows_path(&portable)
 }
 
-pub fn is_toolbox_profile(profile: &Path) -> bool {
-    profile.join("mods").is_dir() && profile.join("data/data.json").is_file()
-}
-
 /// Keep the existing meter's own startup update check disabled in this profile.
 pub(crate) fn disable_shinra_auto_update(profile: &Path) -> Result<usize> {
     let mods = profile.join("mods");

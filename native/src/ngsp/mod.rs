@@ -214,12 +214,15 @@ impl Ngsp {
     }
 
     fn start_notices(self: &Arc<Self>, chat: &Arc<Chat>) -> Result<()> {
-        let job = self.library.job().to_string();
-        for group in [job.as_str(), "*"] {
+        let job = self.library.job();
+        for group in [job.to_string().as_str(), "*"] {
             let Some(notices) = self.rules.notices.get(group) else {
                 continue;
             };
             for (index, rule) in notices.iter().enumerate() {
+                if rule.exclude_jobs.contains(&job) {
+                    continue;
+                }
                 let weak = Arc::downgrade(self);
                 let chat = chat.clone();
                 let group = group.to_owned();

@@ -150,22 +150,48 @@ impl SettingsWindow {
     ) -> bool {
         match validate_mresist(raw) {
             Ok(value) => self.persist(MRESIST_KEY, value, cx),
-            Err(message) => {
-                self.error = Some((MRESIST_KEY.into(), message));
-                cx.notify();
-                false
-            }
+            Err(message) => self.refuse(MRESIST_KEY, message, cx),
         }
+    }
+
+    fn boss_cards_mresist(&self) -> f64 {
+        self.data
+            .get(MRESIST_KEY)
+            .map(toolbox_native::js_number::number)
+            .filter(|v| v.is_finite())
+            .map_or(0., |v| v.max(0.))
+    }
+
+    fn boss_cards_edit_mresist(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.boss_cards_menu = None;
+        self.editing = Some(MRESIST_KEY.into());
+        let cur = self.boss_cards_mresist();
+        self.input
+            .update(cx, |input, cx| input.set_text(format_mresist(cur), cx));
+        self.input.read(cx).focus.clone().focus(window, cx);
+        cx.notify();
+    }
+
+    fn boss_cards_toggle(&mut self, slot: BossCardsSlot, cx: &mut Context<Self>) {
+        if !self.finish_edit(cx) {
+            return;
+        }
+        self.boss_cards_menu = if self.boss_cards_menu == Some(slot) {
+            None
+        } else {
+            self.boss_cards_collections = self
+                .controller
+                .lock()
+                .unwrap()
+                .read_boss_cards_collections();
+            Some(slot)
+        };
+        cx.notify();
     }
 
     fn boss_cards_mresist_card(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = self.colors;
-        let current = self
-            .data
-            .get(MRESIST_KEY)
-            .map(toolbox_native::js_number::number)
-            .filter(|v| v.is_finite())
-            .map_or(0., |v| v.max(0.));
+        let current = self.boss_cards_mresist();
         let editing = self.editing.as_deref() == Some(MRESIST_KEY);
         let error = self
             .error
@@ -195,7 +221,7 @@ impl SettingsWindow {
                 .child(self.input.clone())
                 .into_any_element()
         } else {
-            div()
+            let value = div()
                 .id("boss-cards-mresist")
                 .track_focus(&focus.tab_index(0).tab_stop(true))
                 .w(px(190.))
@@ -224,42 +250,8 @@ impl SettingsWindow {
                         .text_xs()
                         .text_color(rgb(p.accent))
                         .child("Change"),
-                )
-                .on_click(cx.listener(|view, _, window, cx| {
-                    view.boss_cards_menu = None;
-                    view.editing = Some(MRESIST_KEY.into());
-                    let cur = view
-                        .data
-                        .get(MRESIST_KEY)
-                        .map(toolbox_native::js_number::number)
-                        .filter(|v| v.is_finite())
-                        .map_or(0., |v| v.max(0.));
-                    view.input
-                        .update(cx, |input, cx| input.set_text(format_mresist(cur), cx));
-                    view.input.read(cx).focus.clone().focus(window, cx);
-                    cx.notify();
-                }))
-                .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
-                    if !event.is_held
-                        && !event.keystroke.modifiers.control
-                        && matches!(event.keystroke.key.as_str(), "space" | "enter")
-                    {
-                        view.boss_cards_menu = None;
-                        view.editing = Some(MRESIST_KEY.into());
-                        let cur = view
-                            .data
-                            .get(MRESIST_KEY)
-                            .map(toolbox_native::js_number::number)
-                            .filter(|v| v.is_finite())
-                            .map_or(0., |v| v.max(0.));
-                        view.input
-                            .update(cx, |input, cx| input.set_text(format_mresist(cur), cx));
-                        view.input.read(cx).focus.clone().focus(window, cx);
-                        cx.stop_propagation();
-                        cx.notify();
-                    }
-                }))
-                .into_any_element()
+                );
+            cards::on_press(value, Self::boss_cards_edit_mresist, cx).into_any_element()
         };
 
         let card = div()
@@ -449,45 +441,14 @@ impl SettingsWindow {
                     .text_color(rgb(p.ink))
                     .child(if open { "▲" } else { "▼" }),
             )
-            .on_click(cx.listener(move |view, _, _, cx| {
-                if !view.finish_edit(cx) {
-                    return;
-                }
-                view.boss_cards_menu = if view.boss_cards_menu == Some(slot) {
-                    None
-                } else {
-                    view.boss_cards_collections = view
-                        .controller
-                        .lock()
-                        .unwrap()
-                        .read_boss_cards_collections();
-                    Some(slot)
-                };
-                cx.notify();
-            }))
             .on_key_down(cx.listener(move |view, event: &KeyDownEvent, _, cx| {
-                if !event.is_held {
-                    match event.keystroke.key.as_str() {
-                        "space" | "enter" => {
-                            if view.finish_edit(cx) {
-                                view.boss_cards_menu = if view.boss_cards_menu == Some(slot) {
-                                    None
-                                } else {
-                                    Some(slot)
-                                };
-                                cx.stop_propagation();
-                                cx.notify();
-                            }
-                        }
-                        "escape" if view.boss_cards_menu == Some(slot) => {
-                            view.boss_cards_menu = None;
-                            cx.stop_propagation();
-                            cx.notify();
-                        }
-                        _ => {}
-                    }
+                if event.keystroke.key == "escape" && view.boss_cards_menu == Some(slot) {
+                    view.boss_cards_menu = None;
+                    cx.stop_propagation();
+                    cx.notify();
                 }
             }));
+        let button = cards::on_press(button, move |view, _, cx| view.boss_cards_toggle(slot, cx), cx);
 
         div()
             .flex()

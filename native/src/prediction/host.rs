@@ -103,18 +103,6 @@ pub fn flat_u64(ty: &CompiledFieldType, value: u64) -> Option<FieldValue> {
         _ => return None,
     })
 }
-pub fn flat_i64(ty: &CompiledFieldType, value: i64) -> Option<FieldValue> {
-    Some(match ty {
-        CompiledFieldType::Int64 => FieldValue::Int64(value),
-        CompiledFieldType::UInt64 => FieldValue::UInt64(value as u64),
-        CompiledFieldType::Int32 => FieldValue::Int32(value as i32),
-        CompiledFieldType::UInt32 => FieldValue::UInt32(value as u32),
-        CompiledFieldType::Int16 => FieldValue::Int16(value as i16),
-        CompiledFieldType::UInt16 => FieldValue::UInt16(value as u16),
-        CompiledFieldType::Byte => FieldValue::Byte(value as u8),
-        _ => return None,
-    })
-}
 pub fn flat_skill(ty: &CompiledFieldType, skill: SkillId) -> Option<FieldValue> {
     Some(match ty {
         CompiledFieldType::SkillId => FieldValue::SkillId(skill),
@@ -705,44 +693,6 @@ impl Host {
         let version = self.kernel.library.packet.get(name, None)?;
         dispatch.flat_layout(name, Some(version))
     }
-    pub fn hook_ro_shared<F>(
-        &self,
-        dispatch: &mut Dispatch,
-        name: &str,
-        options: HookOptions,
-        callback: F,
-    ) -> Result<()>
-    where
-        F: Fn(&Host, &mut Dispatch, &Arc<Value>, bool) -> Result<Option<bool>>
-            + Send
-            + Sync
-            + 'static,
-    {
-        let name = name.to_owned();
-        let packet_name = name.clone();
-        let host = self.clone();
-        let version = self.kernel.library.packet.get(&name, None)?;
-        self.runtime.clone().hook_parsed_readonly(
-            &self.owner,
-            dispatch,
-            &name,
-            version,
-            options,
-            move |dispatch, fields, fake, _| {
-                let shared = crate::game_model::shared_packet(dispatch, version, fields);
-                match callback(&host, dispatch, &shared, fake) {
-                    Ok(Some(false)) => Some(false),
-                    Ok(_) => None,
-                    Err(error) => {
-                        host.runtime
-                            .record_error(format!("PR {packet_name}: {error:#}"));
-                        None
-                    }
-                }
-            },
-        )?;
-        Ok(())
-    }
     pub fn hook_ro<F>(
         &self,
         dispatch: &mut Dispatch,
@@ -819,115 +769,6 @@ impl Host {
                 };
                 let shared = crate::game_model::shared_packet(dispatch, version, fields);
                 match callback(&host, dispatch, &shared, fake) {
-                    Ok(Some(false)) => Some(false),
-                    Ok(_) => None,
-                    Err(error) => {
-                        host.runtime
-                            .record_error(format!("PR {packet_name}: {error:#}"));
-                        None
-                    }
-                }
-            },
-        )?;
-        Ok(())
-    }
-    pub fn hook_for_job<F>(
-        &self,
-        dispatch: &mut Dispatch,
-        job: u32,
-        name: &str,
-        options: HookOptions,
-        callback: F,
-    ) -> Result<()>
-    where
-        F: Fn(&Host, &mut Dispatch, &mut Value, bool) -> Result<Option<bool>>
-            + Send
-            + Sync
-            + 'static,
-    {
-        let name = name.to_owned();
-        let packet_name = name.clone();
-        let host = self.clone();
-        let version = self.kernel.library.packet.get(&name, None)?;
-        self.runtime.clone().hook_lazy_cow(
-            &self.owner,
-            dispatch,
-            &name,
-            version,
-            options,
-            move |dispatch, view, fake, _| {
-                if host.kernel.library.job() != job {
-                    return CowHookOutcome::Pass;
-                }
-                let fields = match view.parsed(dispatch) {
-                    Ok(fields) => fields,
-                    Err(error) => {
-                        host.runtime
-                            .record_error(format!("PR {packet_name}: {error:#}"));
-                        return CowHookOutcome::Pass;
-                    }
-                };
-                let shared = crate::game_model::shared_packet(dispatch, version, fields);
-                let mut event = (*shared).clone();
-                let result: Result<CowHookOutcome> = (|| match callback(&host, dispatch, &mut event, fake)? {
-                    Some(false) => Ok(CowHookOutcome::Silenced),
-                    Some(true) => {
-                        let mut updated = fields.clone();
-                        let converted =
-                            crate::packet::event(dispatch, &packet_name, version, &event)?;
-                        for (key, value) in converted {
-                            let unchanged = updated
-                                .get(&key)
-                                .map(crate::game_model::value)
-                                .as_ref()
-                                == event.get(&key);
-                            if !unchanged {
-                                updated.insert(key, value);
-                            }
-                        }
-                        Ok(CowHookOutcome::Modified(updated))
-                    }
-                    None => Ok(CowHookOutcome::Pass),
-                })();
-                match result {
-                    Ok(outcome) => outcome,
-                    Err(error) => {
-                        host.runtime
-                            .record_error(format!("PR {packet_name}: {error:#}"));
-                        CowHookOutcome::Pass
-                    }
-                }
-            },
-        )?;
-        Ok(())
-    }
-    pub fn hook_readonly<F>(
-        &self,
-        dispatch: &mut Dispatch,
-        name: &str,
-        options: HookOptions,
-        callback: F,
-    ) -> Result<()>
-    where
-        F: Fn(&Host, &mut Dispatch, &mut Value, bool) -> Result<Option<bool>>
-            + Send
-            + Sync
-            + 'static,
-    {
-        let name = name.to_owned();
-        let packet_name = name.clone();
-        let host = self.clone();
-        let version = self.kernel.library.packet.get(&name, None)?;
-        self.runtime.clone().hook_parsed_readonly(
-            &self.owner,
-            dispatch,
-            &name,
-            version,
-            options,
-            move |dispatch, fields, fake, _| {
-                let shared = crate::game_model::shared_packet(dispatch, version, fields);
-                let mut event = (*shared).clone();
-                match callback(&host, dispatch, &mut event, fake) {
                     Ok(Some(false)) => Some(false),
                     Ok(_) => None,
                     Err(error) => {

@@ -105,8 +105,14 @@ pub(crate) fn install(
     if id == "auto-banker" {
         return crate::banker::install(root, runtime, owner, dispatch, chat, services);
     }
+    if id == crate::achievements::ID {
+        return crate::achievements::install(runtime, owner, dispatch, chat, services);
+    }
     if id == "auto-wine" {
         return crate::auto_wine::install(root, runtime, owner, dispatch, chat, _clock, services);
+    }
+    if id == "true-everful-nostrum" {
+        return crate::everful_nostrum::install(runtime, owner, dispatch, chat, services);
     }
     if id == "tera-guide" {
         return crate::guide::install(runtime, owner, dispatch, chat, _clock, services);
@@ -151,17 +157,7 @@ pub(crate) fn install(
         save_state: None,
         restore_state: None,
     };
-    let prefix = services
-        .labels
-        .get(id)
-        .cloned()
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| {
-            crate::ports::revisions_shared()[id]["label"]
-                .as_str()
-                .unwrap_or(id)
-                .to_owned()
-        });
+    let prefix = services.label(id, crate::ports::revisions_shared()[id]["label"].as_str().unwrap_or(id));
     match id {
         "instant-everything" => {
             let settings = services.settings.get(id)?;

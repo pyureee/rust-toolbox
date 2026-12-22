@@ -1029,13 +1029,6 @@ impl Party {
     pub fn members(&self) -> Vec<Value> {
         self.members.lock().unwrap().clone()
     }
-    pub fn is_member(&self, id: u64) -> bool {
-        self.members
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|member| member["gameId"] == id)
-    }
     pub fn member(&self, id: u64) -> Option<Value> {
         self.members
             .lock()
@@ -1043,9 +1036,6 @@ impl Party {
             .iter()
             .find(|member| member["gameId"] == id)
             .cloned()
-    }
-    pub fn in_party(&self) -> bool {
-        !self.members.lock().unwrap().is_empty()
     }
     fn emit_list(&self, dispatch: &mut Dispatch) {
         event(
@@ -1206,17 +1196,6 @@ impl Glyphs {
             .filter(|(_, enabled)| **enabled)
             .map(|(id, _)| id.to_string())
             .collect()
-    }
-    pub fn is_known(&self, id: u32) -> bool {
-        self.known.lock().unwrap().contains_key(&id)
-    }
-    pub fn is_enabled(&self, id: u32) -> bool {
-        self.known
-            .lock()
-            .unwrap()
-            .get(&id)
-            .copied()
-            .unwrap_or(false)
     }
     pub fn known(&self) -> BTreeMap<u32, bool> {
         self.known.lock().unwrap().clone()

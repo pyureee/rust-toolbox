@@ -450,10 +450,6 @@ impl HotDots {
     pub fn shrink_to_fit(&mut self) {
         self.entries.shrink_to_fit();
     }
-    pub fn short_names(&mut self, text: &str) -> Result<()> {
-        let mut intern: HashSet<Arc<str>> = HashSet::new();
-        self.short_names_with_intern(text, &mut intern)
-    }
     pub fn short_names_with_intern(
         &mut self,
         text: &str,

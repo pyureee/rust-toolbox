@@ -28,6 +28,7 @@ const IDS: &[&str] = &[
     "auto-pot",
     "auto-vanguard",
     "auto-wine",
+    "true-everful-nostrum",
     "barsetrum.js",
     "broker-watcher",
     "justspamf",
@@ -38,6 +39,7 @@ const IDS: &[&str] = &[
     "ping-remover-legacy",
     "resistance-tracker",
     "salt-remover",
+    "achievement-tracker",
     "tera-guide",
     "translate-chat",
 ];
@@ -53,8 +55,8 @@ fn path(dir: &Path, id: &str) -> std::path::PathBuf {
 /// their commands registered even when the user turns the effect off.
 pub fn live_switch(id: &str) -> bool {
     matches!(id, "tera-guide" | "afker" | "auto-banker" | "auto-cutscene"
-        | "auto-pet" | "auto-vanguard" | "auto-wine" | "justspamf" | "no-more-motes"
-        | "salt-remover" | "translate-chat")
+        | "auto-pet" | "auto-vanguard" | "auto-wine" | "true-everful-nostrum" | "justspamf" | "no-more-motes"
+        | "salt-remover" | "achievement-tracker" | "translate-chat")
 }
 pub(super) fn key(id: &str) -> &'static str {
     if id == "auto-cutscene" {
@@ -78,11 +80,14 @@ fn decode(id: &str, raw: &[u8]) -> Option<bool> {
 }
 fn load(file: &Path, id: &str) -> std::io::Result<Vec<u8>> {
     match std::fs::read(file) {
-        Err(e) if matches!(id, "anti-bodyblock" | "pinger.js") && e.kind() == std::io::ErrorKind::NotFound => {
+        Err(e) if matches!(id, "anti-bodyblock" | "pinger.js" | "true-everful-nostrum") && e.kind() == std::io::ErrorKind::NotFound => {
             Ok(br#"{"enabled":true}"#.to_vec())
         }
         Err(e) if id == "barsetrum.js" && e.kind() == std::io::ErrorKind::NotFound => {
             Ok(br#"{"enabled":false}"#.to_vec())
+        }
+        Err(e) if id == crate::achievements::ID && e.kind() == std::io::ErrorKind::NotFound => {
+            Ok(serde_json::to_vec(&crate::achievements::settings_file())?)
         }
         result => result,
     }

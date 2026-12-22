@@ -219,10 +219,6 @@ impl ActionState {
         self.last_stage.value_ref()
     }
     #[inline]
-    pub fn last_end_value(&self) -> &Value {
-        self.last_end.value_ref()
-    }
-    #[inline]
     pub fn server_stage_value(&self) -> &Value {
         self.server_stage.value_ref()
     }
@@ -2185,37 +2181,6 @@ impl Core {
             packets: Arc::new(packets),
         }
     }
-    pub fn last_frame_shared(&self) -> Arc<LastFrame> {
-        let mut state = self.state.lock().unwrap();
-        if !state.last.external_handles {
-            if let Some(cached) = &state.last.frame_cache {
-                return cached.clone();
-            }
-        }
-        let latest_id = state.last.latest;
-        let latest = state.last.materialize_id(latest_id).lock().unwrap().shared();
-        let block = state.last.block.materialize().lock().unwrap().shared();
-        let packet_entries: Vec<(Arc<str>, u64)> = state
-            .last
-            .packets
-            .iter()
-            .map(|(k, &v)| (k.clone(), v))
-            .collect();
-        let mut packets = BTreeMap::new();
-        for (key, slot_id) in packet_entries {
-            let shared = state.last.materialize_id(slot_id).lock().unwrap().shared();
-            packets.insert(key, shared);
-        }
-        let frame = Arc::new(LastFrame {
-            latest,
-            block,
-            packets: Arc::new(packets),
-        });
-        if !state.last.external_handles {
-            state.last.frame_cache = Some(frame.clone());
-        }
-        frame
-    }
     pub fn set_action_speed(&self, value: Value) -> Result<()> {
         anyhow::ensure!(value.is_object(), "Invalid action speed");
         let typed = Speed {
@@ -2257,17 +2222,6 @@ impl Core {
         action.speed_real = speed.real;
         action.has_speed = true;
         action.cache = None;
-    }
-    pub fn set_action_effects(&self, effects: Value) -> Result<()> {
-        anyhow::ensure!(effects.is_object(), "Action effects must be an object");
-        let typed = AppliedEffects::from_value(&effects);
-        let mut state = self.state.lock().unwrap();
-        let action = Arc::make_mut(&mut state.action);
-        action.effects = Arc::new(effects);
-        action.effects_typed = typed;
-        action.has_effects = true;
-        action.cache = None;
-        Ok(())
     }
     pub fn set_action_effects_typed(&self, effects: AppliedEffects) -> Result<()> {
         let mut state = self.state.lock().unwrap();
@@ -2314,21 +2268,6 @@ impl Core {
     }
     pub fn passives_version(&self) -> u64 {
         self.passives_version.load(Ordering::Acquire)
-    }
-    pub fn last_info(&self) -> Value {
-        let state = self.state.lock().unwrap();
-        let packets: serde_json::Map<_, _> = state
-            .last
-            .packets
-            .iter()
-            .map(|(name, &slot_id)| {
-                (
-                    name.to_string(),
-                    state.last.slots[&slot_id].snapshot_value(),
-                )
-            })
-            .collect();
-        json!({"latest":state.last.slots[&state.last.latest].snapshot_value(),"defendSuccess":state.last.block.snapshot_value(),"packet":packets,"skillList":*state.last.skill_list})
     }
     pub fn cache_packet(&self, name: &str, event: Value) {
         self.last(name, event);

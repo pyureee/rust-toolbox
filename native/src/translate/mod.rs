@@ -17,13 +17,28 @@ use std::{
     sync::{Arc, Mutex},
 };
 use toolbox_core::{Dispatch, FieldValue, HookOptions};
-const LANGUAGES: &[&str] = &[
-    "af", "sq", "ar", "az", "eu", "bn", "be", "bg", "ca", "zh-CN", "zh-TW", "hr", "cs", "da", "nl",
-    "en", "eo", "et", "tl", "fi", "fr", "gl", "ka", "de", "el", "gu", "ht", "iw", "hi", "hu", "is",
-    "id", "ga", "it", "ja", "kn", "ko", "la", "lv", "lt", "mk", "ms", "mt", "no", "fa", "pl", "pt",
-    "ro", "ru", "sr", "sk", "sl", "es", "sw", "sv", "ta", "te", "th", "tr", "uk", "ur", "vi", "cy",
-    "yi", "any",
+/// Every language with its name, as shown on the settings page.
+pub const LANGUAGES: &[(&str, &str)] = &[
+    ("af", "Afrikaans"), ("sq", "Albanian"), ("ar", "Arabic"), ("az", "Azerbaijani"),
+    ("eu", "Basque"), ("be", "Belarusian"), ("bn", "Bengali"), ("bg", "Bulgarian"),
+    ("ca", "Catalan"), ("zh-CN", "Chinese (Simplified)"), ("zh-TW", "Chinese (Traditional)"),
+    ("hr", "Croatian"), ("cs", "Czech"), ("da", "Danish"), ("nl", "Dutch"), ("en", "English"),
+    ("eo", "Esperanto"), ("et", "Estonian"), ("tl", "Filipino"), ("fi", "Finnish"),
+    ("fr", "French"), ("gl", "Galician"), ("ka", "Georgian"), ("de", "German"), ("el", "Greek"),
+    ("gu", "Gujarati"), ("ht", "Haitian Creole"), ("iw", "Hebrew"), ("hi", "Hindi"),
+    ("hu", "Hungarian"), ("is", "Icelandic"), ("id", "Indonesian"), ("ga", "Irish"),
+    ("it", "Italian"), ("ja", "Japanese"), ("kn", "Kannada"), ("ko", "Korean"), ("la", "Latin"),
+    ("lv", "Latvian"), ("lt", "Lithuanian"), ("mk", "Macedonian"), ("ms", "Malay"),
+    ("mt", "Maltese"), ("no", "Norwegian"), ("fa", "Persian"), ("pl", "Polish"),
+    ("pt", "Portuguese"), ("ro", "Romanian"), ("ru", "Russian"), ("sr", "Serbian"),
+    ("sk", "Slovak"), ("sl", "Slovenian"), ("es", "Spanish"), ("sw", "Swahili"),
+    ("sv", "Swedish"), ("ta", "Tamil"), ("te", "Telugu"), ("th", "Thai"), ("tr", "Turkish"),
+    ("uk", "Ukrainian"), ("ur", "Urdu"), ("vi", "Vietnamese"), ("cy", "Welsh"), ("yi", "Yiddish"),
 ];
+/// The chat commands also accept "any", which is not a language of its own.
+fn known(language: &str) -> bool {
+    language == "any" || LANGUAGES.iter().any(|(code, _)| *code == language)
+}
 struct Job {
     name: String,
     version: u32,
@@ -193,7 +208,7 @@ impl Translator {
                     )?;
                     return Ok(());
                 };
-                if !LANGUAGES.contains(&language) {
+                if !known(language) {
                     format!("Error: {language} is not a valid language. See readme for available languages.{}",if source{" Recommended Setting: auto"}else{""})
                 } else if !source && language == "auto" {
                     "Error: Target Language cannot be auto.".into()
@@ -206,7 +221,7 @@ impl Translator {
             }
             Some("send") => {
                 let response = if let Some(language) = language {
-                    if LANGUAGES.contains(&language) {
+                    if known(language) {
                         self.settings.change("sendMode", json!(true), false)?;
                         self.settings.change("sendLang", json!(language), false)?;
                         format!("Now translating outgoing messages to: {language}")
@@ -283,12 +298,7 @@ pub(crate) fn install(
         backend,
         model,
         chat,
-        prefix: services
-            .labels
-            .get("translate-chat")
-            .filter(|s| !s.is_empty())
-            .cloned()
-            .unwrap_or_else(|| "translate-chat".into()),
+        prefix: services.label("translate-chat", "translate-chat"),
         publisher: services.publisher.clone(),
         owner: owner.clone(),
     });

@@ -194,6 +194,17 @@ fn data_target(scripts: Option<&serde_json::Map<String, Value>>, relative: &str)
     None
 }
 
+/// The name and author shown in My Mods.
+fn details(info: &toolbox_core::ModInfo) -> crate::desktop::ModDetails {
+    let mut details = crate::desktop::details(info);
+    if info.name == crate::achievements::ID {
+        // The original only has its folder name and no settings.
+        details.name = crate::achievements::NAME.into();
+        details.settings = true;
+    }
+    details
+}
+
 fn module(
     root: &Path,
     staging: &Path,
@@ -411,10 +422,16 @@ fn module(
             }
         }
     }
+    if info.name == crate::achievements::ID {
+        let file = staging.join("modules").join(&info.name).join("config.json");
+        if !file.exists() {
+            write(&file, &serde_json::to_vec_pretty(&crate::achievements::settings_file())?)?;
+        }
+    }
     code_hashes.sort();
     settings_hashes.sort();
     let mut dependencies = info.dependencies.clone();
-    if matches!(info.name.as_str(), "ping-remover-legacy" | "lotus-cycle")
+    if matches!(info.name.as_str(), "ping-remover-legacy" | "lotus-cycle" | "true-everful-nostrum")
         && !dependencies.iter().any(|id| id == "tera-game-state")
     {
         dependencies.push("tera-game-state".into());
@@ -514,7 +531,7 @@ pub fn install_local_native(
         let _ = fs::rename(&target, &assets);
         return Err(error);
     }
-    let detail = crate::desktop::details(&info);
+    let detail = details(&info);
     let mut catalog = crate::desktop::catalog(root, &profile.modules)?;
     catalog.insert(id.clone(), detail.clone());
     crate::desktop::write_json(&root.join("module-catalog.json"), &catalog)?;
@@ -633,7 +650,7 @@ pub fn import_profile(
     let ui_catalog: std::collections::BTreeMap<_, _> = original_infos
         .iter()
         .filter(|info| !info.name.eq_ignore_ascii_case("skill-emulator"))
-        .map(|info| (info.name.clone(), crate::desktop::details(info)))
+        .map(|info| (info.name.clone(), details(info)))
         .collect();
     write(
         &staging.path().join("module-catalog.json"),
@@ -852,6 +869,31 @@ mod tests {
             data
         );
         assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 1);
+    }
+    #[test]
+    fn old_achievement_tracker_folder_gets_settings_and_a_name() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("source");
+        source(&root);
+        let tracker = root.join("mods/achievement-tracker");
+        fs::create_dir_all(&tracker).unwrap();
+        fs::write(tracker.join("module.json"), r#"{"name":"achievement-tracker","author":"Memenymous","options":{"reloadable":true}}"#).unwrap();
+        fs::write(tracker.join("index.js"), "tracker").unwrap();
+        let destination = temp.path().join("native");
+        import_profile(&root, &destination, 1, 100, 0).unwrap();
+        let modules = destination.join("modules");
+        let saved: Value = serde_json::from_slice(&fs::read(modules.join("achievement-tracker/config.json")).unwrap()).unwrap();
+        assert_eq!(saved, json!({"version":1,"data":{"enabled":true,"screen":true,"chat":true}}));
+        let profile = Profile::load(&destination).unwrap();
+        let entry = profile.modules.iter().find(|module| module.id == "achievement-tracker").unwrap();
+        assert!(entry.enabled && entry.reloadable);
+        assert_eq!(entry.command_prefix, "achievement-tracker");
+        let catalog = crate::desktop::catalog(&destination, &profile.modules).unwrap();
+        let shown = &catalog["achievement-tracker"];
+        assert_eq!((shown.name.as_str(), shown.author.as_str(), shown.settings), ("Achievement Tracker", "Memenymous", true));
+        // The switch in My Mods works even if the file is lost.
+        fs::remove_file(modules.join("achievement-tracker/config.json")).unwrap();
+        assert_eq!(crate::frontend::saved_features::setting(&modules, "achievement-tracker"), Some(true));
     }
     #[test]
     fn original_lotus_cycle_download_installs_as_native_port_requiring_game_state() {

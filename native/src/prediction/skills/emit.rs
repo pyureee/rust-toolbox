@@ -7,24 +7,6 @@ use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use toolbox_core::{Dispatch, FieldValue as F, SkillId, Vec3};
-fn vector(value: &Value) -> Vec3 {
-    if truth(value) {
-        Vec3 {
-            x: n(value.get("x")),
-            y: n(value.get("y")),
-            z: n(value.get("z")),
-        }
-    } else {
-        Vec3 {
-            x: 0.,
-            y: 0.,
-            z: 0.,
-        }
-    }
-}
-fn vvalue(value: Vec3) -> Value {
-    json!({"x":value.x,"y":value.y,"z":value.z})
-}
 fn skill(id: u32) -> F {
     F::SkillId(SkillId {
         npc: false,
@@ -38,21 +20,6 @@ fn skill(id: u32) -> F {
 impl Evaluate<'_> {
     pub fn value(&self, skill: u32, key: &str) -> Option<Value> {
         self.tables.field_value(skill, key)
-    }
-    pub fn abnormalities_start(&self, skill: u32) -> Value {
-        self.value(skill, "abnormalityApply")
-            .filter(truth)
-            .unwrap_or_else(|| json!([]))
-    }
-    pub fn abnormalities_end(&self, skill: u32, on_stage: bool) -> Value {
-        self.tables
-            .nested_field_value(
-                skill,
-                "abnormalityConsume",
-                if on_stage { "stage" } else { "end" },
-            )
-            .filter(truth)
-            .unwrap_or_else(|| json!([]))
     }
     pub fn is_chain(&self, from: u32, to: u32) -> bool {
         if self.job() == 9 {
@@ -130,63 +97,6 @@ impl Evaluate<'_> {
             y: location.y + (heading + direction).sin() * distance,
             z: location.z,
         })
-    }
-    /// The source mutates the effects object for Archer Wind Walk. The caller
-    /// must publish it back when this is a continuation of the current action.
-    pub fn animation_sequence(
-        &self,
-        skill: u32,
-        stage: usize,
-        effects: &mut Value,
-    ) -> Result<Vec<F>> {
-        let _typed = self
-            .tables
-            .typed(skill)
-            .context("Unknown animation sequence metadata")?;
-        let wind_walk = if self.frame.patch >= 114 {
-            [340101, 340102].contains(&skill)
-        } else {
-            skill == 340100
-        };
-        if self.job() == 5 && wind_walk {
-            effects["dist"] = json!(0);
-        }
-        self.animation_sequence_ro(skill, stage, effects)
-    }
-    fn animation_sequence_ro(
-        &self,
-        skill: u32,
-        stage: usize,
-        effects: &Value,
-    ) -> Result<Vec<F>> {
-        let typed = self
-            .tables
-            .typed(skill)
-            .context("Unknown animation sequence metadata")?;
-        let hold = typed.hold_if_not_moving && !self.c_start_skill_moving();
-        let distance = n(effects.get("dist"));
-        if distance == 1. && !hold {
-            return Ok(vec![]);
-        }
-        let Some(raw) = typed
-            .anim_seq
-            .get(stage)
-            .filter(|values| !values.is_empty())
-        else {
-            return Ok(vec![]);
-        };
-        let scale = distance * if hold { 0. } else { 1. };
-        Ok(raw
-            .iter()
-            .map(|step| {
-                F::Object(BTreeMap::from([
-                    ("duration".into(), F::Int32(step.duration)),
-                    ("xyRate".into(), F::Float(step.xy_rate)),
-                    ("zRate".into(), F::Float(step.z_rate)),
-                    ("distance".into(), F::Float((step.distance * scale) as f32)),
-                ]))
-            })
-            .collect())
     }
     pub fn send_stage(
         &self,
@@ -527,22 +437,6 @@ impl Evaluate<'_> {
         )?;
         dispatch.write_message(false, "S_CONNECT_SKILL_ARROW", Some(version), &event)?;
         Ok(true)
-    }
-    pub fn destination_value(
-        &self,
-        skill: u32,
-        stage: usize,
-        effects: &Value,
-        location: &Value,
-        heading: f64,
-    ) -> Result<Value> {
-        Ok(vvalue(self.destination(
-            skill,
-            stage,
-            effects,
-            vector(location),
-            heading,
-        )?))
     }
 }
 #[allow(clippy::too_many_arguments)]

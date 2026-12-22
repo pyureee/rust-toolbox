@@ -41,7 +41,11 @@ impl Backend for Client {
         );
         self.ready.lock().unwrap().push(Completion {
             id: request.id,
-            result: translated(&request.text, &request.target),
+            result: if request.text == "какой это язык" {
+                Ok(Some(format!("from {} to {}", request.source, request.target)))
+            } else {
+                translated(&request.text, &request.target)
+            },
         });
         Ok(())
     }

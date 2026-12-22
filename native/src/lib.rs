@@ -1,6 +1,8 @@
+pub mod achievements;
 mod auto_pet;
 mod auto_pot;
 mod auto_wine;
+mod everful_nostrum;
 mod banker;
 pub mod battle;
 mod box_opener;
@@ -25,7 +27,7 @@ mod friends;
 pub mod frontend;
 pub mod game;
 pub mod game_model;
-mod guide;
+pub mod guide;
 pub mod import;
 pub mod input;
 mod instant;

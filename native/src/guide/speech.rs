@@ -101,6 +101,13 @@ fn format_voice(text: &str) -> String {
     }
     text
 }
+/// Speed and volume. The guide keeps its numbers as decimals, such as 2.0.
+pub(super) fn pace(settings: &Value) -> (i32, u16) {
+    let number = |key: &str, missing: f64| {
+        settings[key].as_f64().filter(|v| *v != 0.).unwrap_or(missing)
+    };
+    (number("rate", 1.).clamp(-10., 10.) as i32, number("volume", 100.).clamp(0., 100.) as u16)
+}
 #[cfg(windows)]
 fn run(rx: Receiver<Request>, allow: bool) {
     use windows::{
@@ -206,16 +213,7 @@ fn run(rx: Receiver<Request>, allow: bool) {
                     if let Some(index) = chosen {
                         let _ = voice.SetVoice(&voices[index].3);
                     }
-                    let rate = settings["rate"]
-                        .as_i64()
-                        .filter(|v| *v != 0)
-                        .unwrap_or(1)
-                        .clamp(-10, 10) as i32;
-                    let volume = settings["volume"]
-                        .as_u64()
-                        .filter(|v| *v != 0)
-                        .unwrap_or(100)
-                        .min(100) as u16;
+                    let (rate, volume) = pace(&settings);
                     let _ = voice.SetRate(rate);
                     let _ = voice.SetVolume(volume);
                     let text: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();

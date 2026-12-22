@@ -1,4 +1,3 @@
-use serde_json::Value;
 use toolbox_native::prediction::skills::table;
 #[test]
 fn every_class_table_and_both_plain_and_legacy_aes_formats_match_the_original_decoder() {

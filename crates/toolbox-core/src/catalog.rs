@@ -62,15 +62,6 @@ impl ModInfo {
         self.raw_name.clone()
     }
 
-    pub fn printable_name(&self) -> String {
-        if let Some(Value::String(cli_name)) = self.options.get("cliName") {
-            if !cli_name.is_empty() && cli_name != &self.name {
-                return format!("\"{}\" ({})", cli_name, self.raw_name);
-            }
-        }
-        format!("\"{}\"", self.raw_name)
-    }
-
     pub fn has_settings_schema(&self) -> bool {
         let p = Path::new(&self.path);
         p.is_dir()
@@ -477,23 +468,6 @@ impl ModInfo {
             .and_then(|v| v.as_str())
             .unwrap_or("module_settings.json");
         Some(Path::new(&self.path).join(fname))
-    }
-
-    pub fn settings_migrator_path(&self) -> Option<std::path::PathBuf> {
-        self.settings_version()?;
-        let fname = self
-            .options
-            .get("settingsMigrator")
-            .and_then(|v| v.as_str())
-            .unwrap_or("module_settings_migrator.js");
-        Some(Path::new(&self.path).join(fname))
-    }
-
-    pub fn settings_autosave_on_close(&self) -> bool {
-        self.options
-            .get("settingsAutosaveOnClose")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true)
     }
 }
 

@@ -28,6 +28,69 @@ pub fn details(info: &toolbox_core::ModInfo) -> ModDetails {
         settings: info.has_settings_schema(),
     }
 }
+/// Mods that came after the first release, and the settings each one starts with.
+const NEW_MODS: &[(&str, &str)] = &[
+    (
+        "true-everful-nostrum",
+        include_str!("../../release/modules/true-everful-nostrum/config.json"),
+    ),
+    (
+        "achievement-tracker",
+        include_str!("../../release/modules/achievement-tracker/config.json"),
+    ),
+];
+fn has(profile: &Profile, id: &str) -> bool {
+    profile.modules.iter().any(|module| module.id == id)
+}
+pub(crate) fn has_new_mods(profile: &Profile) -> bool {
+    NEW_MODS.iter().all(|(id, _)| has(profile, id))
+}
+/// An update keeps everyone's own list of mods, so a new mod would never show up in it.
+/// This adds the ones that are missing and returns their IDs. A removed mod stays away.
+pub(crate) fn add_new_mods(root: &Path) -> Result<Vec<&'static str>> {
+    let _lock = lock(root)?;
+    let mut profile = Profile::load(root)?;
+    let shipped: Profile =
+        serde_json::from_str(include_str!("../../release/defaults/profile.json"))?;
+    let removed = removed_ids(root);
+    let mut added = Vec::new();
+    for (id, settings) in NEW_MODS {
+        if has(&profile, id) || removed.iter().any(|removed| removed == id) {
+            continue;
+        }
+        let mut module = shipped
+            .modules
+            .iter()
+            .find(|module| module.id == *id)
+            .context("New mod is missing from the release profile")?
+            .clone();
+        // Never keep Toolbox from starting because of a mod nobody asked for.
+        module.enabled &= module.dependencies.iter().all(|need| {
+            profile.modules.iter().any(|module| module.id == *need && module.enabled)
+        });
+        let file = settings_path(root, id)?;
+        if !file.exists() {
+            write_bytes(&file, settings.as_bytes())?;
+        }
+        profile.modules.push(module);
+        added.push(*id);
+    }
+    if !added.is_empty() {
+        write_json(&root.join("profile.json"), &profile)?;
+    }
+    Ok(added)
+}
+fn removed_ids(root: &Path) -> Vec<String> {
+    fs::read_dir(root.join("desktop-history"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let raw = fs::read(entry.path().join("change.json")).ok()?;
+            Some(serde_json::from_slice::<Removed>(&raw).ok()?.id)
+        })
+        .collect()
+}
 pub fn catalog(root: &Path, modules: &[Module]) -> Result<BTreeMap<String, ModDetails>> {
     let path = root.join("module-catalog.json");
     let mut values: BTreeMap<String, ModDetails> = if path.exists() {
@@ -35,6 +98,14 @@ pub fn catalog(root: &Path, modules: &[Module]) -> Result<BTreeMap<String, ModDe
     } else {
         BTreeMap::new()
     };
+    // Updates keep the old file, which does not know the names of new mods.
+    let mut shipped: BTreeMap<String, ModDetails> =
+        serde_json::from_str(include_str!("../../release/defaults/module-catalog.json"))?;
+    for (id, _) in NEW_MODS {
+        if let Some(details) = shipped.remove(*id) {
+            values.entry((*id).into()).or_insert(details);
+        }
+    }
     let revisions = crate::ports::revisions_shared();
     for module in modules {
         let item = values
@@ -302,6 +373,79 @@ mod tests {
         assert!(crate::import::install_local_native(&root, &js).is_err());
         assert_eq!(Profile::load(&root).unwrap(), profile);
         assert!(!root.join("modules/unknown.js").exists());
+    }
+    #[test]
+    fn new_mods_reach_people_who_update_and_stay_removed() {
+        let release = Path::new(env!("CARGO_MANIFEST_DIR")).join("../release");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        for file in ["profile.json", "camera-control.json", "module-catalog.json", "desktop-ui.json"] {
+            fs::copy(release.join("defaults").join(file), root.join(file)).unwrap();
+        }
+        // A fresh install already has them, so nothing is touched.
+        let fresh = fs::read(root.join("profile.json")).unwrap();
+        assert!(add_new_mods(root).unwrap().is_empty());
+        assert_eq!(fs::read(root.join("profile.json")).unwrap(), fresh);
+
+        // Someone who updates has an older list, with their own choices in it.
+        let ids = NEW_MODS.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+        let mut old = Profile::load(root).unwrap();
+        old.modules.retain(|module| !ids.contains(&module.id.as_str()));
+        old.modules.iter_mut().find(|module| module.id == "auto-pot").unwrap().enabled = false;
+        let mut names: BTreeMap<String, ModDetails> =
+            serde_json::from_slice(&fs::read(root.join("module-catalog.json")).unwrap()).unwrap();
+        names.retain(|id, _| !ids.contains(&id.as_str()));
+        write_json(&root.join("module-catalog.json"), &names).unwrap();
+        let start_over = || {
+            write_json(&root.join("profile.json"), &old).unwrap();
+            let _ = fs::remove_dir_all(root.join("modules"));
+        };
+        start_over();
+        let mut ui = crate::frontend::Controller::open(root).unwrap();
+        ui.add_new_mods().unwrap();
+        let now = Profile::load(root).unwrap();
+        assert_eq!(now.modules[..old.modules.len()], old.modules[..]);
+        assert_eq!(now.modules.iter().map(|module| module.id.as_str()).collect::<Vec<_>>()[old.modules.len()..], ids);
+        let view = ui.snapshot();
+        for (id, settings) in NEW_MODS {
+            // On from the start, with the same settings and name as a fresh install.
+            assert!(view.modules.iter().any(|module| module.id == *id && module.enabled), "{id}");
+            assert_eq!(fs::read_to_string(settings_path(root, id).unwrap()).unwrap(), *settings);
+            assert_eq!(crate::frontend::saved_features::setting(&root.join("modules"), id), Some(true));
+        }
+        assert_eq!(view.details["true-everful-nostrum"].name, "True Everful Nostrum");
+        assert_eq!(view.details["achievement-tracker"].author, "Memenymous");
+
+        // Turned off in My Mods, they stay off. Removed, they stay removed.
+        for id in &ids {
+            ui.set_module_enabled(id, false).unwrap();
+        }
+        let off = Profile::load(root).unwrap();
+        assert!(add_new_mods(root).unwrap().is_empty());
+        assert_eq!(Profile::load(root).unwrap(), off);
+        for id in &ids {
+            assert_eq!(crate::frontend::saved_features::setting(&root.join("modules"), id), Some(false));
+        }
+        let mut left = off;
+        remove(root, &mut left, ids[1]).unwrap();
+        assert!(add_new_mods(root).unwrap().is_empty());
+        assert_eq!(Profile::load(root).unwrap(), left);
+
+        // Settings that are already there are kept, and a missing dependency only leaves the mod off.
+        fs::remove_dir_all(root.join("desktop-history")).unwrap();
+        start_over();
+        let mut bare = old.clone();
+        bare.modules.retain(|module| module.id != "tera-game-state");
+        write_json(&root.join("profile.json"), &bare).unwrap();
+        let kept = settings_path(root, ids[1]).unwrap();
+        fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        fs::write(&kept, "{\"mine\":1}").unwrap();
+        assert_eq!(add_new_mods(root).unwrap(), ids);
+        assert_eq!(fs::read_to_string(&kept).unwrap(), "{\"mine\":1}");
+        let now = Profile::load(root).unwrap();
+        for module in now.modules.iter().filter(|module| ids.contains(&module.id.as_str())) {
+            assert_eq!(module.enabled, !module.dependencies.iter().any(|need| need == "tera-game-state"));
+        }
     }
     #[test]
     fn disabling_dependencies_and_removing_modules_are_reversible_and_preserve_settings() {

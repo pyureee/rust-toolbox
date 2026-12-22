@@ -63,6 +63,16 @@
     "label": "Salt Remover",
     "packageSha256": null
   },
+  "achievement-tracker": {
+    "files": {
+      "index.js": "9a118655d159ff1623e777b97b01a3f7c81ab258b0268d25eaa33b672aa3869a"
+    },
+    "options": {
+      "reloadable": true
+    },
+    "label": "Achievement Tracker",
+    "packageSha256": null
+  },
   "tera-swear-words": {
     "files": {
       "index.js": "7277beacc2b4b97a2fd844097cf77e506556642642e51f2de5baffe182dd9d88"
@@ -1272,6 +1282,22 @@
       "settingsMigrator": "settings_migrator.js"
     },
     "label": "Auto Wine",
+    "packageSha256": null
+  },
+  "true-everful-nostrum": {
+    "files": {
+      "index.js": "88cf8e434e78c7535e5e6300736f872e292682b048041c09372bc8ea1b62107d",
+      "settings_migrator.js": "c10253bab772fe48794d800b01f573654d1261a26cf872cddea1a66994e249a8",
+      "settings_structure.js": "4d2ea32b6c61e109d1ee2167a365330ce5ab5d4cb826aec94c5c123eb5dea503"
+    },
+    "options": {
+      "cliName": "TEN",
+      "guiName": "True Everful Nostrum",
+      "settingsVersion": 3,
+      "settingsFile": "config.json",
+      "settingsMigrator": "settings_migrator.js"
+    },
+    "label": "True Everful Nostrum",
     "packageSha256": null
   },
   "tera-guide": {

@@ -790,6 +790,7 @@ impl Launcher {
             ping_ms: None,
         };
         view.start_updates(verification, cx);
+        view.add_new_mods();
         view
     }
     fn adopt_state(&mut self, state: ViewState) {
@@ -1056,6 +1057,18 @@ impl Launcher {
         })
         .detach();
     }
+    /// Runs once an update is known to work. An older version, put back after a
+    /// failed update, could not start with mods it does not have.
+    fn add_new_mods(&mut self) {
+        let state = {
+            let mut controller = self.controller.lock().unwrap();
+            if let Err(error) = controller.add_new_mods() {
+                controller.note("WARN", format!("[mods] Couldn't add new mods: {error:#}"));
+            }
+            controller.snapshot()
+        };
+        self.adopt_state(state);
+    }
     /// At startup: confirm a just-installed update works, report what the
     /// launcher did, and look for a newer release in the background.
     fn start_updates(&mut self, verification: bool, cx: &mut Context<Self>) {
@@ -1219,6 +1232,14 @@ impl Launcher {
                 | "auto-boss-cards"
                 | "camera-control"
                 | "auto-pot"
+                | "auto-pet"
+                | "true-everful-nostrum"
+                | "fps-utils"
+                | "tera-guide"
+                | "broker-watcher"
+                | "ngsp_100"
+                | "translate-chat"
+                | "achievement-tracker"
         )
     }
     fn mod_settings(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -1480,6 +1501,26 @@ impl Launcher {
             }
             return;
         }
+        #[cfg(feature = "ui-verify")]
+        {
+            let (id, state) = match page {
+                "ngsp-error" => ("ngsp_100", ""),
+                "nostrum-error" => ("true-everful-nostrum", ""),
+                _ => page.split_once(':').unwrap_or_default(),
+            };
+            if matches!(id, "ngsp_100" | "true-everful-nostrum" | "translate-chat" | "fps-utils" | "tera-guide") {
+                self.mod_settings(id, cx);
+                if let Some(editor) = self.mod_settings_tab.as_ref().and_then(|tab| tab.editor.clone()) {
+                    editor.update(cx, |v, cx| match id {
+                        "translate-chat" => v.preview_languages(state, cx),
+                        "fps-utils" => v.preview_fps(state, cx),
+                        "tera-guide" => v.preview_guide(state, cx),
+                        _ => v.preview_camera_input("5000", cx),
+                    });
+                }
+                return;
+            }
+        }
         if page == "dynamic-day" {
             self.mod_settings("dynamic-day", cx);
         } else if let Some(id) = page.strip_prefix("mod-settings:") {
@@ -1560,13 +1601,20 @@ mod mod_index_tests {
             "auto-boss-cards",
             "camera-control",
             "auto-pot",
+            "auto-pet",
+            "true-everful-nostrum",
+            "fps-utils",
+            "tera-guide",
+            "broker-watcher",
+            "ngsp_100",
+            "translate-chat",
+            "achievement-tracker",
         ] {
             assert!(Launcher::mod_settings_enabled(id), "{id}");
         }
         for id in [
             "ping",
             "shinra-meter-asura",
-            "tera-guide",
         ] {
             assert!(!Launcher::mod_settings_enabled(id), "{id}");
         }

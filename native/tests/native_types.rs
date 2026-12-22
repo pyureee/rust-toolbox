@@ -1,4 +1,3 @@
-use serde_json::Value;
 use std::sync::Arc;
 use toolbox_core::{Dispatch, PaddingTable, ProtocolCatalog, SkillId};
 #[test]

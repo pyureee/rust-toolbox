@@ -52,7 +52,56 @@ fn vec_update(event: &mut Packet, from: &Packet, dest: bool) {
         event.insert("w".into(), w.clone());
     }
 }
+/// Whether the settings hide this player.
+pub(super) fn user_blocked(cfg: &Value, party: &[String], event: &Packet, name: &str) -> bool {
+    let mut class_buf = [0u8; 10];
+    let class = fmt_u32(number(event, "templateId") as u32 % 100, &mut class_buf);
+    super::ui::strict(&cfg["Mode"], &json!(3))
+        || super::ui::array(&cfg["PlayersBlacklist"])
+            .iter()
+            .any(|v| v.as_str().is_some_and(|v| v.eq_ignore_ascii_case(name)))
+        || flag(&cfg["ClassesData"][class], "isHidden")
+        || (flag(cfg, "OnlyParty") && !party.iter().any(|member| member == name))
+}
 impl Engine {
+    /// Whether the settings hide this NPC, firework or summoned creature.
+    pub(super) fn npc_blocked(&self, cfg: &Value, my_id: Option<u64>, event: &Packet) -> bool {
+        let zone_u64 = event.get("huntingZoneId").and_then(F::as_u64);
+        let tpl_u64 = event.get("templateId").and_then(F::as_u64);
+        let zone_num = zone_u64
+            .map(|z| z as f64)
+            .unwrap_or_else(|| number(event, "huntingZoneId"));
+        let tpl_num = tpl_u64
+            .map(|t| t as f64)
+            .unwrap_or_else(|| number(event, "templateId"));
+        let blacklisted = flag(cfg, "HideBlacklistedNpcs")
+            && super::ui::array(&cfg["NpcsBlacklist"]).iter().any(|entry| {
+                crate::js_number::number(&entry["zone"]) == zone_num
+                    && crate::js_number::number(&entry["templateId"]) == tpl_num
+            });
+        let invisible = match (zone_u64, tpl_u64) {
+            (Some(z), Some(t)) => self
+                .data
+                .index
+                .invisible_npcs
+                .get(&z)
+                .is_some_and(|set| set.contains(&t)),
+            _ => {
+                let zone = value(event, "huntingZoneId");
+                let template = value(event, "templateId");
+                has(&self.data.misc["InvisibleNpcs"][zone.to_string()], &template)
+            }
+        };
+        let own = my_id == Some(gid(event, "owner"));
+        let user_zone = zone_u64.is_some() && zone_u64 == self.data.index.user_npcs_hz_id;
+        let firework = flag(cfg, "HideFireworks")
+            && user_zone
+            && tpl_u64.is_some_and(|t| self.data.index.fireworks.contains(&t));
+        let summon = user_zone
+            && tpl_u64.is_some_and(|t| self.data.index.user_npcs.contains(&t))
+            && flag(cfg, if own { "HideMySummons" } else { "HideOthersSummons" });
+        blacklisted || invisible || firework || summon
+    }
     pub(super) fn packet(
         self: &Arc<Self>,
         name: &str,
@@ -315,15 +364,7 @@ impl Engine {
                 let mut cached = event.as_ref().clone();
                 set(&mut cached, "spawnFx", json!(1));
                 let name = string(event, "name");
-                let mut class_buf = [0u8; 10];
-                let class = fmt_u32(number(event, "templateId") as u32 % 100, &mut class_buf);
-                let blocked = flags.mode_eq_3
-                    || super::ui::array(&cfg["PlayersBlacklist"])
-                        .iter()
-                        .any(|v| v.as_str().is_some_and(|v| v.eq_ignore_ascii_case(&name)))
-                    || flag(&cfg["ClassesData"][class], "isHidden")
-                    || (flag(&cfg, "OnlyParty") && !state.party.contains(&name));
-                if blocked {
+                if user_blocked(&cfg, &state.party, event, &name) {
                     let cached = Arc::new(Mutex::new(cached));
                     state.users.insert(id, cached.clone());
                     state.hidden_users.insert(id, cached);
@@ -481,50 +522,10 @@ impl Engine {
                 let mut cached = event.as_ref().clone();
                 set(&mut cached, "spawnType", json!(1));
                 set(&mut cached, "spawnScript", json!(0));
-                let zone_u64 = event.get("huntingZoneId").and_then(F::as_u64);
-                let tpl_u64 = event.get("templateId").and_then(F::as_u64);
-                let zone_num = zone_u64
-                    .map(|z| z as f64)
-                    .unwrap_or_else(|| number(event, "huntingZoneId"));
-                let tpl_num = tpl_u64
-                    .map(|t| t as f64)
-                    .unwrap_or_else(|| number(event, "templateId"));
-                let blacklisted = flag(&cfg, "HideBlacklistedNpcs")
-                    && super::ui::array(&cfg["NpcsBlacklist"]).iter().any(|entry| {
-                        crate::js_number::number(&entry["zone"]) == zone_num
-                            && crate::js_number::number(&entry["templateId"]) == tpl_num
-                    });
-                let invisible = match (zone_u64, tpl_u64) {
-                    (Some(z), Some(t)) => self
-                        .data
-                        .index
-                        .invisible_npcs
-                        .get(&z)
-                        .is_some_and(|set| set.contains(&t)),
-                    _ => {
-                        let zone = value(event, "huntingZoneId");
-                        let template = value(event, "templateId");
-                        has(&self.data.misc["InvisibleNpcs"][zone.to_string()], &template)
-                    }
-                };
-                let own = me(gid(event, "owner"));
-                let user_zone = zone_u64.is_some() && zone_u64 == self.data.index.user_npcs_hz_id;
-                let firework = flag(&cfg, "HideFireworks")
-                    && user_zone
-                    && tpl_u64.is_some_and(|t| self.data.index.fireworks.contains(&t));
-                let summon = user_zone
-                    && tpl_u64.is_some_and(|t| self.data.index.user_npcs.contains(&t))
-                    && flag(
-                        &cfg,
-                        if own {
-                            "HideMySummons"
-                        } else {
-                            "HideOthersSummons"
-                        },
-                    );
+                let blocked = self.npc_blocked(&cfg, my_id, event);
                 let cached = Arc::new(Mutex::new(cached));
                 state.npcs.insert(id, cached.clone());
-                if blacklisted || invisible || firework || summon {
+                if blocked {
                     state.hidden_npcs.insert(id, cached);
                     outcome = P::Silenced;
                 }

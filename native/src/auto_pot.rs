@@ -142,7 +142,7 @@ pub(crate) fn edit_list(root: &Path, hp: bool, id: u32, edit: PotionEdit) -> Res
     Ok(list)
 }
 /// The item number inside a Shift-clicked item link.
-fn linked_item(text: &str) -> Option<u32> {
+pub(crate) fn linked_item(text: &str) -> Option<u32> {
     text.match_indices('#').find_map(|(start, _)| {
         let rest = &text[start + 1..];
         let end = rest.find(|c: char| !c.is_ascii_digit())?;
@@ -182,12 +182,7 @@ pub(crate) fn install(
         .context("Auto Potion requires native game state")?;
     model.initialize(dispatch, "inventory")?;
     model.initialize(dispatch, "contract")?;
-    let prefix = services
-        .labels
-        .get("auto-pot")
-        .cloned()
-        .filter(|name| !name.is_empty())
-        .unwrap_or("AutoPOT".into());
+    let prefix = services.label("auto-pot", "AutoPOT");
     let scope = Arc::new(AutoPot {
         state: Mutex::new(State {
             config: load(&root.join("config.json"), config_default())?,

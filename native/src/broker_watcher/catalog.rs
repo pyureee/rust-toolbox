@@ -55,7 +55,7 @@ const SUPPORT_OPTIONS: [i32; 138] = [
 ];
 
 /// All 18 Rogash/Mahtnan support roll stat families (5 ranks each: 5100001..=5100090).
-const SUPPORT_ROLL_STAT_FAMILIES: [&str; 18] = [
+pub const SUPPORT_ROLL_STAT_FAMILIES: [&str; 18] = [
     "Physical Amplification",
     "Magic Amplification",
     "Physical Piercing",

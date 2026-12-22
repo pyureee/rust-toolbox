@@ -59,6 +59,7 @@ review and removal on request):
 | `auto-pot` | Fukki | Unspecified |
 | `auto-vanguard` | seraphinush / baldera-mods | Unspecified |
 | `auto-wine` | Rust Toolbox contributor | MIT |
+| `true-everful-nostrum` | Caali | GPL-3.0 (file included) |
 | `battle-notify` | Caali / wuaw | Unspecified |
 | `broker-watcher` | eemj / CEM | Unspecified |
 | `bugfix` | Caali / Pinkie Pie | Unspecified |
@@ -72,6 +73,7 @@ review and removal on request):
 | `macro-maker` | Matt | Unspecified |
 | `no-more-motes` | Snug | Unspecified |
 | `salt-remover` | SaltyMonkey | Unspecified |
+| `achievement-tracker` | Memenymous | Unspecified |
 | `tera-game-state` | Caali | Unspecified |
 | `yarm` | Hail | Unspecified |
 | `anywhere`, `auto-loot`, `barsetrum.js`, `card-fusion`, `external-interface`, `itemcachelight`, `library`, `ngsp_100`, `ninja-skill-effects`, `nomoreinventorylag-master`, `ping`, `ping-remover-legacy`, `pinger.js`, `resistance-tracker` | Community / various | Unspecified |

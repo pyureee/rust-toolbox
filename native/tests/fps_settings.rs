@@ -1,4 +1,3 @@
-use serde_json::Value;
 #[test]
 fn all_supported_fps_settings_versions_follow_the_source_migrator() {
     let Some(data) =

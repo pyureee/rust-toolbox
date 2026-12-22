@@ -40,6 +40,9 @@ pub(super) struct Notice {
     #[serde(default)]
     pub min_level: u64,
     pub message: String,
+    /// Classes that never get this reminder.
+    #[serde(default)]
+    pub exclude_jobs: Vec<u32>,
 }
 
 #[derive(Deserialize)]

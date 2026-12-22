@@ -50,7 +50,9 @@ impl Sandbox {
         for rows in [
             json!([
                 {"attributes":{"id":10101,"class":"warrior","race":"human","gender":"male"}},
-                {"attributes":{"id":10102,"class":"lancer","race":"human","gender":"male"}}
+                {"attributes":{"id":10102,"class":"lancer","race":"human","gender":"male"}},
+                {"attributes":{"id":10107,"class":"priest","race":"human","gender":"male"}},
+                {"attributes":{"id":10108,"class":"elementalist","race":"human","gender":"male"}}
             ]),
             json!([]),
             json!([]),
@@ -284,4 +286,138 @@ fn cooldown_display_and_timeout_keep_the_server_cooldown_as_the_prediction_gate(
     assert_eq!(integer(&sandbox.received(END.0, END.1), "type"), Some(6));
     let (packet, output) = sandbox.stage(50, 0, 10100);
     assert_eq!(output, Some(packet));
+}
+
+#[test]
+fn healers_are_not_reminded_of_bravery() {
+    let Some(mut sandbox) = Sandbox::new() else { return; };
+    sandbox.actor.settings.change("notifications", json!(true), true).unwrap();
+    let mut now = 10_000;
+    let mut wait = |sandbox: &mut Sandbox, time: u64| {
+        now += time;
+        sandbox.time.store(now, Ordering::Relaxed);
+        let mut runtime = sandbox.actor.runtime.clone();
+        runtime.advance(&mut sandbox.dispatch, now).unwrap();
+    };
+    // Chat messages are held back for a moment after the first login.
+    wait(&mut sandbox, 0);
+    wait(&mut sandbox, 2000);
+    for (job, bravery) in [(0, true), (6, false), (7, false), (1, true)] {
+        let template = 10101 + job;
+        sandbox.packet(
+            "S_LOGIN",
+            14,
+            json!({"gameId":111,"templateId":template,"alive":true,"name":"Fixture"}),
+            false,
+        );
+        sandbox.packet("S_SPAWN_ME", 3, json!({"gameId":111,"alive":true}), false);
+        sandbox.actor.library.seed_guide_reference(
+            json!({
+                "gameId":111,"templateId":template,"job":job,"alive":true,"level":70,
+                "inCombat":true,"inven":{"weapon":true}
+            }),
+            json!({"gameId":222}),
+        );
+        sandbox.actor.session.lock().unwrap().zone = Some(2100);
+        sandbox.dispatch.emitted_packets.clear();
+        wait(&mut sandbox, 12_000);
+        let chat = sandbox.dispatch.opcode_for_name("S_PRIVATE_CHAT").unwrap();
+        let told: Vec<_> = std::mem::take(&mut sandbox.dispatch.emitted_packets)
+            .iter()
+            .filter(|packet| packet.opcode == chat)
+            .map(|packet| {
+                let event = sandbox.dispatch.parse_packet("S_PRIVATE_CHAT", Some(1), &packet.data);
+                event.unwrap()["message"].clone()
+            })
+            .collect();
+        for (message, expected) in [
+            ("[NGSP] Missing nostrum", true),
+            ("[NGSP] Missing bravery/cane", bravery),
+            ("[NGSP] Missing nocts", true),
+        ] {
+            assert_eq!(told.contains(&F::String(message.into())), expected, "{job}: {told:?}");
+        }
+    }
+}
+
+#[test]
+fn settings_page_changes_apply_to_the_next_packet() {
+    let Some(mut sandbox) = Sandbox::new() else { return; };
+    // The same call the settings page makes while Toolbox runs.
+    fn set(sandbox: &Sandbox, key: &str, value: Value) {
+        sandbox.actor.settings.change(key, value, true).unwrap();
+    }
+    fn seen(sandbox: &mut Sandbox, name: &str, version: u32, data: Value, field: &str) -> F {
+        let (_, output) = sandbox.packet(name, version, data, false);
+        sandbox
+            .dispatch
+            .parse_packet(name, Some(version), &output.unwrap())
+            .unwrap()[field]
+            .clone()
+    }
+    fn cooldown(sandbox: &mut Sandbox) -> u64 {
+        let data = json!({"skill":20100,"cooldown":100});
+        let value = seen(sandbox, "S_START_COOLTIME_SKILL", 3, data, "cooldown");
+        value.as_u64().or_else(|| crate::game_model::value(&value).as_u64()).unwrap()
+    }
+    fn turn(sandbox: &mut Sandbox) -> F {
+        seen(sandbox, "S_CREATURE_ROTATE", 2, json!({"gameId":333,"w":0,"time":300}), "time")
+    }
+    fn projectile(sandbox: &mut Sandbox) -> bool {
+        let data = json!({"gameId":222,"id":9,"skill":10100,"distance":1000,"speed":2000});
+        seen(sandbox, "S_START_USER_PROJECTILE", 9, data, "speed") != F::Float(2000.0)
+    }
+    assert_eq!(cooldown(&mut sandbox), 50);
+    set(&sandbox, "advancedCooldowns", json!(false));
+    assert_eq!(cooldown(&mut sandbox), 100);
+    set(&sandbox, "advancedCooldowns", json!(true));
+    assert_eq!(cooldown(&mut sandbox), 50);
+
+    assert_eq!(turn(&mut sandbox), F::UInt32(250));
+    set(&sandbox, "advancedNpcsAttacks", json!(false));
+    assert_eq!(turn(&mut sandbox), F::UInt32(300));
+
+    assert!(projectile(&mut sandbox));
+    set(&sandbox, "advancedProjectiles", json!(false));
+    assert!(!projectile(&mut sandbox));
+
+    // Your own skill ends after the chosen wait plus 170 ms for this ping.
+    let end = sandbox.dispatch.opcode_for_name(END.0).unwrap();
+    for (at, wait) in [(2000, 150), (4000, 600), (6000, 50)] {
+        set(&sandbox, "serverTimeout", json!(wait));
+        sandbox.time.store(at, Ordering::Relaxed);
+        sandbox.start(false);
+        sandbox.received(STAGE.0, STAGE.1);
+        for (now, ended) in [(at + wait + 169, false), (at + wait + 170, true)] {
+            sandbox.time.store(now, Ordering::Relaxed);
+            let mut runtime = sandbox.actor.runtime.clone();
+            runtime.advance(&mut sandbox.dispatch, now).unwrap();
+            let sent = std::mem::take(&mut sandbox.dispatch.emitted_packets);
+            assert_eq!(sent.iter().any(|p| p.opcode == end), ended, "{wait} at {now}");
+        }
+    }
+
+    // Reminders start from the next check after they are turned on.
+    sandbox.actor.library.seed_guide_reference(
+        json!({
+            "gameId":111,"templateId":10101,"job":0,"alive":true,"level":70,"inCombat":true,
+            "inven":{"weapon":true},"attackSpeed":120,"attackSpeedBonus":30,"stamina":100
+        }),
+        json!({"gameId":222}),
+    );
+    sandbox.actor.session.lock().unwrap().zone = Some(2100);
+    for (now, on) in [(20_000, false), (40_000, true), (60_000, false)] {
+        set(&sandbox, "notifications", json!(on));
+        sandbox.time.store(now, Ordering::Relaxed);
+        let mut runtime = sandbox.actor.runtime.clone();
+        runtime.advance(&mut sandbox.dispatch, now).unwrap();
+        let told = !std::mem::take(&mut sandbox.dispatch.emitted_packets).is_empty();
+        assert_eq!(told, on, "{now}");
+    }
+
+    set(&sandbox, "enabled", json!(false));
+    assert_eq!(cooldown(&mut sandbox), 100);
+    sandbox.time.store(70_000, Ordering::Relaxed);
+    sandbox.start(false);
+    assert!(sandbox.dispatch.emitted_packets.is_empty());
 }

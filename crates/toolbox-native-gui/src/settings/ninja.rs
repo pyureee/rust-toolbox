@@ -129,11 +129,7 @@ impl SettingsWindow {
                     cx.notify();
                     true
                 }
-                None => {
-                    self.error = Some((key.into(), "Enter a 6-digit hex color such as #FF4400.".into()));
-                    cx.notify();
-                    false
-                }
+                None => self.refuse(key, "Enter a 6-digit hex color such as #FF4400.".into(), cx),
             }
         } else if let Some(name) = key.strip_prefix(SKILL_PREFIX) {
             match normalize_color_input(raw) {
@@ -146,11 +142,7 @@ impl SettingsWindow {
                     self.ninja_set_skill(name, stored, cx)
                 }
                 Ok(hex) => self.ninja_set_skill(name, Some(&hex), cx),
-                Err(msg) => {
-                    self.error = Some((key.into(), msg));
-                    cx.notify();
-                    false
-                }
+                Err(msg) => self.refuse(key, msg, cx),
             }
         } else {
             false

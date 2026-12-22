@@ -1,5 +1,8 @@
 //! UI-independent controller. GPUI and tests use this same engine owner.
 pub use crate::auto_pot::PotionEdit;
+pub use crate::broker_watcher::{
+    catalog::SUPPORT_ROLL_STAT_FAMILIES as BROKER_STATS, store::WatchEdit,
+};
 mod macro_settings;
 pub mod saved_features;
 pub mod block_settings;
@@ -162,13 +165,6 @@ impl Controller {
             .prepare_uploads(id)
     }
     #[cfg(feature = "shinra-preview")]
-    pub fn take_meter_pending_inspect(&self, id: u64) -> Vec<String> {
-        self.engine
-            .as_ref()
-            .map(|engine| engine.logger.meter.take_pending_inspect(id))
-            .unwrap_or_default()
-    }
-    #[cfg(feature = "shinra-preview")]
     pub fn prepare_meter_glyph_uploads(
         &self,
         id: u64,
@@ -209,19 +205,6 @@ impl Controller {
             engine.logger.meter.reload_rules();
         }
         Ok(())
-    }
-    #[cfg(feature = "shinra-preview")]
-    pub fn meter_notifications(
-        &self,
-        id: u64,
-        focused: bool,
-    ) -> Result<Vec<crate::shinra::events::Notify>> {
-        self.engine
-            .as_ref()
-            .context("Start the engine first")?
-            .logger
-            .meter
-            .notifications(id, focused)
     }
     #[cfg(feature = "shinra-preview")]
     pub fn meter_resources(&self) -> PathBuf {
@@ -614,20 +597,6 @@ impl Controller {
             .action(id, action)
     }
     #[cfg(feature = "shinra-preview")]
-    pub fn meter_skills(
-        &self,
-        id: u64,
-        server: u32,
-        player: u32,
-    ) -> Result<Vec<crate::shinra::SkillView>> {
-        self.engine
-            .as_ref()
-            .context("Start the engine first")?
-            .logger
-            .meter
-            .skills(id, server, player)
-    }
-    #[cfg(feature = "shinra-preview")]
     pub fn meter_preferences_shared(&self) -> Result<Arc<crate::shinra::Preferences>> {
         let mut cache = self.meter_cache.lock().unwrap();
         if let Some((settings, _)) = cache.as_ref() {
@@ -667,16 +636,6 @@ impl Controller {
             .logger
             .meter
             .player_report_with_key(id, server, player)
-    }
-    #[cfg(feature = "shinra-preview")]
-    pub fn meter_report(
-        &self,
-        id: u64,
-        server: u32,
-        player: u32,
-    ) -> Result<crate::shinra::report::PlayerReport> {
-        self.meter_report_with_key(id, server, player)
-            .map(|(report, _)| report)
     }
     #[cfg(feature = "shinra-preview")]
     pub fn meter_encounter(&self, id: u64) -> Result<crate::shinra::report::EncounterReport> {
@@ -976,6 +935,24 @@ impl Controller {
         self.note("INFO", "[mods] Restored the previous module and settings");
         Ok(())
     }
+    /// Adds the mods that came with an update to this person's list.
+    pub fn add_new_mods(&mut self) -> Result<()> {
+        self.stopped()?;
+        if crate::desktop::has_new_mods(&self.profile) {
+            return Ok(());
+        }
+        let added = crate::desktop::add_new_mods(&self.root)?;
+        if added.is_empty() {
+            return Ok(());
+        }
+        self.refresh()?;
+        let names = added.iter().map(|id| self.details[*id].name.as_str()).collect::<Vec<_>>();
+        self.note(
+            "INFO",
+            format!("[mods] New: {}. You can turn them off in My Mods.", names.join(" and ")),
+        );
+        Ok(())
+    }
     pub fn install_module(&mut self, source: &Path) -> Result<()> {
         self.stopped()?;
         let _lock = crate::desktop::lock(&self.root)?;
@@ -991,9 +968,35 @@ impl Controller {
         );
         Ok(())
     }
+    fn installed(&self, id: &str, name: &str) -> Result<()> {
+        anyhow::ensure!(
+            self.profile.modules.iter().any(|module| module.id == id),
+            "{name} is not installed"
+        );
+        Ok(())
+    }
+    /// Change one mod's settings in place, so something being saved in game at the same
+    /// moment is never lost.
+    fn mutate_settings(
+        &mut self,
+        id: &str,
+        note: &str,
+        change: impl FnOnce(&mut Value) -> Result<()>,
+    ) -> Result<Value> {
+        if let Some(engine) = &self.engine {
+            engine.settings.get(id)?.mutate(true, change)?;
+            engine.settings.bump_mod_config(id);
+        } else {
+            let _lock = crate::desktop::lock(&self.root)?;
+            let path = crate::desktop::settings_path(&self.root, id)?;
+            crate::settings::Settings::load(&path, id)?.mutate(true, change)?;
+        }
+        self.note("INFO", note);
+        self.read_settings(id)
+    }
     fn dynamic_day_settings(&self) -> Result<std::sync::Arc<crate::settings::Settings>> {
         let id = "dynamic-day";
-        anyhow::ensure!(self.profile.modules.iter().any(|module| module.id == id), "Dynamic Day is not installed");
+        self.installed(id, "Dynamic Day")?;
         if let Some(engine) = &self.engine {
             return engine.settings.get(id);
         }
@@ -1013,10 +1016,7 @@ impl Controller {
         Ok(data)
     }
     pub fn update_dynamic_day(&mut self, changes: serde_json::Map<String, Value>) -> Result<Value> {
-        anyhow::ensure!(
-            self.profile.modules.iter().any(|module| module.id == "dynamic-day"),
-            "Dynamic Day is not installed"
-        );
+        self.installed("dynamic-day", "Dynamic Day")?;
         if let Some(engine) = &self.engine {
             engine.settings.update_dynamic_day(changes)?;
         } else {
@@ -1027,11 +1027,45 @@ impl Controller {
         self.read_dynamic_day()
     }
     pub fn reroll_dynamic_day(&self) -> Result<()> {
-        anyhow::ensure!(self.profile.modules.iter().any(|module| module.id == "dynamic-day"), "Dynamic Day is not installed");
+        self.installed("dynamic-day", "Dynamic Day")?;
         let engine = self.engine.as_ref().context("Start Toolbox and join TERA first")?;
         let statuses = engine.snapshot();
         anyhow::ensure!(statuses.running_connections > 0, "Join TERA before rerolling");
         engine.settings.request_dynamic_day_roll()
+    }
+    /// Press a settings button of the Fps Utils menu.
+    pub fn fps_action(&mut self, action: &crate::fps::menu::Action) -> Result<Value> {
+        self.installed("fps-utils", "Fps Utils")?;
+        self.mutate_settings("fps-utils", "[settings] Saved fps-utils", |cfg| {
+            crate::fps::menu::apply(cfg, action)
+        })
+    }
+    /// Change a setting the way the in-game Guide menu does.
+    pub fn guide_action(&mut self, action: &crate::guide::menu::Action) -> Result<Value> {
+        self.installed("tera-guide", "TERA Guide")?;
+        self.mutate_settings("tera-guide", "[settings] Saved tera-guide", |cfg| {
+            crate::guide::menu::apply(cfg, action)
+        })
+    }
+    pub fn fps_names(&self) -> Result<crate::fps::menu::Names> {
+        self.installed("fps-utils", "Fps Utils")?;
+        crate::fps::menu::Names::load(&self.root)
+    }
+    /// Every running game that has Fps Utils on.
+    pub fn fps_games(&self) -> Vec<crate::fps::menu::Game> {
+        self.engine.as_ref().map(|engine| engine.settings.fps_games()).unwrap_or_default()
+    }
+    /// Run an Fps Utils chat command in one game.
+    pub fn fps_command(&self, game: u64, command: &[&str]) -> Result<()> {
+        let engine = self.engine.as_ref().context("Start Toolbox and join TERA first")?;
+        engine.settings.fps_command(game, command)
+    }
+    /// Change one item on the Broker Watcher list.
+    pub fn edit_watch(&mut self, id: u32, edit: &WatchEdit) -> Result<Value> {
+        self.installed("broker-watcher", "Broker Watcher")?;
+        self.mutate_settings("broker-watcher", "[settings] Saved broker-watcher: watched items", |raw| {
+            crate::broker_watcher::store::edit_watch(raw, id, edit)
+        })
     }
     pub fn take_mod_settings_request(&self) -> Option<String> {
         self.engine.as_ref()?.settings.take_window_request()
@@ -1050,22 +1084,6 @@ impl Controller {
     /// its effect package from config.json then), so it can be edited while Toolbox runs.
     pub fn mod_settings_apply_on_game_start(id: &str) -> bool {
         id == crate::ninja_skill_effects::ID
-    }
-
-    pub fn mod_settings_reload_on_close(&self, _id: &str) -> bool {
-        false
-    }
-
-    pub fn mod_settings_locked(&self, _id: &str) -> bool {
-        false
-    }
-
-    pub fn mod_settings_startup_only(&self, _id: &str) -> bool {
-        false
-    }
-
-    pub fn request_mod_settings_reload(&self, _id: &str) -> bool {
-        false
     }
 
     pub fn can_reload_module(&self, id: &str) -> bool {
@@ -1608,7 +1626,6 @@ mod tests {
         let mut ui = Controller::open(&root).unwrap();
         assert!(ui.reload_module("auto-pot").is_err());
         for id in ids {
-            assert!(!ui.mod_settings_locked(id));
             assert!(Controller::mod_settings_apply_live(id));
             assert!(ui.set_setting(id, "sample", json!(1)).is_err());
             assert!(ui.set_setting(id, "absent", json!(true)).is_err());
@@ -1686,7 +1703,6 @@ mod tests {
         ui.set_macro_field("Ninja", "macro.repeat.1", json!(false)).unwrap();
         assert_eq!(ui.engine.as_ref().unwrap().settings.mod_config_revision("macro-maker"), before + 1);
         for id in ids {
-            assert!(!ui.mod_settings_locked(id));
             assert_eq!(ui.read_settings(id).unwrap()["sample"], true);
             let before = ui.engine.as_ref().unwrap().settings.mod_config_revision(id);
             assert_eq!(ui.set_setting(id, "sample", json!(false)).unwrap()["sample"], false);

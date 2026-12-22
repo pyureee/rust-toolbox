@@ -2,17 +2,13 @@ use crate::crypto::PaddingTable;
 use crate::dispatch::Dispatch;
 use crate::protocol::ProtocolCatalog;
 use anyhow::{bail, Context, Result};
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::thread;
+use std::sync::Arc;
 
 pub fn publisher_from_language(language: &str) -> Result<&'static str> {
     match language.to_ascii_uppercase().as_str() {
@@ -284,17 +280,6 @@ impl ProxyConnection {
         result
     }
 
-    /// Processes owned raw bytes arriving from the remote TERA game server without re-copying.
-    pub fn on_server_vec(&mut self, data: Vec<u8>) -> Result<()> {
-        let mut actions = std::mem::take(&mut self.scratch_actions);
-        actions.clear();
-        let fed = self.wire.feed_owned_into(true, data, &mut actions);
-        self.state = self.wire.state();
-        let result = fed.and_then(|()| self.dispatch_actions(&mut actions, None));
-        self.restore_scratch_actions(actions);
-        result
-    }
-
     /// Processes a caller-owned server read buffer in place so it can be recycled.
     pub fn on_server_in_place(&mut self, data: &mut Vec<u8>) -> Result<()> {
         let mut actions = std::mem::take(&mut self.scratch_actions);
@@ -311,17 +296,6 @@ impl ProxyConnection {
         let mut actions = std::mem::take(&mut self.scratch_actions);
         actions.clear();
         let fed = self.wire.feed_into(false, data, &mut actions);
-        self.state = self.wire.state();
-        let result = fed.and_then(|()| self.dispatch_actions(&mut actions, None));
-        self.restore_scratch_actions(actions);
-        result
-    }
-
-    /// Processes owned raw bytes arriving from the local TERA game client without re-copying.
-    pub fn on_client_vec(&mut self, data: Vec<u8>) -> Result<()> {
-        let mut actions = std::mem::take(&mut self.scratch_actions);
-        actions.clear();
-        let fed = self.wire.feed_owned_into(false, data, &mut actions);
         self.state = self.wire.state();
         let result = fed.and_then(|()| self.dispatch_actions(&mut actions, None));
         self.restore_scratch_actions(actions);
@@ -383,20 +357,6 @@ impl ProxyConnection {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct ClientInterfaceInfo {
-    pub pid: Option<u32>,
-    pub arch: String,
-    pub path: String,
-    pub language: String,
-    pub publisher: String,
-    pub platform: String,
-    pub environment: String,
-    pub major_patch_version: u32,
-    pub minor_patch_version: u32,
-    pub protocol_version: u32,
-}
-
 /// Null-terminated JSON frame parser/serializer matching `node_modules/tera-client-interface/index.js`.
 #[derive(Debug, Default)]
 pub struct NullTerminatedJsonCodec {
@@ -436,267 +396,5 @@ impl NullTerminatedJsonCodec {
         .unwrap_or_default();
         v.push(0);
         v
-    }
-}
-
-/// Native Rust `ClientInterfaceServer` handling `info`, `installgpksresult`, `ready`, `get_sls`, `dcresult`, and `hasfocus`.
-pub struct NativeClientInterfaceServer {
-    pub listen_host: String,
-    pub listen_port: u16,
-    pub proxy_listen_ip: String,
-    pub next_proxy_port: Arc<Mutex<u16>>,
-    pub gpk_manager: Arc<Mutex<GpkManager>>,
-    pub catalog: Arc<ProtocolCatalog>,
-    pub clients: Arc<Mutex<Vec<ClientInterfaceInfo>>>,
-    pub dc_results: Arc<Mutex<HashMap<u64, Value>>>,
-    stop_flag: Arc<AtomicBool>,
-}
-
-impl NativeClientInterfaceServer {
-    pub fn bind_and_start(
-        listen_host: &str,
-        preferred_port: u16,
-        proxy_listen_ip: &str,
-        proxy_base_port: u16,
-        catalog: Arc<ProtocolCatalog>,
-    ) -> Result<Self> {
-        let (listener, actual_port) = match TcpListener::bind((listen_host, preferred_port)) {
-            Ok(l) => {
-                let port = l.local_addr()?.port();
-                (l, port)
-            }
-            Err(_) => {
-                let l = TcpListener::bind((listen_host, preferred_port + 1))?;
-                let port = l.local_addr()?.port();
-                (l, port)
-            }
-        };
-        listener.set_nonblocking(true)?;
-
-        let stop_flag = Arc::new(AtomicBool::new(false));
-        let gpk_manager = Arc::new(Mutex::new(GpkManager::new("_Toolbox")));
-        let clients = Arc::new(Mutex::new(Vec::new()));
-        let dc_results = Arc::new(Mutex::new(HashMap::new()));
-        let next_proxy_port = Arc::new(Mutex::new(proxy_base_port));
-
-        let stop_clone = Arc::clone(&stop_flag);
-        let gpk_clone = Arc::clone(&gpk_manager);
-        let catalog_clone = Arc::clone(&catalog);
-        let clients_clone = Arc::clone(&clients);
-        let dc_clone = Arc::clone(&dc_results);
-        let proxy_ip_str = proxy_listen_ip.to_string();
-        let next_port_clone = Arc::clone(&next_proxy_port);
-
-        thread::spawn(move || {
-            while !stop_clone.load(Ordering::Relaxed) {
-                match listener.accept() {
-                    Ok((mut stream, _)) => {
-                        let _ = stream.set_nodelay(true);
-                        let gpk = Arc::clone(&gpk_clone);
-                        let cat = Arc::clone(&catalog_clone);
-                        let cls = Arc::clone(&clients_clone);
-                        let dcr = Arc::clone(&dc_clone);
-                        let pip = proxy_ip_str.clone();
-                        let nport = Arc::clone(&next_port_clone);
-                        thread::spawn(move || {
-                            handle_client_interface_socket(
-                                &mut stream,
-                                &gpk,
-                                &cat,
-                                &cls,
-                                &dcr,
-                                &pip,
-                                &nport,
-                            );
-                        });
-                    }
-                    Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                        thread::sleep(std::time::Duration::from_millis(10));
-                    }
-                    Err(_) => break,
-                }
-            }
-        });
-
-        Ok(Self {
-            listen_host: listen_host.to_string(),
-            listen_port: actual_port,
-            proxy_listen_ip: proxy_listen_ip.to_string(),
-            next_proxy_port,
-            gpk_manager,
-            catalog,
-            clients,
-            dc_results,
-            stop_flag,
-        })
-    }
-
-    pub fn stop(&self) {
-        self.stop_flag.store(true, Ordering::Relaxed);
-    }
-}
-
-fn handle_client_interface_socket(
-    stream: &mut TcpStream,
-    gpk_manager: &Arc<Mutex<GpkManager>>,
-    _catalog: &Arc<ProtocolCatalog>,
-    clients: &Arc<Mutex<Vec<ClientInterfaceInfo>>>,
-    dc_results: &Arc<Mutex<HashMap<u64, Value>>>,
-    proxy_listen_ip: &str,
-    next_proxy_port: &Arc<Mutex<u16>>,
-) {
-    let mut codec = NullTerminatedJsonCodec::new();
-    let mut buf = [0u8; 4096];
-    let mut info = ClientInterfaceInfo::default();
-    let mut client_folder: Option<PathBuf> = None;
-
-    while let Ok(n) = stream.read(&mut buf) {
-        if n == 0 {
-            break;
-        }
-        for frame in codec.feed(&buf[..n]) {
-            let Ok(msg) = frame else {
-                continue;
-            };
-            let cmd = msg.get("command").and_then(|v| v.as_str()).unwrap_or("");
-            let data = msg.get("data").cloned().unwrap_or_else(|| json!({}));
-
-            match cmd {
-                "info" => {
-                    let just_started = data
-                        .get("just_started")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(false);
-                    let err_str = data.get("error").and_then(|v| v.as_str()).unwrap_or("");
-                    if !err_str.is_empty() && !err_str.contains("patch version") {
-                        if just_started {
-                            let _ = stream
-                                .write_all(&NullTerminatedJsonCodec::encode("resume", json!({})));
-                        }
-                        continue;
-                    }
-                    let mut major = data
-                        .get("majorPatchVersion")
-                        .and_then(|v| v.as_u64())
-                        .unwrap_or(100) as u32;
-                    let mut minor = data
-                        .get("minorPatchVersion")
-                        .and_then(|v| v.as_u64())
-                        .unwrap_or(2) as u32;
-                    if err_str.contains("patch version") {
-                        major = 100;
-                        minor = 2;
-                    }
-                    let lang = data
-                        .get("language")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("usa")
-                        .to_lowercase();
-                    let pub_code = publisher_from_language(&lang)
-                        .unwrap_or("EME")
-                        .to_lowercase();
-                    let path_str = data
-                        .get("path")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    if !path_str.is_empty() {
-                        client_folder = Path::new(&path_str).parent().map(|p| p.to_path_buf());
-                    }
-
-                    info = ClientInterfaceInfo {
-                        pid: data.get("pid").and_then(|v| v.as_u64()).map(|n| n as u32),
-                        arch: data
-                            .get("arch")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("x64")
-                            .to_string(),
-                        path: path_str,
-                        language: lang,
-                        publisher: pub_code,
-                        platform: "pc".to_string(),
-                        environment: "live".to_string(),
-                        major_patch_version: major,
-                        minor_patch_version: minor,
-                        protocol_version: 0,
-                    };
-
-                    if client_folder.is_some() {
-                        if just_started {
-                            let _ = stream.write_all(&NullTerminatedJsonCodec::encode(
-                                "installgpks",
-                                json!({ "folder": "_Toolbox" }),
-                            ));
-                        }
-                    }
-                }
-                "installgpksresult" => {
-                    let _ = stream.write_all(&NullTerminatedJsonCodec::encode("resume", json!({})));
-                }
-                "ready" => {
-                    info.protocol_version = data
-                        .get("protocolVersion")
-                        .and_then(|v| v.as_u64())
-                        .unwrap_or(381290) as u32;
-                    if let Ok(mut list) = clients.lock() {
-                        list.push(info.clone());
-                    }
-                }
-                "dcresult" => {
-                    if let Some(id) = data.get("id").and_then(|v| v.as_u64()) {
-                        if let Ok(mut map) = dc_results.lock() {
-                            map.insert(id, data);
-                        }
-                    }
-                }
-                "get_sls" => {
-                    let mut out_data = data.clone();
-                    if let Some(servers) = data.get("servers").and_then(|v| v.as_array()) {
-                        let mut proxied = Vec::new();
-                        let mut orig_filtered = Vec::new();
-                        for s in servers {
-                            let ip = s.get("ip").and_then(|v| v.as_str()).unwrap_or("");
-                            if ip == proxy_listen_ip {
-                                continue;
-                            }
-                            orig_filtered.push(s.clone());
-                            let mut patched = s.clone();
-                            if let Some(obj) = patched.as_object_mut() {
-                                let title = obj
-                                    .get("title")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("Server");
-                                obj.insert(
-                                    "title".to_string(),
-                                    json!(format!("{} (Toolbox)", title)),
-                                );
-                                let alloc_port = {
-                                    let mut p = next_proxy_port.lock().unwrap();
-                                    let cur = *p;
-                                    *p += 1;
-                                    cur
-                                };
-                                obj.insert("ip".to_string(), json!(proxy_listen_ip));
-                                obj.insert("port".to_string(), json!(alloc_port));
-                                obj.remove("address");
-                            }
-                            proxied.push(patched);
-                        }
-                        proxied.extend(orig_filtered);
-                        if let Some(root_obj) = out_data.as_object_mut() {
-                            root_obj.insert("servers".to_string(), Value::Array(proxied));
-                        }
-                    }
-                    let _ = stream.write_all(&NullTerminatedJsonCodec::encode("sls", out_data));
-                }
-                _ => {}
-            }
-        }
-    }
-
-    if let Some(cf) = client_folder {
-        if let Ok(mut gpk) = gpk_manager.lock() {
-            gpk.uninstall_all(&cf);
-        }
     }
 }

@@ -103,7 +103,7 @@ pub(super) fn focus_keys(potions: &Value) -> Vec<String> {
     for hp in [true, false] {
         keys.push(pot_key(hp, 0, "add"));
         for (id, _) in rows(potions, hp) {
-            for field in ["name", "use_at", "slay_at", "remove"] {
+            for field in ["name", "use_at", "slay_at"] {
                 keys.push(pot_key(hp, id, field));
             }
         }
@@ -141,24 +141,12 @@ impl SettingsWindow {
         edit: PotionEdit,
         cx: &mut Context<Self>,
     ) -> bool {
-        let result = self
-            .controller
-            .lock()
-            .map_err(|_| anyhow::anyhow!("Toolbox settings are unavailable"))
-            .and_then(|mut c| c.edit_potion(hp, id, edit));
-        cx.notify();
-        match result {
-            Ok(potions) => {
-                self.potions = potions;
-                self.error = None;
-                self.saved = Some(if hp { "HP Potions" } else { "MP Potions" }.into());
-                true
-            }
-            Err(error) => {
-                self.error = Some((key.into(), format!("{error:#}.")));
-                false
-            }
-        }
+        let label = if hp { "HP Potions" } else { "MP Potions" };
+        let Some(potions) = self.save(key, label, |c| c.edit_potion(hp, id, edit), cx) else {
+            return false;
+        };
+        self.potions = potions;
+        true
     }
 
     pub(super) fn pot_commit(&mut self, key: &str, raw: &str, cx: &mut Context<Self>) -> bool {
@@ -168,11 +156,7 @@ impl SettingsWindow {
         }
         let value = match validate(key, raw) {
             Ok(value) => value,
-            Err(message) => {
-                self.error = Some((key.into(), message));
-                cx.notify();
-                return false;
-            }
+            Err(message) => return self.refuse(key, message, cx),
         };
         let Some((hp, id, field)) = parse_key(key) else {
             return false;
@@ -187,13 +171,20 @@ impl SettingsWindow {
         }
     }
 
-    fn pot_edit(&mut self, key: &str, text: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn pot_edit(
+        &mut self,
+        key: &str,
+        text: String,
+        hint: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.finish_edit(cx) {
             return;
         }
         self.editing = Some(key.into());
         self.input.update(cx, |input, cx| {
-            input.set_placeholder(ADD_HINT);
+            input.set_placeholder(hint);
             input.set_text(text, cx);
         });
         self.input.read(cx).focus.clone().focus(window, cx);
@@ -201,11 +192,13 @@ impl SettingsWindow {
     }
 
     /// A box that shows a value and becomes a text input when clicked.
-    fn pot_box(
+    pub(super) fn pot_box(
         &self,
         key: String,
         text: String,
+        hint: &'static str,
         width: f32,
+        locked: bool,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let p = self.colors;
@@ -226,8 +219,9 @@ impl SettingsWindow {
         }
         let focus = self.focus.get(&key).cloned();
         let empty = text.is_empty();
-        let (click, press) = ((key.clone(), text.clone()), (key.clone(), text.clone()));
+        let (at, shown) = (key.clone(), text.clone());
         frame
+            .debug_selector(|| key.clone())
             .id(SharedString::from(key))
             .h(px(32.))
             .flex()
@@ -238,28 +232,26 @@ impl SettingsWindow {
             .when(empty, |b| b.text_color(tint(p.muted, 0xa0)))
             .when(!empty, |b| b.font_weight(FontWeight::SEMIBOLD))
             .child(div().min_w_0().truncate().child(if empty {
-                ADD_HINT.to_string()
+                hint.to_string()
             } else {
-                text
+                shown
             }))
-            .cursor_text()
-            .hover(move |s| s.border_color(tint(p.accent, 0xa8)))
-            .focus_visible(move |s| s.border_color(rgb(p.accent)))
-            .when_some(focus, |b, focus| b.track_focus(&focus.tab_index(0).tab_stop(true)))
-            .on_click(cx.listener(move |view, _, window, cx| {
-                view.pot_edit(&click.0, click.1.clone(), window, cx);
-            }))
-            .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
-                if !event.is_held && matches!(event.keystroke.key.as_str(), "space" | "enter") {
-                    view.pot_edit(&press.0, press.1.clone(), window, cx);
-                    cx.stop_propagation();
-                }
-            }))
+            .when(!locked, |b| {
+                let b = b
+                    .cursor_text()
+                    .hover(move |s| s.border_color(tint(p.accent, 0xa8)))
+                    .focus_visible(move |s| s.border_color(rgb(p.accent)))
+                    .when_some(focus, |b, focus| b.track_focus(&focus.tab_index(0).tab_stop(true)));
+                let edit = move |view: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                    view.pot_edit(&at, text.clone(), hint, window, cx);
+                };
+                cards::on_press(b, edit, cx)
+            })
             .into_any_element()
     }
 
     /// The error or typing hint for any box whose key starts with `prefix`.
-    fn pot_note(&self, prefix: &str, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    pub(super) fn pot_note(&self, prefix: &str, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let p = self.colors;
         if let Some((_, message)) = self.error.as_ref().filter(|(key, _)| key.starts_with(prefix)) {
             return Some(
@@ -301,7 +293,7 @@ impl SettingsWindow {
         })
     }
 
-    fn pot_card(&self, on: bool) -> gpui::Div {
+    pub(super) fn pot_card(&self, on: bool) -> gpui::Div {
         let p = self.colors;
         div()
             .flex()
@@ -316,7 +308,7 @@ impl SettingsWindow {
             .bg(if on { tint(p.accent, 0x14) } else { tint(p.ink, 0x08) })
     }
 
-    fn pot_text(&self, title: &'static str, tip: &'static str) -> gpui::Div {
+    pub(super) fn pot_text(&self, title: &'static str, tip: &'static str) -> gpui::Div {
         div()
             .flex()
             .flex_col()
@@ -327,53 +319,25 @@ impl SettingsWindow {
             .child(div().text_xs().text_color(rgb(self.colors.muted)).child(tip))
     }
 
-    fn pot_switch(&self, key: &'static str, locked: bool, cx: &mut Context<Self>) -> gpui::Div {
-        let on = !locked && self.data[key] == true;
-        div()
-            .flex_shrink_0()
-            .when(locked, |control| control.opacity(0.4))
-            .when(self.focus.contains_key(key), |control| {
-                control.child(self.control(key, &Value::Bool(on), 0, locked, cx))
-            })
-    }
-
     fn pot_row(&self, hp: bool, id: u32, potion: &Value, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = self.colors;
         let level = if hp && self.data["slaying"] == true { "slay_at" } else { "use_at" };
         let percent = toolbox_native::js_number::number(&potion[level]);
         let text = |text: String| div().text_sm().text_color(rgb(p.muted)).child(text);
         let key = pot_key(hp, id, "remove");
-        let (click, press) = (key.clone(), key.clone());
-        let remove = div()
-            .id(SharedString::from(key.clone()))
-            .h(px(32.))
-            .px(px(11.))
-            .flex()
-            .items_center()
-            .rounded(px(8.))
-            .border_1()
-            .border_color(p.edge())
-            .text_sm()
-            .child("Remove")
-            .cursor_pointer()
-            .hover(move |s| s.bg(tint(p.accent, 0x24)))
-            .focus_visible(move |s| s.border_color(rgb(p.accent)))
-            .when_some(self.focus.get(&key).cloned(), |b, focus| {
-                b.track_focus(&focus.tab_index(0).tab_stop(true))
-            })
-            .on_click(cx.listener(move |view, _, _, cx| {
-                if view.finish_edit(cx) {
-                    view.pot_change(&click, hp, id, PotionEdit::Remove, cx);
-                }
-            }))
-            .on_key_down(cx.listener(move |view, event: &KeyDownEvent, _, cx| {
-                if !event.is_held && matches!(event.keystroke.key.as_str(), "space" | "enter") {
-                    if view.finish_edit(cx) {
-                        view.pot_change(&press, hp, id, PotionEdit::Remove, cx);
-                    }
-                    cx.stop_propagation();
-                }
-            }));
+        let at = key.clone();
+        let remove = self
+            .push_button(
+                key,
+                "Remove".into(),
+                false,
+                false,
+                move |view, cx| {
+                    view.pot_change(&at, hp, id, PotionEdit::Remove, cx);
+                },
+                cx,
+            )
+            .bg(gpui::transparent_black());
         div()
             .flex()
             .flex_col()
@@ -386,14 +350,18 @@ impl SettingsWindow {
                     .child(self.pot_box(
                         pot_key(hp, id, "name"),
                         potion["name"].as_str().unwrap_or("No name").to_owned(),
+                        ADD_HINT,
                         260.,
+                        false,
                         cx,
                     ))
                     .child(text(format!("Drink at {} %", list(hp).to_uppercase())))
                     .child(self.pot_box(
                         pot_key(hp, id, level),
                         if percent.is_finite() { percent } else { 0. }.to_string(),
+                        ADD_HINT,
                         56.,
+                        false,
                         cx,
                     ))
                     .child(text(format!("Item {id}")).flex_1().text_right())
@@ -416,8 +384,8 @@ impl SettingsWindow {
                     } else {
                         self.pot_text("MP Potions", "Drinks when your mana gets low.")
                     })
-                    .child(self.pot_box(pot_key(hp, 0, "add"), String::new(), 140., cx))
-                    .child(self.pot_switch(list(hp), false, cx)),
+                    .child(self.pot_box(pot_key(hp, 0, "add"), String::new(), ADD_HINT, 140., false, cx))
+                    .children(self.switch(list(hp), self.data[list(hp)] == true, false, cx)),
             )
             .children(self.pot_note(&format!("pot.{}.0.", list(hp)), cx));
         for (id, potion) in rows(&self.potions, hp) {
@@ -436,10 +404,11 @@ impl SettingsWindow {
                 .into_any_element()];
         }
         let hp = self.data["hp"] == true;
+        let slaying = hp && self.data["slaying"] == true;
         vec![
             self.pot_list(true, cx),
             self.pot_list(false, cx),
-            self.pot_card(hp && self.data["slaying"] == true)
+            self.pot_card(slaying)
                 .child(
                     div()
                         .flex()
@@ -449,7 +418,7 @@ impl SettingsWindow {
                             "Slaying Mode",
                             "For low health builds. HP potions use a separate, lower number. Needs HP Potions on.",
                         ))
-                        .child(self.pot_switch("slaying", !hp, cx)),
+                        .children(self.switch("slaying", slaying, !hp, cx)),
                 )
                 .into_any_element(),
         ]

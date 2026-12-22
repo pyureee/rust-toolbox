@@ -30,6 +30,7 @@ pub fn implemented(id: &str) -> bool {
             | "auto-cutscene"
             | "no-more-motes"
             | "salt-remover"
+            | "achievement-tracker"
             | "tera-swear-words"
             | "tera-game-state"
             | "anti-bodyblock"
@@ -45,6 +46,7 @@ pub fn implemented(id: &str) -> bool {
             | "instant-everything"
             | "auto-pot"
             | "auto-wine"
+            | "true-everful-nostrum"
             | "tera-guide"
             | "tera-guide-core"
             | "auto-pet"
@@ -174,6 +176,13 @@ pub struct Services {
     /// reports then belongs to a block cancel.
     pub lancer_blocks_predicted: Arc<std::sync::atomic::AtomicBool>,
     pub pr_cache: Arc<Mutex<crate::prediction::app::SessionCache>>,
+}
+impl Services {
+    /// The name a mod puts before its chat messages: the saved one, unless it is empty.
+    pub(crate) fn label(&self, id: &str, fallback: &str) -> String {
+        let saved = self.labels.get(id).filter(|label| !label.is_empty());
+        saved.map_or(fallback, String::as_str).to_owned()
+    }
 }
 pub struct Manager {
     runtime: Runtime,
@@ -523,12 +532,7 @@ fn install(
             id, root, runtime, owner, dispatch, chat, clock, services,
         );
     }
-    let prefix = services
-        .labels
-        .get(id)
-        .cloned()
-        .filter(|label| !label.is_empty())
-        .unwrap_or_else(|| label(id).into());
+    let prefix = services.label(id, label(id));
     let settings = if id == "tera-swear-words" {
         None
     } else {

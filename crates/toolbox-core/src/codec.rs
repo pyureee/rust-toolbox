@@ -2752,10 +2752,6 @@ impl CompiledDefinition {
         buf[2..4].copy_from_slice(&opcode.to_le_bytes());
         Ok(Some(buf))
     }
-
-    pub fn clone_message(data: &BTreeMap<String, FieldValue>) -> BTreeMap<String, FieldValue> {
-        data.clone()
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

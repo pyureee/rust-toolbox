@@ -589,6 +589,22 @@
                         "reloadable":  true
                     },
                     {
+                        "id":  "achievement-tracker",
+                        "enabled":  true,
+                        "implementation":  "native-fixture",
+                        "sourceHash":  "cd0e893c695b36a48076470e98009a7eb0458ea6d2a07a5a6fb5c111369d2440",
+                        "settingsHash":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                        "dependencies":  [
+
+                                         ],
+                        "conflicts":  [
+
+                                      ],
+                        "reason":  "Exact executable source revision recognized; native fixture coverage, gameplay qualification pending",
+                        "commandPrefix":  "achievement-tracker",
+                        "reloadable":  true
+                    },
+                    {
                         "id":  "tera-game-state",
                         "enabled":  true,
                         "implementation":  "native-fixture",
@@ -683,6 +699,23 @@
                                       ],
                         "reason":  "Pinned auto-wine v1.2.0 native port; 24 offline source-parity scenarios passed; live gameplay pending",
                         "commandPrefix":  "Auto Wine",
+                        "reloadable":  true
+                    },
+                    {
+                        "id":  "true-everful-nostrum",
+                        "enabled":  true,
+                        "implementation":  "native-fixture",
+                        "sourceHash":  "75732e8ceddeb95cf835ef1461440fa9de3878a89a276bb1165883a62db3a7cb",
+                        "settingsHash":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                        "dependencies":  [
+                                             "command",
+                                             "tera-game-state"
+                                         ],
+                        "conflicts":  [
+
+                                      ],
+                        "reason":  "Exact executable source revision recognized; native fixture coverage, gameplay qualification pending",
+                        "commandPrefix":  "TEN",
                         "reloadable":  true
                     },
                     {

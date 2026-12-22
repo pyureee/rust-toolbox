@@ -38,8 +38,8 @@ pub use protocol::{
     ParsedDefFilename, ProtocolCatalog,
 };
 pub use proxy::{
-    is_gpk_compatible, publisher_from_language, ClientInterfaceInfo, GpkManager,
-    NativeClientInterfaceServer, NullTerminatedJsonCodec, ProxyConnection,
+    is_gpk_compatible, publisher_from_language, GpkManager, NullTerminatedJsonCodec,
+    ProxyConnection,
 };
 
 pub fn version() -> &'static str {
@@ -51,17 +51,6 @@ mod tests {
     use super::*;
     use serde_json::Value;
     use std::fs;
-    use std::path::PathBuf;
-
-    #[allow(dead_code)]
-    fn workspace_root() -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .to_path_buf()
-    }
 
     #[test]
     fn native_mod_settings_preserve_data_and_migrate_camera_v1() {

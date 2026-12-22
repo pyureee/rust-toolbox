@@ -1,6 +1,7 @@
 //! FPS Utils native filters, commands, settings migrations and game menus.
 mod commands;
 mod engine;
+pub mod menu;
 mod packets;
 pub mod settings;
 pub mod ui;

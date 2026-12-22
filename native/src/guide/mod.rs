@@ -1,6 +1,7 @@
 mod compiled;
 mod core;
 mod host;
+pub mod menu;
 mod names;
 mod runtime;
 mod shapes;

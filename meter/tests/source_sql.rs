@@ -1,4 +1,3 @@
-use serde_json::Value;
 use toolbox_meter::{
     aggregate::{self, Selection},
     combat::Hit,

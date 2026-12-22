@@ -14,6 +14,7 @@ pub struct Bank {
     root: PathBuf,
     stores: Mutex<std::collections::HashMap<String, Arc<Settings>>>,
     open_window: Mutex<Option<String>>,
+    pub(crate) fps_mail: crate::fps::menu::Mail,
     sessions: Mutex<Vec<std::sync::Weak<crate::ports::Manager>>>,
     // Odd generations indicate a session-only Random override.
     pub(crate) dynamic_day_roll: AtomicU64,
@@ -30,6 +31,7 @@ impl Bank {
             root: root.to_owned(),
             stores: Mutex::new(std::collections::HashMap::new()),
             open_window: Mutex::new(None),
+            fps_mail: Default::default(),
             sessions: Mutex::new(Vec::new()),
             dynamic_day_roll: AtomicU64::new(0),
             dynamic_day_revision: AtomicU64::new(0),
@@ -186,10 +188,24 @@ impl Bank {
         self.bump_mod_config("macro-maker");
     }
 
+    /// What the Fps Utils page can show about each running game.
+    pub fn fps_games(&self) -> Vec<crate::fps::menu::Game> {
+        let games = self.fps_mail.games();
+        if !games.is_empty() {
+            self.wake_all();
+        }
+        games
+    }
+    pub fn fps_command(&self, game: u64, command: &[&str]) -> Result<()> {
+        self.fps_mail.send(game, command.iter().map(|part| (*part).to_owned()).collect())?;
+        self.wake_all();
+        Ok(())
+    }
+
     pub(crate) fn request_window(&self, id: &str) {
         *self.open_window.lock().unwrap() = Some(id.to_owned());
     }
-    pub(crate) fn take_window_request(&self) -> Option<String> {
+    pub fn take_window_request(&self) -> Option<String> {
         self.open_window.lock().unwrap().take()
     }
 }
@@ -212,6 +228,8 @@ pub struct Settings {
     inner: Mutex<SettingsInner>,
     envelope: bool,
     revision: AtomicU64,
+    /// One save at a time, without holding up the mods that read `inner`.
+    saving: Mutex<()>,
 }
 impl Settings {
     pub fn load(path: &Path, id: &str) -> Result<Arc<Self>> {
@@ -232,6 +250,7 @@ impl Settings {
             "barsetrum.js" => (None, json!({"enabled":false})),
             "afker" => (Some(81.3), json!({"enabled":true,"logs":false})),
             "auto-wine" => (Some(1.0), json!({"enabled":true})),
+            "true-everful-nostrum" => (Some(3.0), crate::everful_nostrum::defaults()),
             "ngsp_100" => (None, crate::ngsp::defaults()),
             "auto-boss-cards" => (Some(3.0), crate::auto_boss_cards::defaults()),
             "resistance-tracker" => (Some(3.0), crate::resistance_tracker::defaults()),
@@ -263,6 +282,7 @@ impl Settings {
             ),
             "auto-cutscene" => (None, json!({"enable":true})),
             "salt-remover" => (None, json!({"enabled":true})),
+            "achievement-tracker" => (Some(1.0), crate::achievements::defaults()),
             "broker-watcher" => (None, crate::broker_watcher::defaults()),
             _ => anyhow::bail!("No native settings schema for {id}"),
         };
@@ -306,6 +326,13 @@ impl Settings {
                                     // Retain unknown user fields in the native envelope.
                                     saved["data"]["enabled"] =
                                         json!(saved["data"]["enabled"] != false);
+                                }
+                                "true-everful-nostrum" => {
+                                    for (key, added) in [("dungeon_only", 2.0), ("civil_unrest", 3.0)] {
+                                        if previous < added {
+                                            saved["data"][key] = json!(false);
+                                        }
+                                    }
                                 }
                                 "tera-guide" => {
                                     saved["data"] = crate::guide::migrate_settings(
@@ -376,7 +403,7 @@ impl Settings {
                         } else if id == "resistance-tracker" {
                             saved["data"] =
                                 crate::resistance_tracker::migrate_settings(saved["data"].take());
-                        } else if id == "auto-boss-cards" {
+                        } else if matches!(id, "auto-boss-cards" | "achievement-tracker") {
                             if let (Some(data), Some(defaults)) =
                                 (saved["data"].as_object_mut(), defaults.as_object())
                             {
@@ -436,6 +463,7 @@ impl Settings {
             }),
             envelope,
             revision: AtomicU64::new(1),
+            saving: Mutex::new(()),
         });
         #[cfg(feature = "memory-profile")]
         crate::memory_profile::register(&value);
@@ -533,11 +561,12 @@ impl Settings {
         Ok(())
     }
     pub fn save(&self) -> Result<()> {
-        let inner = self.inner.lock().unwrap();
+        let _saving = self.saving.lock().unwrap();
+        let bytes = serde_json::to_vec_pretty(&self.inner.lock().unwrap().document)?;
         let parent = self.path.parent().context("Missing settings parent")?;
         fs::create_dir_all(parent)?;
         let mut staged = tempfile::NamedTempFile::new_in(parent)?;
-        staged.write_all(&serde_json::to_vec_pretty(&inner.document)?)?;
+        staged.write_all(&bytes)?;
         staged.as_file().sync_all()?;
         staged
             .persist(&self.path)

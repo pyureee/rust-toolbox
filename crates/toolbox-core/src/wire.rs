@@ -58,18 +58,6 @@ impl WireSession {
         Ok(actions)
     }
 
-    pub fn feed_server_owned(&mut self, data: Vec<u8>) -> Result<Vec<WireAction>> {
-        let mut actions = Vec::new();
-        self.feed_owned_into(true, data, &mut actions)?;
-        Ok(actions)
-    }
-
-    pub fn feed_client_owned(&mut self, data: Vec<u8>) -> Result<Vec<WireAction>> {
-        let mut actions = Vec::new();
-        self.feed_owned_into(false, data, &mut actions)?;
-        Ok(actions)
-    }
-
     pub fn feed_into(
         &mut self,
         incoming: bool,
@@ -95,23 +83,6 @@ impl WireSession {
             self.failed = true;
         }
         result
-    }
-
-    pub fn feed_owned_into(
-        &mut self,
-        incoming: bool,
-        data: Vec<u8>,
-        actions: &mut Vec<WireAction>,
-    ) -> Result<()> {
-        ensure!(!self.failed, "Connection stream has failed");
-        if self.phase == 2 {
-            if let Err(error) = self.decode(incoming, data, actions) {
-                self.failed = true;
-                return Err(error);
-            }
-            return Ok(());
-        }
-        self.feed_into(incoming, &data, actions)
     }
 
     /// Processes a caller-owned buffer in place, leaving it reusable when framing
@@ -275,49 +246,6 @@ impl WireSession {
             });
         }
         Ok(())
-    }
-
-    /// Decrypt an owned caller buffer and retain it when it is already a complete frame.
-    /// Other input is accumulated by the framer and returned through take_packets.
-    pub fn decode_in_place(&mut self, incoming: bool, data: &mut [u8]) -> Result<bool> {
-        ensure!(
-            !self.failed && self.phase == 2,
-            "Connection handshake is incomplete"
-        );
-        let buffer = if incoming {
-            self.session.apply_from_server(data);
-            &mut self.server_packets
-        } else {
-            self.client_session
-                .as_mut()
-                .unwrap()
-                .apply_from_client(data);
-            &mut self.client_packets
-        };
-        if buffer.is_empty()
-            && data.len() >= 4
-            && usize::from(u16::from_le_bytes([data[0], data[1]])) == data.len()
-        {
-            return Ok(true);
-        }
-        if let Err(error) = buffer.write(data) {
-            self.failed = true;
-            return Err(error);
-        }
-        Ok(false)
-    }
-
-    pub fn take_packets(&mut self, incoming: bool) -> Vec<Vec<u8>> {
-        let buffer = if incoming {
-            &mut self.server_packets
-        } else {
-            &mut self.client_packets
-        };
-        let mut packets = Vec::new();
-        while let Some(packet) = buffer.read() {
-            packets.push(packet);
-        }
-        packets
     }
 
     pub fn encode_in_place(&mut self, incoming: bool, data: &mut [u8]) -> Result<()> {

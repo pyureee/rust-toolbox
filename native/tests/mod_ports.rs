@@ -36,8 +36,76 @@ fn module(id: &str) -> Module {
         conflicts: vec![],
         reason: "Fixture".into(),
         command_prefix: String::new(),
-        reloadable: matches!(id, "afker" | "macro-maker" | "auto-wine"),
+        reloadable: matches!(id, "afker" | "macro-maker" | "auto-wine" | "true-everful-nostrum" | "achievement-tracker"),
     }
+}
+/// The settings file of the command module.
+fn command_settings() -> Value {
+    json!({"version":3,"data":{"silent_mode":false,"login_message":false,"private_channel_name":"Toolbox","public_enable":true,"hide_module_names":false}})
+}
+/// Gives Fps Utils the names of skills and NPCs.
+fn copy_fps_data(source: &std::path::Path, root: &std::path::Path) {
+    let directory = root.join("modules/fps-utils/lib/data");
+    fs::create_dir_all(&directory).unwrap();
+    for file in fs::read_dir(source.join("mods/fps-utils-master/lib/data")).unwrap() {
+        let file = file.unwrap();
+        if file.path().extension().is_some_and(|extension| extension == "json") {
+            fs::copy(file.path(), directory.join(file.file_name())).unwrap();
+        }
+    }
+}
+fn connection(source: &std::path::Path) -> ProxyConnection {
+    let catalog = Arc::new(ProtocolCatalog::load(&source.join("data"), "pc", 100).unwrap());
+    let padding = source.join("node_modules/tera-network-proxy/lib/connection/integrity/data/padding.json");
+    let padding = Arc::new(PaddingTable::load_from_file(&padding).unwrap());
+    let mut connection = ProxyConnection::new(catalog, padding, 376012, 100, 2, "pc", true);
+    connection.state = 2;
+    connection
+}
+fn profile(modules: Vec<Module>) -> Profile {
+    Profile {
+        format_version: 2,
+        interface_listen: "127.0.0.1:0".parse().unwrap(),
+        protocol_version: 376012,
+        major_patch_version: 100,
+        minor_patch_version: 2,
+        platform: "pc".into(),
+        camera_enabled: false,
+        modules,
+        camera_settings: "camera-control.json".into(),
+        check_integrity: true,
+    }
+}
+fn client_services(
+    queries: Arc<toolbox_native::query::Broker>,
+    data: Arc<toolbox_native::client_data::ClientData>,
+    settings: Arc<toolbox_native::settings::Bank>,
+) -> toolbox_native::session::ClientServices {
+    toolbox_native::session::ClientServices {
+        logger: None,
+        game_pid: 0,
+        input: None,
+        translation: None,
+        external: None,
+        client_id: 1,
+        server_id: json!(1),
+        server_name: "Tera Europe MT".into(),
+        language: "eur".into(),
+        queries,
+        data: Some(data),
+        settings,
+        random: Arc::new(|| 0.5),
+    }
+}
+/// Handles one packet like the game connection does, and then lets the mods work.
+/// Returns whether the packet went on to where it was going.
+fn packet(session: &mut ModSession, name: &str, version: u32, value: Value) -> bool {
+    let dispatch = &mut session.connection().dispatch;
+    let fields = toolbox_native::packet::event(dispatch, name, version, &value).unwrap();
+    let raw = dispatch.write_packet_bytes(name, Some(version), &fields).unwrap();
+    let passed = dispatch.handle(raw, name.starts_with('S'), false).unwrap().is_some();
+    session.tick().unwrap();
+    passed
 }
 fn session(root: &std::path::Path, id: &str, time: Arc<AtomicU64>) -> Option<ModSession> {
     session_input(root, id, time, None)
@@ -58,7 +126,7 @@ fn session_input_settings(
     bank: Option<Arc<toolbox_native::settings::Bank>>,
 ) -> Option<ModSession> {
     fs::create_dir_all(root.join("modules/command")).unwrap();
-    fs::write(root.join("modules/command/config.json"),serde_json::to_vec(&json!({"version":3,"data":{"silent_mode":false,"login_message":false,"private_channel_name":"Toolbox","public_enable":true,"hide_module_names":false}})).unwrap()).unwrap();
+    fs::write(root.join("modules/command/config.json"),serde_json::to_vec(&command_settings()).unwrap()).unwrap();
     fs::create_dir_all(root.join(format!("modules/{id}"))).unwrap();
     let (filename, settings) = match id {
         "macro-maker" => (
@@ -138,18 +206,7 @@ fn session_input_settings(
         }
     }
     if id == "fps-utils" {
-        let directory = root.join("modules/fps-utils/lib/data");
-        fs::create_dir_all(&directory).unwrap();
-        for file in fs::read_dir(source.join("mods/fps-utils-master/lib/data")).unwrap() {
-            let file = file.unwrap();
-            if file
-                .path()
-                .extension()
-                .is_some_and(|extension| extension == "json")
-            {
-                fs::copy(file.path(), directory.join(file.file_name())).unwrap();
-            }
-        }
+        copy_fps_data(&source, root);
     }
     if id == "translate-chat" {
         let data = root.join("modules/translate-chat/lib/language-detector/data");
@@ -233,22 +290,13 @@ fn session_input_settings(
             .unwrap();
         }
     }
-    let catalog = Arc::new(ProtocolCatalog::load(&source.join("data"), "pc", 100).unwrap());
-    let padding = Arc::new(
-        PaddingTable::load_from_file(
-            &source
-                .join("node_modules/tera-network-proxy/lib/connection/integrity/data/padding.json"),
-        )
-        .unwrap(),
-    );
-    let mut connection = ProxyConnection::new(catalog, padding, 376012, 100, 2, "pc", true);
+    let mut connection = connection(&source);
     connection.dispatch.set_sysmsg_map(BTreeMap::from([
         ("SMT_ITEM_USED".into(), 123),
         ("SMT_OTHER".into(), 124),
     ]));
-    connection.state = 2;
     let camera = CameraStore::load(&root.join("camera-control.json")).unwrap();
-    let needs_model = matches!(
+    let needs_model = (matches!(id, "fps-utils" | "broker-watcher") && bank.is_some()) || matches!(
         id,
         "translate-chat"
             | "battle-notify"
@@ -265,6 +313,7 @@ fn session_input_settings(
             | "instant-everything"
             | "auto-pot"
             | "auto-wine"
+            | "true-everful-nostrum"
             | "lotus-cycle"
             | "card-fusion"
             | "tera-guide"
@@ -306,6 +355,10 @@ fn session_input_settings(
                     {
                         broker.receive(client,json!({"id":payload["id"],"success":true,"data":[{"attributes":{"id":123,"type":"CatchBack"}},{"attributes":{"id":320100,"type":"catchback"}},{"attributes":{"id":124,"type":"other"}}]}))?;
                     }
+                } else if payload["query"] == "/ItemData/Item@id=?/" {
+                    if let Some(broker) = weak.lock().unwrap().as_ref().and_then(std::sync::Weak::upgrade) {
+                        broker.receive(client,json!({"id":payload["id"],"success":true,"data":[{"attributes":{"id":152898,"requiredLevel":20}},{"attributes":{"id":184659}},{"attributes":{"id":100451,"requiredLevel":20}}]}))?;
+                    }
                 } else {
                     sent.lock().unwrap().push(payload);
                 }
@@ -329,7 +382,7 @@ fn session_input_settings(
         let answers = [
             json!(users),
             json!([]),
-            json!([{"attributes":{"id":13,"channelType":"dungeon"}},{"attributes":{"id":90,"channelType":"battleField"}}]),
+            json!([{"attributes":{"id":13,"channelType":"dungeon"}},{"attributes":{"id":90,"channelType":"battleField"}},{"attributes":{"id":152,"channelType":"citywar"}}]),
             if id=="card-fusion" { json!([301001,301002,301003,301004,341034,301005,301006].map(|id|json!({"attributes":{"id":id,"combatItemType":"COLLECTION_CARD","rareGrade":if id==301005{0}else{2}}}))) } else { json!([]) },
             json!([]),
             json!([{"attributes":{"id":300,"name":"Test Buff","time":100},"children":[]}]),
@@ -342,36 +395,16 @@ fn session_input_settings(
                 .unwrap();
             data.poll().unwrap();
         }
+        let settings = bank.unwrap_or_else(|| toolbox_native::settings::Bank::new(root));
         Some(toolbox_native::session::ClientServices {
-            logger: None,
-            game_pid: 0,
             input,
             translation: Some(Arc::new(support::TranslationFactory)),
-            external: None,
-            client_id: 1,
-            server_id: json!(1),
-            server_name: "Tera Europe MT".into(),
-            language: "eur".into(),
-            queries: broker.clone(),
-            data: Some(data),
-            settings: bank.unwrap_or_else(|| toolbox_native::settings::Bank::new(root)),
-            random: Arc::new(|| 0.5),
+            ..client_services(broker.clone(), data, settings)
         })
     } else {
         None
     };
-    let config = Profile {
-        format_version: 2,
-        interface_listen: "127.0.0.1:0".parse().unwrap(),
-        protocol_version: 376012,
-        major_patch_version: 100,
-        minor_patch_version: 2,
-        platform: "pc".into(),
-        camera_enabled: false,
-        modules,
-        camera_settings: "camera-control.json".into(),
-        check_integrity: true,
-    };
+    let config = profile(modules);
     let elapsed = time.clone();
     let wall_time = time.clone();
     let clock: toolbox_native::ports::Millis = Arc::new(move || elapsed.load(Ordering::Acquire));
@@ -562,15 +595,6 @@ fn macro_focus_repeaters_selection_reload_and_teardown_own_all_input_callbacks()
         Some(recorder.clone()),
         Some(bank.clone()),
     ) else { return; };
-    fn packet(session: &mut ModSession, name: &str, version: u32, value: Value) {
-        let dispatch = &mut session.connection().dispatch;
-        let event = toolbox_native::packet::event(dispatch, name, version, &value).unwrap();
-        let raw = dispatch
-            .write_packet_bytes(name, Some(version), &event)
-            .unwrap();
-        dispatch.handle(raw, name.starts_with('S'), false).unwrap();
-        session.tick().unwrap();
-    }
     let definition = |key: &str| json!({"enabled":true,"toggleRepeaterKey":"down","hotkeys":{"q":{"enabled":true,"repeater":true,"onPress":{"action":"keyTap","key":key,"holdDuration":20}}},"skills":{}});
     for (file, key) in [
         ("Hero-1.json", "1"),
@@ -938,15 +962,6 @@ fn berserker_slot_one_repeat_uses_independent_delivery_and_skill_37_cancels_it()
         serde_json::to_vec(&definition).unwrap(),
     )
     .unwrap();
-    fn packet(session: &mut ModSession, name: &str, version: u32, value: Value) {
-        let dispatch = &mut session.connection().dispatch;
-        let event = toolbox_native::packet::event(dispatch, name, version, &value).unwrap();
-        let raw = dispatch
-            .write_packet_bytes(name, Some(version), &event)
-            .unwrap();
-        dispatch.handle(raw, true, false).unwrap();
-        session.tick().unwrap();
-    }
     packet(
         &mut session,
         "S_LOGIN",
@@ -1040,15 +1055,6 @@ fn berserker_rampage_stop_on_release_spams_only_while_held_during_unleash() {
         serde_json::to_vec(&definition).unwrap(),
     )
     .unwrap();
-    fn packet(session: &mut ModSession, name: &str, version: u32, value: Value) {
-        let dispatch = &mut session.connection().dispatch;
-        let event = toolbox_native::packet::event(dispatch, name, version, &value).unwrap();
-        let raw = dispatch
-            .write_packet_bytes(name, Some(version), &event)
-            .unwrap();
-        dispatch.handle(raw, true, false).unwrap();
-        session.tick().unwrap();
-    }
     packet(
         &mut session,
         "S_LOGIN",
@@ -1136,15 +1142,6 @@ fn physical_repeater_uses_independent_worker_and_stops_on_release_or_toggle() {
         serde_json::to_vec(&definition).unwrap(),
     )
     .unwrap();
-    fn packet(session: &mut ModSession, name: &str, version: u32, value: Value) {
-        let dispatch = &mut session.connection().dispatch;
-        let event = toolbox_native::packet::event(dispatch, name, version, &value).unwrap();
-        let raw = dispatch
-            .write_packet_bytes(name, Some(version), &event)
-            .unwrap();
-        dispatch.handle(raw, true, false).unwrap();
-        session.tick().unwrap();
-    }
     packet(
         &mut session,
         "S_LOGIN",
@@ -2031,6 +2028,347 @@ fn auto_wine_matches_original_class_refresh_lifecycle_and_mystic_boss_traces() {
     }
 }
 
+/// A game with True Everful Nostrum in it. The character is level 65, in the open
+/// world, with the EU nostrum on the premium item bar.
+struct NostrumGame {
+    session: ModSession,
+    bank: Arc<toolbox_native::settings::Bank>,
+    time: Arc<AtomicU64>,
+    folder: tempfile::TempDir,
+}
+/// The premium item bar slot one use names: set, slot, type and item.
+type Used = [i64; 4];
+const EU_NOSTRUM: i64 = 152898;
+const EU_SLOT: Used = [533, 3, 1, EU_NOSTRUM];
+/// This one has no required level in the test game, and noctenium needs level 20.
+const NA_NOSTRUM: i64 = 184659;
+const NOCTENIUM: i64 = 100451;
+const NOTHING: [Used; 0] = [];
+impl NostrumGame {
+    fn start() -> Option<Self> {
+        let folder = tempfile::tempdir().unwrap();
+        let bank = toolbox_native::settings::Bank::new(folder.path());
+        let time = Arc::new(AtomicU64::new(0));
+        let mut session =
+            session_input_settings(folder.path(), "true-everful-nostrum", time.clone(), None, Some(bank.clone()))?;
+        session.connection().dispatch.set_sysmsg_map(BTreeMap::from([
+            ("SMT_ITEM_USED".into(), 123),
+            ("SMT_OTHER".into(), 124),
+            ("SMT_CANT_USE_ITEM_COOLTIME".into(), 125),
+        ]));
+        Some(Self { session, bank, time, folder })
+    }
+    fn open() -> Option<Self> {
+        let mut game = Self::start()?;
+        game.login(65);
+        game.bar(&[EU_SLOT]);
+        Some(game)
+    }
+    fn packet(&mut self, name: &str, version: u32, value: Value) -> bool {
+        let passed = packet(&mut self.session, name, version, value);
+        let errors = &self.session.connection().dispatch.hook_errors;
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(self.session.runtime_errors().is_empty(), "{:?}", self.session.runtime_errors());
+        passed
+    }
+    fn login(&mut self, level: u32) {
+        self.packet("S_LOGIN", 14, json!({"gameId":111,"templateId":10101,"name":"Hero","level":level,"alive":true}));
+        self.go(1);
+    }
+    fn go(&mut self, zone: u32) {
+        self.packet("S_LOAD_TOPO", 3, json!({"zone":zone}));
+        self.packet("S_SPAWN_ME", 3, json!({"gameId":111,"alive":true}));
+    }
+    fn bar(&mut self, items: &[Used]) {
+        let sets: Vec<_> = items
+            .iter()
+            .map(|[set, slot, kind, id]| json!({"id":set,"inventory":[{"slot":slot,"unk1":1,"type":kind,"id":id,"amount":-1}]}))
+            .collect();
+        self.packet("S_PREMIUM_SLOT_DATALIST", 2, json!({"sets":sets}));
+    }
+    fn buff(&mut self, id: u32, left: u64) {
+        self.packet("S_ABNORMALITY_BEGIN", 4, json!({"target":111,"id":id,"duration":left,"stacks":1}));
+    }
+    fn end(&mut self, id: u32) {
+        self.packet("S_ABNORMALITY_END", 1, json!({"target":111,"id":id}));
+    }
+    fn alive(&mut self, alive: bool) {
+        self.packet("S_CREATURE_LIFE", 3, json!({"gameId":111,"alive":alive}));
+    }
+    fn set(&self, key: &str, value: Value) {
+        // The same call the settings page and the My Mods switch make while Toolbox runs.
+        self.bank.get("true-everful-nostrum").unwrap().change(key, value, true).unwrap();
+    }
+    fn saved(&self) -> Value {
+        let file = self.folder.path().join("modules/true-everful-nostrum/config.json");
+        serde_json::from_slice(&fs::read(file).unwrap()).unwrap()
+    }
+    /// Lets this much time pass. Returns everything the mod sent to the server.
+    fn wait(&mut self, time: u64) -> Vec<Used> {
+        self.session.connection().dispatch.emitted_packets.clear();
+        for _ in 0..time / 50 {
+            self.time.fetch_add(50, Ordering::AcqRel);
+            self.session.tick().unwrap();
+        }
+        assert!(self.session.runtime_errors().is_empty(), "{:?}", self.session.runtime_errors());
+        let d = &mut self.session.connection().dispatch;
+        std::mem::take(&mut d.emitted_packets)
+            .into_iter()
+            .filter(|packet| packet.outgoing)
+            .map(|packet| {
+                assert_eq!(d.name_for_opcode(packet.opcode), Some("C_USE_PREMIUM_SLOT"));
+                let fields = d.parse_packet("C_USE_PREMIUM_SLOT", Some(1), &packet.data).unwrap();
+                ["set", "slot", "type", "id"]
+                    .map(|name| toolbox_native::game_model::value(&fields[name]).as_i64().unwrap())
+            })
+            .collect()
+    }
+    /// Whether a system message of the game still shows.
+    fn shows(&mut self, message: &str) -> bool {
+        self.packet("S_SYSTEM_MESSAGE", 1, json!({"message":message}))
+    }
+    /// Runs a chat command and returns what it answers.
+    fn command(&mut self, line: &str) -> Vec<String> {
+        self.session.connection().dispatch.emitted_packets.clear();
+        assert!(self.session.execute(line).unwrap(), "{line}");
+        let d = &mut self.session.connection().dispatch;
+        std::mem::take(&mut d.emitted_packets)
+            .into_iter()
+            .map(|packet| {
+                assert_eq!(d.name_for_opcode(packet.opcode), Some("S_PRIVATE_CHAT"));
+                let fields = d.parse_packet("S_PRIVATE_CHAT", Some(1), &packet.data).unwrap();
+                toolbox_native::game_model::value(&fields["message"]).as_str().unwrap().to_owned()
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn nostrum_and_noctenium_are_used_when_a_minute_or_less_is_left() {
+    let Some(mut game) = NostrumGame::open() else { return; };
+    assert_eq!(game.wait(950), NOTHING, "It waits a second after entering the game");
+    assert_eq!(game.wait(50), [EU_SLOT]);
+    assert_eq!(game.wait(3_000), [EU_SLOT; 3], "It tries again until the buff is there");
+    for buff in [4020, 4021, 4024, 4025, 4030, 4031, 4040, 4041, 4042, 4043, 6090, 6091, 6092] {
+        game.buff(buff, 63_000);
+        assert_eq!(game.wait(2_000), NOTHING, "{buff}");
+        assert_eq!(game.wait(1_000), [EU_SLOT], "{buff}: exactly a minute is left");
+        game.end(buff);
+        assert_eq!(game.wait(1_000), [EU_SLOT], "{buff}");
+    }
+    // Noctenium has its own buff, and stronger ones of any length stop it.
+    let noctenium = [533, 4, 1, NOCTENIUM];
+    game.bar(&[EU_SLOT, noctenium]);
+    assert_eq!(game.wait(1_000), [EU_SLOT, noctenium]);
+    game.buff(4030, 600_000);
+    assert_eq!(game.wait(1_000), [noctenium]);
+    game.buff(5010009, 62_000);
+    assert_eq!(game.wait(1_000), NOTHING);
+    assert_eq!(game.wait(1_000), [noctenium]);
+    for stronger in [920, 921, 922] {
+        game.buff(stronger, 1_500);
+        assert_eq!(game.wait(1_000), NOTHING, "{stronger}");
+        assert_eq!(game.wait(1_000), [noctenium], "{stronger}");
+    }
+    game.packet("S_PREMIUM_SLOT_OFF", 1, json!({}));
+    game.end(4030);
+    assert_eq!(game.wait(5_000), NOTHING, "Elite status ran out");
+}
+
+#[test]
+fn nostrum_follows_the_premium_bar_and_the_required_level() {
+    let Some(mut game) = NostrumGame::start() else { return; };
+    game.login(19);
+    game.bar(&[EU_SLOT, [533, 4, 1, NOCTENIUM]]);
+    assert_eq!(game.wait(3_000), NOTHING, "Both need level 20");
+    game.packet("S_USER_LEVELUP", 2, json!({"gameId":111,"level":20}));
+    assert_eq!(game.wait(1_000), [EU_SLOT, [533, 4, 1, NOCTENIUM]]);
+    // The nostrum seen last is the one that is used, in one list or over several.
+    game.bar(&[[1, 1, 1, EU_NOSTRUM], [2, 2, 1, NA_NOSTRUM]]);
+    assert_eq!(game.wait(1_000), [[2, 2, 1, NA_NOSTRUM], [533, 4, 1, NOCTENIUM]]);
+    game.bar(&[[3, 3, 1, EU_NOSTRUM]]);
+    assert_eq!(game.wait(1_000), [[3, 3, 1, EU_NOSTRUM], [533, 4, 1, NOCTENIUM]]);
+    // A list without them does not take them away, and neither do these.
+    game.bar(&[[4, 4, 1, 89067], [5, 5, 3, NA_NOSTRUM], [6, 6, 1, 201005]]);
+    assert_eq!(game.wait(1_000), [[3, 3, 1, EU_NOSTRUM], [533, 4, 1, NOCTENIUM]]);
+    // Another character starts with an empty bar.
+    game.packet("S_RETURN_TO_LOBBY", 1, json!({}));
+    assert_eq!(game.wait(3_000), NOTHING);
+    game.login(1);
+    assert_eq!(game.wait(3_000), NOTHING);
+    game.bar(&[[2, 2, 1, NA_NOSTRUM]]);
+    assert_eq!(game.wait(1_000), [[2, 2, 1, NA_NOSTRUM]], "This one has no required level");
+}
+
+#[test]
+fn nostrum_does_nothing_for_players_without_one_on_the_premium_bar() {
+    let Some(mut game) = NostrumGame::start() else { return; };
+    let used = |item: i64| format!("@123\u{b}ItemName\u{b}@item:{item}");
+    game.login(65);
+    for bar in [&[][..], &[[533, 7, 1, 89067], [533, 1, 3, EU_NOSTRUM], [533, 2, 1, 201005]]] {
+        if !bar.is_empty() {
+            game.bar(bar);
+        }
+        for zone in [1, 13, 90, 152] {
+            game.go(zone);
+            for (key, value) in [("civil_unrest", true), ("dungeon_only", true), ("dungeon_only", false), ("civil_unrest", false)] {
+                game.set(key, json!(value));
+                assert_eq!(game.wait(5_000), NOTHING, "Zone {zone}");
+            }
+            game.alive(false);
+            game.alive(true);
+            assert_eq!(game.wait(5_000), NOTHING, "Zone {zone}");
+            for message in [used(89067), used(6552), "@124".into(), "@1".into(), "Hello".into()] {
+                assert!(game.shows(&message), "{message:?}");
+            }
+        }
+    }
+    assert_eq!(game.session.logs(), Vec::<String>::new());
+}
+
+#[test]
+fn nostrum_waits_wherever_it_must_not_be_used() {
+    let Some(mut game) = NostrumGame::open() else { return; };
+    let one = [EU_SLOT];
+    assert_eq!(game.wait(1_000), one);
+    game.alive(false);
+    assert_eq!(game.wait(3_000), NOTHING, "Dead");
+    game.alive(true);
+    assert_eq!(game.wait(950), NOTHING, "A new wait starts after a revive");
+    assert_eq!(game.wait(50), one);
+    game.packet("S_MOUNT_VEHICLE", 2, json!({"gameId":111,"id":123,"skill":456}));
+    assert_eq!(game.wait(3_000), NOTHING, "On a mount");
+    game.packet("S_UNMOUNT_VEHICLE", 2, json!({"gameId":111}));
+    assert_eq!(game.wait(1_000), one);
+    for end in ["S_ACCEPT_CONTRACT", "S_REJECT_CONTRACT", "S_CANCEL_CONTRACT"] {
+        game.packet("S_REQUEST_CONTRACT", 1, json!({"senderId":111,"type":3,"id":7}));
+        assert_eq!(game.wait(3_000), NOTHING, "Trading");
+        game.packet(end, 1, json!({"senderId":111,"type":3,"id":7}));
+        assert_eq!(game.wait(1_000), one, "{end}");
+    }
+    game.packet("S_LOAD_TOPO", 3, json!({"zone":13}));
+    assert_eq!(game.wait(3_000), NOTHING, "Loading");
+    game.packet("S_SPAWN_ME", 3, json!({"gameId":111,"alive":true}));
+    assert_eq!(game.wait(1_000), one, "Dungeon");
+    game.set("civil_unrest", json!(true));
+    game.go(90);
+    assert_eq!(game.wait(5_000), NOTHING, "Never in a battleground");
+    game.go(152);
+    assert_eq!(game.wait(1_000), one, "Civil Unrest, switched on");
+    game.set("civil_unrest", json!(false));
+    assert_eq!(game.wait(5_000), NOTHING, "Civil Unrest, as it comes");
+    game.set("dungeon_only", json!(true));
+    game.set("civil_unrest", json!(true));
+    for (zone, expected) in [(1, 0), (13, 1), (90, 0), (152, 0)] {
+        game.go(zone);
+        assert_eq!(game.wait(1_000).len(), expected, "Only in dungeons, zone {zone}");
+    }
+    game.set("dungeon_only", json!(false));
+    game.go(1);
+    assert_eq!(game.wait(1_000), one);
+}
+
+#[test]
+fn nostrum_keeps_phoenix_always_and_revive_protection_when_asked() {
+    let Some(mut game) = NostrumGame::open() else { return; };
+    let noctenium = [533, 4, 1, NOCTENIUM];
+    game.bar(&[noctenium]);
+    for keep in [false, true] {
+        game.set("keep_resurrection_invincibility", json!(keep));
+        game.buff(6007, 60_000);
+        assert_eq!(game.wait(1_000), [noctenium], "Phoenix, {keep}");
+        game.end(6007);
+        assert_eq!(game.wait(1_000), [EU_SLOT, noctenium], "{keep}");
+        game.buff(1134, 1_500);
+        let first = if keep { vec![noctenium] } else { vec![EU_SLOT, noctenium] };
+        assert_eq!(game.wait(1_000), first, "Revive protection, {keep}");
+        assert_eq!(game.wait(1_000), [EU_SLOT, noctenium], "It is over, {keep}");
+    }
+}
+
+#[test]
+fn nostrum_hides_only_the_messages_about_its_own_items() {
+    let Some(mut game) = NostrumGame::open() else { return; };
+    let about = |code: u32, item: i64| format!("@{code}\u{b}ItemName\u{b}@item:{item}");
+    for item in [EU_NOSTRUM, NA_NOSTRUM, NOCTENIUM] {
+        assert!(!game.shows(&about(123, item)), "Used {item}");
+        assert!(!game.shows(&about(125, item)), "Not ready {item}");
+        assert!(game.shows(&about(124, item)), "Something else about {item}");
+    }
+    for other in [about(123, 6552), about(125, 6552), about(123, 201005), "@123".into(), "@999".into(), "Hello".into()] {
+        assert!(game.shows(&other), "{other:?}");
+    }
+    // The page's switch works on the next message, both ways.
+    game.set("hide_message", json!(false));
+    assert!(game.shows(&about(123, EU_NOSTRUM)) && game.shows(&about(125, NOCTENIUM)));
+    game.set("hide_message", json!(true));
+    assert!(!game.shows(&about(123, EU_NOSTRUM)) && !game.shows(&about(125, NOCTENIUM)));
+}
+
+#[test]
+fn nostrum_page_changes_and_chat_commands_reach_the_running_game() {
+    let Some(mut game) = NostrumGame::open() else { return; };
+    let one = [EU_SLOT];
+    assert_eq!(game.wait(1_000), one);
+    // A change on the page starts a new wait with the new time.
+    assert_eq!(game.wait(500), NOTHING);
+    game.set("interval", json!(2_500));
+    game.session.tick().unwrap();
+    assert_eq!(game.wait(2_450), NOTHING);
+    assert_eq!(game.wait(50), one);
+    assert_eq!(game.wait(5_000), [EU_SLOT; 2]);
+    game.set("interval", json!(500));
+    game.session.tick().unwrap();
+    assert_eq!(game.wait(5_000), [EU_SLOT; 10]);
+    // The switch in My Mods.
+    game.set("enabled", json!(false));
+    assert_eq!(game.wait(5_000), NOTHING);
+    game.set("enabled", json!(true));
+    game.session.tick().unwrap();
+    assert_eq!(game.wait(500), one);
+    // Chat turns it off and on without a new wait, and saves that.
+    game.set("interval", json!(1_000));
+    game.session.tick().unwrap();
+    assert_eq!(game.wait(600), NOTHING);
+    assert_eq!(game.command("ten off"), ["[TEN] disabled"]);
+    assert_eq!(game.saved()["data"]["enabled"], false);
+    assert_eq!(game.wait(2_000), NOTHING);
+    assert_eq!(game.command("ten ON"), ["[TEN] enabled"]);
+    assert_eq!(game.wait(350), NOTHING);
+    assert_eq!(game.wait(50), one);
+    assert_eq!(game.saved()["version"].as_f64(), Some(3.));
+    assert_eq!(
+        game.saved()["data"],
+        json!({"enabled":true,"hide_duration":true,"hide_message":true,
+            "keep_resurrection_invincibility":false,"dungeon_only":false,"civil_unrest":false,"interval":1000})
+    );
+    // Anything else opens the settings page, and changes nothing.
+    assert_eq!(game.bank.take_window_request(), None);
+    for line in ["ten", "ten settings"] {
+        assert_eq!(game.command(line), Vec::<String>::new());
+        assert_eq!(game.bank.take_window_request().as_deref(), Some("true-everful-nostrum"));
+    }
+    assert!(game.bank.get("true-everful-nostrum").unwrap().enabled("enabled"));
+}
+
+#[test]
+fn nostrum_keeps_working_after_a_reload_and_stops_when_unloaded() {
+    let Some(mut game) = NostrumGame::open() else { return; };
+    assert_eq!(game.wait(1_000), [EU_SLOT]);
+    assert!(game.session.execute("toolbox reload true-everful-nostrum").unwrap());
+    assert_eq!(game.wait(2_000), [EU_SLOT; 2], "The game sends its bar only once");
+    assert!(game.session.execute("toolbox unload true-everful-nostrum").unwrap());
+    assert_eq!(game.wait(5_000), NOTHING);
+    assert!(!game.session.execute("ten on").unwrap());
+    assert!(game.shows(&format!("@123\u{b}ItemName\u{b}@item:{EU_NOSTRUM}")));
+    assert!(game.session.execute("toolbox load true-everful-nostrum").unwrap());
+    game.go(1);
+    game.alive(false);
+    game.alive(true);
+    game.bar(&[EU_SLOT]);
+    assert_eq!(game.wait(1_000), [EU_SLOT]);
+}
+
 #[test]
 fn guide_preserves_saved_switch_through_login_relog_and_unload(){
     fn packet(session:&mut ModSession,name:&str,version:u32,value:Value){let dispatch=&mut session.connection().dispatch;let fields=toolbox_native::packet::event(dispatch,name,version,&value).unwrap();let raw=dispatch.write_packet_bytes(name,Some(version),&fields).unwrap();let forwarded=dispatch.handle(raw.clone(),name.starts_with('S'),false).unwrap();if name=="S_ACTION_STAGE"{assert_eq!(forwarded,Some(raw),"Guide must pass combat packets unchanged");}session.tick().unwrap();}
@@ -2080,6 +2418,106 @@ fn guide_preserves_saved_switch_through_login_relog_and_unload(){
     assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(temp.path().join("modules/tera-guide/config.json")).unwrap()).unwrap()["data"]["enabled"],true);
 }
 
+#[test]
+fn guide_page_changes_reach_the_running_game() {
+    use toolbox_native::guide::menu::{apply, color, Action};
+    /// What the game shows when the boss attacks: (packet, its text), and how many markers.
+    fn attack(session: &mut ModSession) -> (Vec<(String, Value)>, usize) {
+        attack_with(session, 106)
+    }
+    fn attack_with(session: &mut ModSession, skill: u32) -> (Vec<(String, Value)>, usize) {
+        session.connection().dispatch.emitted_packets.clear();
+        packet(session, "S_ACTION_STAGE", 9, json!({"gameId":222,"stage":0,"skill":{"id":skill,"npc":true,"type":1},"loc":{"x":10,"y":20,"z":30},"w":0}));
+        let dispatch = &mut session.connection().dispatch;
+        let sent: Vec<_> = dispatch.emitted_packets.iter().filter(|p| !p.outgoing).map(|p| p.data.clone()).collect();
+        let mut messages = vec![];
+        let mut markers = 0;
+        for data in sent {
+            let code = u16::from_le_bytes([data[2], data[3]]);
+            for (name, version) in [("S_DUNGEON_EVENT_MESSAGE", 2), ("S_CHAT", 3), ("S_PRIVATE_CHAT", 1)] {
+                if dispatch.opcode_for_name(name) == Some(code) {
+                    let fields = dispatch.parse_packet(name, Some(version), &data).unwrap();
+                    let Some(FieldValue::String(text)) = fields.get("message") else { panic!("{name} has no text") };
+                    messages.push((name.to_owned(), json!(text)));
+                }
+            }
+            markers += ["S_SPAWN_DROPITEM", "S_SPAWN_COLLECTION", "S_SPAWN_BUILD_OBJECT"]
+                .iter()
+                .filter(|name| dispatch.opcode_for_name(name) == Some(code))
+                .count();
+        }
+        (messages, markers)
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let bank = toolbox_native::settings::Bank::new(temp.path());
+    let time = Arc::new(AtomicU64::new(0));
+    let Some(mut session) = session_input_settings(temp.path(), "tera-guide", time.clone(), None, Some(bank.clone())) else { return; };
+    packet(&mut session, "S_LOGIN", 14, json!({"gameId":111,"templateId":10101,"name":"Hero","alive":true}));
+    packet(&mut session, "S_LOAD_TOPO", 3, json!({"zone":2105}));
+    packet(&mut session, "S_SPAWN_ME", 3, json!({"alive":true,"loc":{"x":0,"y":0,"z":0},"w":0}));
+    // The Toolbox chat channel opens a moment after entering the game.
+    for now in [1, 3000, 9000] {
+        time.store(now, Ordering::Relaxed);
+        session.tick().unwrap();
+    }
+    packet(&mut session, "S_SPAWN_NPC", 11, json!({"gameId":222,"huntingZoneId":2105,"templateId":1000,"aggressive":true,"relation":12,"visible":true,"loc":{"x":10,"y":20,"z":30},"w":0}));
+    let saved = bank.get("tera-guide").unwrap();
+    let press = |session: &mut ModSession, action: Action| {
+        saved.mutate(true, |cfg| apply(cfg, &action)).unwrap();
+        session.tick().unwrap();
+    };
+    let names = |shown: &[(String, Value)]| shown.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>();
+
+    let (first, _) = attack(&mut session);
+    assert_eq!(names(&first), ["S_DUNGEON_EVENT_MESSAGE"], "Messages start on the screen");
+    assert!(first[0].1.as_str().unwrap().starts_with(color("cy")));
+    press(&mut session, Action::Color("clb"));
+    assert!(attack(&mut session).0[0].1.as_str().unwrap().starts_with(color("clb")));
+    press(&mut session, Action::Switch("lNotice", true));
+    assert_eq!(names(&attack(&mut session).0), ["S_CHAT"]);
+    press(&mut session, Action::Switch("lNotice", false));
+    press(&mut session, Action::Switch("gNotice", true));
+    let mut both = names(&attack(&mut session).0);
+    both.sort();
+    assert_eq!(both, ["S_CHAT", "S_DUNGEON_EVENT_MESSAGE"]);
+    press(&mut session, Action::Switch("stream", true));
+    assert_eq!(names(&attack(&mut session).0), ["S_PRIVATE_CHAT"]);
+    press(&mut session, Action::Switch("stream", false));
+    press(&mut session, Action::Switch("gNotice", false));
+    press(&mut session, Action::Dungeons("verbose", vec!["2105".into()], false));
+    assert!(attack(&mut session).0.is_empty(), "This dungeon's messages are off");
+    press(&mut session, Action::Dungeons("verbose", vec!["2105".into()], true));
+    assert_eq!(attack(&mut session).0.len(), 1);
+
+    // Gossamer Vault has Russian text.
+    packet(&mut session, "S_LOAD_TOPO", 3, json!({"zone":3101}));
+    packet(&mut session, "S_SPAWN_ME", 3, json!({"alive":true,"loc":{"x":0,"y":0,"z":0},"w":0}));
+    packet(&mut session, "S_SPAWN_NPC", 11, json!({"gameId":222,"huntingZoneId":3101,"templateId":1000,"aggressive":true,"relation":12,"visible":true,"loc":{"x":10,"y":20,"z":30},"w":0}));
+    let spoken = |shown: Vec<(String, Value)>| shown[0].1.as_str().unwrap().rsplit('>').next().unwrap().to_owned();
+    assert_eq!(spoken(attack_with(&mut session, 112).0), "Left + Right");
+    // Every change below is made in the middle of the fight.
+    press(&mut session, Action::Language("ru"));
+    assert_eq!(spoken(attack_with(&mut session, 112).0), "Лево + Право");
+    assert!(attack_with(&mut session, 127).1 > 0, "This attack draws markers");
+    for (off, on) in [
+        (Action::Switch("spawnObject", false), Action::Switch("spawnObject", true)),
+        (Action::Dungeons("spawnObject", vec!["3101".into()], false), Action::Dungeons("spawnObject", vec!["3101".into()], true)),
+        (Action::Switch("stream", true), Action::Switch("stream", false)),
+    ] {
+        press(&mut session, off.clone());
+        let (messages, markers) = attack_with(&mut session, 127);
+        assert_eq!((messages.len(), markers), (1, 0), "{off:?}");
+        press(&mut session, on.clone());
+        assert!(attack_with(&mut session, 127).1 > 0, "{on:?}");
+    }
+    // The in-game menu shows and keeps what the page saved.
+    press(&mut session, Action::Speed(7));
+    session.execute("guide voice").unwrap();
+    let speech = session.module_settings("tera-guide").unwrap()["speech"].clone();
+    assert_eq!((speech["enabled"].as_bool(), speech["rate"].as_f64()), (Some(true), Some(7.)));
+    assert!(session.runtime_errors().is_empty(), "{:?}", session.runtime_errors());
+}
+
 fn normalize(value: Value) -> Value {
     match value {
         Value::Number(number) => number
@@ -2104,13 +2542,6 @@ fn card_fusion_waits_for_owned_contract_matching_results_and_updated_stacks() {
     const START:&str="CU_ASURA_CARD_FUSION_START";
     const ACK:&str="SU_ASURA_CARD_FUSION_SLOT_ACK";
     const RESULT:&str="SU_ASURA_CARD_FUSION_RESULT";
-    fn packet(session:&mut ModSession,name:&str,v:u32,value:Value)->bool{
-        let d=&mut session.connection().dispatch;
-        let fields=toolbox_native::packet::event(d,name,v,&value).unwrap();
-        let raw=d.write_packet_bytes(name,Some(v),&fields).unwrap();
-        let pass=d.handle(raw,name.starts_with('S'),false).unwrap().is_some();
-        session.tick().unwrap();pass
-    }
     fn outgoing(session:&mut ModSession)->Vec<(String,Value)>{
         let d=&mut session.connection().dispatch;
         let sent=std::mem::take(&mut d.emitted_packets);
@@ -2185,7 +2616,7 @@ fn a_block_cancel_echo_does_not_stop_a_macro_while_ping_remover_plays_lancer() {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();
     };
-    write("command/config.json", json!({"version":3,"data":{"silent_mode":false,"login_message":false,"private_channel_name":"Toolbox","public_enable":true,"hide_module_names":false}}));
+    write("command/config.json", command_settings());
     write("ping/config.json", json!({"useCustomPing":false,"useExternalPing":false,"pingHistoryMax":20}));
     write("macro-maker/config.json", json!({"enabled":true,"repeaterStartSuspended":true,"repeaterOnlyInCombat":true}));
     write("macro-maker/macros/Lancer.json", json!({"enabled":true,"toggleRepeaterKey":"down","skills":{"25":{"enabled":true,"key":"3","onCast":[
@@ -2211,12 +2642,6 @@ fn a_block_cancel_echo_does_not_stop_a_macro_while_ping_remover_plays_lancer() {
     write("ping-remover-legacy/config.json", prediction.clone());
     let bank = toolbox_native::settings::Bank::new(root);
 
-    let catalog = Arc::new(ProtocolCatalog::load(&source.join("data"), "pc", 100).unwrap());
-    let padding = Arc::new(
-        PaddingTable::load_from_file(&source.join("node_modules/tera-network-proxy/lib/connection/integrity/data/padding.json")).unwrap(),
-    );
-    let mut connection = ProxyConnection::new(catalog, padding, 376012, 100, 2, "pc", true);
-    connection.state = 2;
     let recorder = Arc::new(support::InputRecorder {
         independent_repeats: true.into(),
         ..Default::default()
@@ -2257,38 +2682,16 @@ fn a_block_cancel_echo_does_not_stop_a_macro_while_ping_remover_plays_lancer() {
         data.poll().unwrap();
     }
     let services = toolbox_native::session::ClientServices {
-        logger: None,
-        game_pid: 0,
         input: Some(recorder.clone()),
-        translation: None,
-        external: None,
-        client_id: 1,
-        server_id: json!(1),
-        server_name: "Tera Europe MT".into(),
-        language: "eur".into(),
-        queries: broker.clone(),
-        data: Some(data),
-        settings: bank.clone(),
-        random: Arc::new(|| 0.5),
+        ..client_services(broker.clone(), data, bank.clone())
     };
-    let config = Profile {
-        format_version: 2,
-        interface_listen: "127.0.0.1:0".parse().unwrap(),
-        protocol_version: 376012,
-        major_patch_version: 100,
-        minor_patch_version: 2,
-        platform: "pc".into(),
-        camera_enabled: false,
-        modules: ["command", "library", "tera-game-state", "ping", "macro-maker", "ping-remover-legacy"].map(module).into(),
-        camera_settings: "camera-control.json".into(),
-        check_integrity: true,
-    };
+    let config = profile(["command", "library", "tera-game-state", "ping", "macro-maker", "ping-remover-legacy"].map(module).into());
     let elapsed = time.clone();
     let wall = time.clone();
     let mut s = ModSession::with_clock_services(
         root,
         &config,
-        connection,
+        connection(&source),
         CameraStore::load(&root.join("camera-control.json")).unwrap(),
         Arc::new(|_| Ok(())),
         "eme",
@@ -2300,13 +2703,6 @@ fn a_block_cancel_echo_does_not_stop_a_macro_while_ping_remover_plays_lancer() {
     .unwrap();
     for _ in 0..32 {
         answer();
-        s.tick().unwrap();
-    }
-    fn packet(s: &mut ModSession, name: &str, version: u32, value: Value) {
-        let dispatch = &mut s.connection().dispatch;
-        let fields = toolbox_native::packet::event(dispatch, name, version, &value).unwrap();
-        let raw = dispatch.write_packet_bytes(name, Some(version), &fields).unwrap();
-        dispatch.handle(raw, name.starts_with('S'), false).unwrap();
         s.tick().unwrap();
     }
     fn stage(s: &mut ModSession, id: u32, skill: u32) {
@@ -2653,13 +3049,6 @@ fn auto_pot_follows_list_edits_live_and_saves_chat_switches() {
     else {
         return;
     };
-    fn packet(session: &mut ModSession, name: &str, version: u32, value: Value) {
-        let d = &mut session.connection().dispatch;
-        let fields = toolbox_native::packet::event(d, name, version, &value).unwrap();
-        let raw = d.write_packet_bytes(name, Some(version), &fields).unwrap();
-        d.handle(raw, true, false).unwrap();
-        session.tick().unwrap();
-    }
     // Drop to 40% HP with full MP and report which potions were used.
     fn hurt(session: &mut ModSession) -> Vec<Value> {
         session.connection().dispatch.emitted_packets.clear();
@@ -2707,4 +3096,861 @@ fn auto_pot_follows_list_edits_live_and_saves_chat_switches() {
     s.tick().unwrap();
     assert!(hurt(&mut s).is_empty(), "removed potions are not used");
     assert!(s.runtime_errors().is_empty(), "{:?}", s.runtime_errors());
+}
+
+#[test]
+fn fps_page_buttons_save_what_the_in_game_menu_saves() {
+    use toolbox_native::fps::menu::{apply, Action};
+    let temp = tempfile::tempdir().unwrap();
+    let Some(mut s) = session(temp.path(), "fps-utils", Arc::new(AtomicU64::new(10_000))) else {
+        return;
+    };
+    let mut steps: Vec<String> = ["mode 0", "mode 1", "mode 2", "mode 3", "party", "mode 0", "party", "party"]
+        .map(String::from)
+        .to_vec();
+    for button in [
+        "hit other", "hit me", "hit damage", "hit all", "hit other", "hit me", "hit damage", "mode 2",
+        "hit all", "guildlogo", "fireworks", "petspopup", "hpnumbers", "mpnumbers", "summons me",
+        "summons", "pet me", "pet", "screenabns", "monsterdeathani", "npczoom", "npc",
+        "skill blacklist", "abn all", "abn blacklist", "proj all", "proj blacklist", "raid",
+        "dropitem", "pvptraps", "guardian", "muteothers", "stream", "npc hide 9 1000",
+        "npc hide 9 2000", "npc hide 9 1000", "skill class lancer 3", "skill class lancer 5",
+        "skill class lancer 3", "abn blacklist add 77", "abn blacklist add 78",
+        "abn blacklist add 77", "abn blacklist remv 77", "proj blacklist remv 270120",
+        "proj blacklist add 5", "hide someone", "hide other", "hide someone", "show someone",
+    ] {
+        steps.push(button.into());
+        if !button.contains(' ') {
+            steps.push(button.into());
+        }
+    }
+    for name in [
+        "warrior", "lancer", "slayer", "berserker", "sorcerer", "archer", "priest", "mystic",
+        "reaper", "gunner", "brawler", "ninja", "valkyrie", "tank", "healer", "dps", "ranged",
+    ] {
+        steps.extend([format!("hide {name}"), format!("show {name}")]);
+    }
+    // Own its cooldown in the chat command, so it is only pressed once.
+    steps.push("style".into());
+    for step in steps {
+        let mut expected = s.module_settings("fps-utils").unwrap();
+        let action = Action::from_command(&format!("fps {step}")).expect(&step);
+        // A refused button leaves everything as it was.
+        let _ = apply(&mut expected, &action);
+        s.execute(&format!("fps {step}")).unwrap();
+        s.tick().unwrap();
+        let mut actual = s.module_settings("fps-utils").unwrap();
+        // The guild logo command is refused while players reload, unlike the page.
+        if step == "guildlogo" || step == "style" {
+            for key in ["Hideguildlogos", "ShowStyle"] {
+                actual[key] = expected[key].clone();
+            }
+        }
+        assert_eq!(normalize(actual), normalize(expected), "fps {step}");
+        assert!(s.runtime_errors().is_empty(), "{:?}", s.runtime_errors());
+    }
+}
+
+#[test]
+fn fps_page_changes_show_and_hide_what_is_already_on_screen() {
+    use toolbox_native::fps::menu::{apply, Action};
+    let temp = tempfile::tempdir().unwrap();
+    let bank = toolbox_native::settings::Bank::new(temp.path());
+    let time = Arc::new(AtomicU64::new(10_000));
+    let Some(mut s) =
+        session_input_settings(temp.path(), "fps-utils", time.clone(), None, Some(bank.clone()))
+    else {
+        return;
+    };
+    fn sent(session: &mut ModSession) -> Vec<String> {
+        let d = &mut session.connection().dispatch;
+        std::mem::take(&mut d.emitted_packets)
+            .into_iter()
+            .map(|p| {
+                let name = d.name_for_opcode(p.opcode).unwrap().to_string();
+                let version = match name.as_str() {
+                    "S_DESPAWN_USER" => 3,
+                    "S_SPAWN_USER" => 16,
+                    "S_DESPAWN_NPC" => 3,
+                    "S_SPAWN_NPC" => 11,
+                    "S_REQUEST_DESPAWN_SERVANT" => 1,
+                    "C_SET_VISIBLE_RANGE" => 1,
+                    _ => return name,
+                };
+                let fields = d.parse_packet(&name, Some(version), &p.data).unwrap();
+                let key = if name == "C_SET_VISIBLE_RANGE" { "range" } else { "gameId" };
+                format!("{name} {}", toolbox_native::game_model::value(&fields[key]))
+            })
+            .collect()
+    }
+    let settings = bank.get("fps-utils").unwrap();
+    settings
+        .mutate(true, |cfg| {
+            for key in ["HideOthersSummons", "HideOthersServants"] {
+                cfg[key] = json!(true);
+            }
+            for key in ["OnlyParty", "HideMyServants", "HideBlacklistedNpcs", "ShowStyle"] {
+                cfg[key] = json!(false);
+            }
+            Ok(())
+        })
+        .unwrap();
+    s.tick().unwrap();
+    let press = |s: &mut ModSession, action: Action| {
+        settings.mutate(true, |cfg| apply(cfg, &action)).unwrap();
+        s.tick().unwrap();
+        assert!(s.runtime_errors().is_empty(), "{:?}", s.runtime_errors());
+        sent(s)
+    };
+    let nothing: [&str; 0] = [];
+    packet(&mut s, "S_LOGIN", 14, json!({"gameId":1,"name":"Me","templateId":10101,"alive":true}));
+    // Lancer in the party, Priest outside it.
+    for (id, name, class) in [(11, "Tank", 10102), (12, "Healer", 10107)] {
+        assert!(packet(&mut s, "S_SPAWN_USER", 16, json!({"gameId":id,"name":name,"templateId":class})));
+    }
+    packet(&mut s, "S_PARTY_MEMBER_LIST", 7, json!({"members":[{"name":"Tank"}]}));
+    assert!(packet(&mut s, "S_SPAWN_NPC", 11, json!({"gameId":21,"huntingZoneId":9,"templateId":1000})));
+    // Other players' summons start hidden.
+    assert!(!packet(&mut s, "S_SPAWN_NPC", 11, json!({"gameId":22,"owner":11,"huntingZoneId":1023,"templateId":1023000})));
+    packet(&mut s, "S_REQUEST_SPAWN_SERVANT", 4, json!({"gameId":31,"ownerId":1}));
+    packet(&mut s, "S_REQUEST_SPAWN_SERVANT", 4, json!({"gameId":32,"ownerId":11}));
+    sent(&mut s);
+
+    assert_eq!(press(&mut s, Action::Role("healer".into())), ["S_DESPAWN_USER 12"]);
+    assert_eq!(press(&mut s, Action::Mode(3)), ["S_DESPAWN_USER 11"]);
+    // Leaving Max keeps the hidden class hidden.
+    assert_eq!(press(&mut s, Action::Mode(1)), ["S_SPAWN_USER 11"]);
+    assert_eq!(press(&mut s, Action::Class("priest".into())), ["S_SPAWN_USER 12"]);
+    assert_eq!(press(&mut s, Action::Toggle("OnlyParty")), ["S_DESPAWN_USER 12"]);
+    let hide = |name: &str, hide| Action::Player { name: name.into(), hide };
+    assert_eq!(press(&mut s, hide("tank", true)), ["S_DESPAWN_USER 11"]);
+    assert_eq!(press(&mut s, Action::Toggle("OnlyParty")), ["S_SPAWN_USER 12"]);
+    assert_eq!(press(&mut s, hide("TANK", false)), ["S_SPAWN_USER 11"]);
+
+    let npc = || Action::Npc { zone: "9".into(), template: "1000".into() };
+    assert_eq!(press(&mut s, npc()), nothing, "the NPC list is off");
+    assert_eq!(press(&mut s, Action::Toggle("HideBlacklistedNpcs")), ["S_DESPAWN_NPC 21"]);
+    assert_eq!(press(&mut s, npc()), ["S_SPAWN_NPC 21"]);
+    assert_eq!(press(&mut s, Action::Toggle("HideOthersSummons")), ["S_SPAWN_NPC 22"]);
+
+    // Hiding other pets again leaves your own able to walk.
+    assert_eq!(press(&mut s, Action::Toggle("HideOthersServants")), ["S_REQUEST_SPAWN_SERVANT"]);
+    assert_eq!(press(&mut s, Action::Toggle("HideOthersServants")), ["S_REQUEST_DESPAWN_SERVANT 32"]);
+    assert!(packet(&mut s, "S_NPC_LOCATION", 3, json!({"gameId":31})));
+    assert!(!packet(&mut s, "S_NPC_LOCATION", 3, json!({"gameId":32})));
+
+    // The game has not said how far it sees yet, so nobody is made to vanish.
+    assert_eq!(press(&mut s, Action::Toggle("ShowStyle")), nothing);
+    packet(&mut s, "C_SET_VISIBLE_RANGE", 1, json!({"range":2500}));
+    sent(&mut s);
+    assert_eq!(press(&mut s, Action::Toggle("ShowStyle")), ["C_SET_VISIBLE_RANGE 0"]);
+    // A second change right away waits its turn instead of getting lost.
+    assert_eq!(press(&mut s, Action::Toggle("ShowStyle")), nothing);
+    let mut later = |ms| {
+        time.fetch_add(ms, Ordering::AcqRel);
+        s.tick().unwrap();
+        sent(&mut s)
+    };
+    assert_eq!(later(1500), ["C_SET_VISIBLE_RANGE 2500"]);
+    assert_eq!(later(1400), ["C_SET_VISIBLE_RANGE 0"]);
+    assert_eq!(later(1500), ["C_SET_VISIBLE_RANGE 2500"]);
+    assert_eq!(later(1400), nothing);
+}
+
+#[test]
+fn fps_page_quick_links_and_player_list_use_the_running_game() {
+    let temp = tempfile::tempdir().unwrap();
+    let bank = toolbox_native::settings::Bank::new(temp.path());
+    let time = Arc::new(AtomicU64::new(10_000));
+    let Some(mut s) =
+        session_input_settings(temp.path(), "fps-utils", time.clone(), None, Some(bank.clone()))
+    else {
+        return;
+    };
+    fn sent(session: &mut ModSession) -> Vec<String> {
+        let d = &mut session.connection().dispatch;
+        std::mem::take(&mut d.emitted_packets)
+            .into_iter()
+            .map(|p| d.name_for_opcode(p.opcode).unwrap().to_string())
+            .filter(|name| !matches!(name.as_str(), "S_CHAT" | "S_PRIVATE_CHAT" | "S_WHISPER"))
+            .collect()
+    }
+    let look = |s: &mut ModSession| {
+        bank.fps_games();
+        s.tick().unwrap();
+        bank.fps_games().remove(0)
+    };
+    let before = look(&mut s);
+    assert!(!before.in_game);
+    // Nothing happens at the character screen.
+    bank.fps_command(before.id, &["quicklink", "broker"]).unwrap();
+    s.tick().unwrap();
+    assert!(sent(&mut s).is_empty());
+
+    packet(&mut s, "S_LOGIN", 14, json!({"gameId":1,"name":"Me","templateId":10101,"alive":true}));
+    packet(&mut s, "S_SPAWN_USER", 16, json!({"gameId":11,"name":"Tank","templateId":10102}));
+    sent(&mut s);
+    let game = look(&mut s);
+    assert!(game.in_game);
+    assert_eq!((game.id, game.character.as_str()), (before.id, "Me"));
+    assert_eq!(game.players, ["Tank"]);
+    assert!(!game.effect_log && !game.projectile_log);
+
+    bank.fps_command(game.id, &["abn", "log"]).unwrap();
+    bank.fps_command(game.id, &["proj", "log"]).unwrap();
+    let game = look(&mut s);
+    assert!(game.effect_log && game.projectile_log);
+    sent(&mut s);
+
+    for (link, expected) in [
+        ("parcel", "C_REQUEST_CONTRACT"),
+        ("broker", "S_NPC_MENU_SELECT"),
+        ("talents", "C_REQUEST_CONTRACT"),
+        ("dressingroom", "C_REQUEST_CONTRACT"),
+        ("hatrestyle", "C_REQUEST_CONTRACT"),
+        ("reset", "C_RESET_ALL_DUNGEON"),
+        ("drop", "C_LEAVE_PARTY"),
+        ("disband", "C_DISMISS_PARTY"),
+        ("lobby", "C_RETURN_TO_LOBBY"),
+        ("instantexit", "S_EXIT"),
+    ] {
+        bank.fps_command(game.id, &["quicklink", link]).unwrap();
+        s.tick().unwrap();
+        assert_eq!(sent(&mut s), [expected], "{link}");
+    }
+    assert!(s.runtime_errors().is_empty(), "{:?}", s.runtime_errors());
+    drop(s);
+    assert!(bank.fps_games().is_empty());
+    assert!(bank.fps_command(game.id, &["quicklink", "broker"]).is_err());
+}
+
+#[test]
+fn broker_watcher_page_changes_apply_while_the_game_runs() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("modules/broker-watcher/settings.json");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    // Any well-formed search will do: length 4, then the packet number.
+    let query = json!({"packet":"BAAAAA==","scope":"eme/1/eur/376012"});
+    let watch = |id: u32| json!({"id":id,"name":format!("Item {id}"),"query":query});
+    fs::write(&file, json!({"enabled":true,"intervalSeconds":600,"watches":[watch(5),watch(6)]}).to_string()).unwrap();
+    let bank = toolbox_native::settings::Bank::new(temp.path());
+    let time = Arc::new(AtomicU64::new(10_000));
+    let Some(mut s) =
+        session_input_settings(temp.path(), "broker-watcher", time.clone(), None, Some(bank.clone()))
+    else {
+        return;
+    };
+    packet(&mut s, "S_LOGIN", 14, json!({"gameId":111,"templateId":10101,"name":"Hero","alive":true}));
+    packet(&mut s, "S_LOAD_TOPO", 3, json!({"zone":13}));
+    packet(&mut s, "S_SPAWN_ME", 3, json!({"alive":true,"loc":{"x":0,"y":0,"z":0},"w":0}));
+    // How many broker searches the mod sends while this much time passes.
+    let searches = |s: &mut ModSession, ms: u64| {
+        for _ in 0..ms / 500 {
+            time.fetch_add(500, Ordering::AcqRel);
+            s.tick().unwrap();
+        }
+        let d = &mut s.connection().dispatch;
+        std::mem::take(&mut d.emitted_packets)
+            .into_iter()
+            .filter(|p| d.name_for_opcode(p.opcode) == Some("C_TRADE_BROKER_WAITING_ITEM_LIST_NEW"))
+            .count()
+    };
+    let nothing_for_sale = json!({"page":0,"pageCount":1,"listings":[]});
+    let answer = |s: &mut ModSession| packet(s, "S_TRADE_BROKER_WAITING_ITEM_LIST", 1, nothing_for_sale.clone());
+    let settings = bank.get("broker-watcher").unwrap();
+
+    assert_eq!(searches(&mut s, 2_000), 1);
+    answer(&mut s);
+    assert_eq!(searches(&mut s, 2_000), 1);
+    answer(&mut s);
+    assert_eq!(searches(&mut s, 60_000), 0, "It waits ten minutes");
+    // Ten seconds instead, and one item less.
+    settings.change("intervalSeconds", json!(10), true).unwrap();
+    settings.mutate(true, |raw| { raw["watches"].as_array_mut().unwrap().remove(0); Ok(()) }).unwrap();
+    assert_eq!(searches(&mut s, 2_000), 1);
+    answer(&mut s);
+    assert_eq!(searches(&mut s, 8_000), 0);
+    assert_eq!(searches(&mut s, 5_000), 1);
+    answer(&mut s);
+    // Turned off, it goes quiet.
+    settings.change("enabled", json!(false), true).unwrap();
+    assert_eq!(searches(&mut s, 60_000), 0);
+    assert!(s.runtime_errors().is_empty(), "{:?}", s.runtime_errors());
+}
+
+#[test]
+fn translate_chat_page_changes_apply_to_the_next_message() {
+    let temp = tempfile::tempdir().unwrap();
+    let bank = toolbox_native::settings::Bank::new(temp.path());
+    let time = Arc::new(AtomicU64::new(0));
+    let Some(mut s) =
+        session_input_settings(temp.path(), "translate-chat", time, None, Some(bank.clone()))
+    else {
+        return;
+    };
+    // Returns whether the message itself passed, and every message added to the chat.
+    fn say(session: &mut ModSession, name: &str, version: u32, value: Value) -> (bool, Vec<String>) {
+        session.connection().dispatch.emitted_packets.clear();
+        let passed = packet(session, name, version, value);
+        assert!(session.runtime_errors().is_empty(), "{:?}", session.runtime_errors());
+        let d = &mut session.connection().dispatch;
+        let added = std::mem::take(&mut d.emitted_packets)
+            .into_iter()
+            .filter(|p| d.name_for_opcode(p.opcode) == Some(name))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|p| {
+                let fields = d.parse_packet(name, Some(version), &p.data).unwrap();
+                toolbox_native::game_model::value(&fields["message"]).as_str().unwrap().to_owned()
+            })
+            .collect();
+        (passed, added)
+    }
+    let hear = |s: &mut ModSession| {
+        say(s, "S_CHAT", 3, json!({"channel":1,"gameId":222,"name":"Other","message":"<FONT>какой это язык</FONT>"}))
+    };
+    let send = |s: &mut ModSession| {
+        say(s, "C_CHAT", 1, json!({"channel":1,"message":"<FONT>какой это язык</FONT>"}))
+    };
+    let settings = bank.get("translate-chat").unwrap();
+    // The same call the settings page makes while Toolbox runs.
+    let set = |key: &str, value: Value| {
+        settings.change(key, value, true).unwrap();
+    };
+    let read = |text: &str| (true, vec![format!("<FONT>(Translated) {text}</FONT>")]);
+    let nothing = || (true, Vec::<String>::new());
+    assert_eq!(hear(&mut s), read("from auto to de"));
+    set("targetLang", json!("ja"));
+    assert_eq!(hear(&mut s), read("from auto to ja"));
+    set("sourceLang", json!("ko"));
+    assert_eq!(hear(&mut s), read("from ko to ja"));
+    set("sourceLang", json!("auto"));
+    assert_eq!(hear(&mut s), read("from auto to ja"));
+
+    assert_eq!(send(&mut s), nothing());
+    set("sendMode", json!(true));
+    assert_eq!(send(&mut s), (false, vec!["<FONT>from auto to de</FONT>".to_owned()]));
+    set("sendLang", json!("fr"));
+    assert_eq!(send(&mut s), (false, vec!["<FONT>from auto to fr</FONT>".to_owned()]));
+    set("sendMode", json!(false));
+    assert_eq!(send(&mut s), nothing());
+
+    set("enabled", json!(false));
+    assert_eq!(hear(&mut s), nothing());
+    let raw = fs::read(temp.path().join("modules/translate-chat/config.json")).unwrap();
+    let saved: Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(
+        saved["data"],
+        json!({"enabled":false,"sourceLang":"auto","targetLang":"ja","sendMode":false,"sendLang":"fr"})
+    );
+}
+
+/// A game with Achievement Tracker, whose questions to the game are answered by the test.
+struct Achievements {
+    s: ModSession,
+    time: Arc<AtomicU64>,
+    bank: Arc<toolbox_native::settings::Bank>,
+    broker: Arc<toolbox_native::query::Broker>,
+    asked: Arc<std::sync::Mutex<Vec<Value>>>,
+    _root: tempfile::TempDir,
+}
+impl Achievements {
+    fn new(modules: &[&str]) -> Option<Self> {
+        let source = toolbox_native::test_env::reference_dir()?;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        // Achievement Tracker itself gets no settings file, like in an old Toolbox folder.
+        for (id, settings) in [
+            ("command", command_settings()),
+            ("fps-utils", json!({"version":19,"data":toolbox_native::fps::settings::defaults()})),
+        ] {
+            fs::create_dir_all(root.join("modules").join(id)).unwrap();
+            fs::write(root.join("modules").join(id).join("config.json"), settings.to_string()).unwrap();
+        }
+        if modules.contains(&"fps-utils") {
+            copy_fps_data(&source, root);
+        }
+        let asked = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let questions = asked.clone();
+        let time = Arc::new(AtomicU64::new(10_000));
+        let clock = |start: u64| {
+            let time = time.clone();
+            move || start + time.load(Ordering::Acquire)
+        };
+        let broker = toolbox_native::query::Broker::new(
+            Arc::new(move |_, _, question| {
+                questions.lock().unwrap().push(question);
+                Ok(())
+            }),
+            Arc::new(clock(0)),
+        );
+        let data = toolbox_native::client_data::ClientData::start(1, 100, broker.clone()).unwrap();
+        loop {
+            let Some(question) = asked.lock().unwrap().pop() else { break };
+            let rows = if question["query"] == "/UserData/Template/" {
+                json!([{"attributes":{"id":10101,"class":"warrior","race":"human","gender":"male"}}])
+            } else {
+                json!([])
+            };
+            broker.receive(1, json!({"id":question["id"],"success":true,"data":rows})).unwrap();
+            data.poll().unwrap();
+        }
+        let bank = toolbox_native::settings::Bank::new(root);
+        let services = client_services(broker.clone(), data, bank.clone());
+        let modules = ["command", "tera-game-state"].iter().chain(modules).map(|id| module(id)).collect();
+        let config = profile(modules);
+        let s = ModSession::with_clock_services(
+            root,
+            &config,
+            connection(&source),
+            CameraStore::load(&root.join("camera-control.json")).unwrap(),
+            Arc::new(|_| Ok(())),
+            "eme",
+            "live",
+            Arc::new(clock(0)),
+            Arc::new(clock(1_700_000_000_000)),
+            services,
+        )
+        .unwrap();
+        let mut game = Self { s, time, bank, broker, asked, _root: temp };
+        game.login("Me");
+        Some(game)
+    }
+    /// Whether the game gets the packet.
+    fn packet(&mut self, name: &str, version: u32, value: Value, fake: bool) -> bool {
+        let d = &mut self.s.connection().dispatch;
+        let fields = toolbox_native::packet::event(d, name, version, &value).unwrap();
+        let raw = d.write_packet_bytes(name, Some(version), &fields).unwrap();
+        let sent = d.handle(raw.clone(), true, fake).unwrap();
+        assert!(sent.as_ref().is_none_or(|sent| *sent == raw), "{name} was changed");
+        sent.is_some()
+    }
+    fn login(&mut self, name: &str) {
+        self.packet("S_LOGIN", 14, json!({"gameId":1,"name":name,"templateId":10101,"alive":true}), false);
+        self.packet("S_LOAD_TOPO", 3, json!({"zone":7031}), false);
+        self.packet("S_SPAWN_ME", 3, json!({"gameId":1,"alive":true}), false);
+        self.s.tick().unwrap();
+        // The Toolbox chat channel opens two seconds later.
+        self.time.fetch_add(2000, Ordering::AcqRel);
+        self.s.tick().unwrap();
+        self.shown();
+    }
+    fn send(&mut self, achievements: &[(i32, &[(i32, i32)])]) -> bool {
+        let achievements: Vec<_> = achievements
+            .iter()
+            .map(|(id, amounts)| {
+                let requirements: Vec<_> = amounts.iter().map(|(index, amount)| json!({"index":index,"amount":amount})).collect();
+                json!({"id":id,"requirements":requirements})
+            })
+            .collect();
+        let passed = self.packet("S_UPDATE_ACHIEVEMENT_PROGRESS", 1, json!({"achievements":achievements}), false);
+        // A message never goes out before the update itself.
+        assert!(self.s.connection().dispatch.emitted_packets.is_empty());
+        passed
+    }
+    /// The game sends an update. Returns what the player sees.
+    fn update(&mut self, achievements: &[(i32, &[(i32, i32)])]) -> Vec<String> {
+        assert!(self.send(achievements));
+        self.s.tick().unwrap();
+        self.shown()
+    }
+    fn shown(&mut self) -> Vec<String> {
+        let d = &mut self.s.connection().dispatch;
+        let mut shown = Vec::new();
+        for packet in std::mem::take(&mut d.emitted_packets) {
+            let name = d.name_for_opcode(packet.opcode).unwrap().to_owned();
+            let mut read = |name: &str, version| {
+                toolbox_native::game_model::packet(&d.parse_packet(name, Some(version), &packet.data).unwrap())
+            };
+            match name.as_str() {
+                "S_DUNGEON_EVENT_MESSAGE" => {
+                    let event = read("S_DUNGEON_EVENT_MESSAGE", 2);
+                    assert_eq!((&event["type"], &event["chat"], &event["channel"]), (&json!(33), &json!(false), &json!(0)));
+                    shown.push(format!("screen: {}", event["message"].as_str().unwrap()));
+                }
+                "S_PRIVATE_CHAT" => {
+                    let event = read("S_PRIVATE_CHAT", 1);
+                    shown.push(format!("chat: {}", event["message"].as_str().unwrap()));
+                }
+                _ => {}
+            }
+        }
+        shown
+    }
+    fn questions(&self) -> Vec<Value> {
+        std::mem::take(&mut *self.asked.lock().unwrap())
+    }
+    /// The one open question.
+    fn question(&self) -> Value {
+        let mut questions = self.questions();
+        assert_eq!(questions.len(), 1, "{questions:?}");
+        questions.remove(0)
+    }
+    fn reply(&mut self, question: &Value, answer: Value) -> Vec<String> {
+        let mut answer = answer;
+        answer["id"] = question["id"].clone();
+        assert!(self.broker.receive(1, answer).unwrap());
+        self.s.tick().unwrap();
+        self.shown()
+    }
+    /// Answers with what the game knows.
+    fn answer(&mut self, question: &Value) -> Vec<String> {
+        let condition = |data: Value| json!({"name":"Condition","attributes":data,"children":[]});
+        let known = if question["query"] == "/AchievementList/Achievement@id=?/" {
+            vec![
+                json!({"name":"Achievement","attributes":{"id":7,"name":"@Achievement:1","grade":1},"children":[
+                    condition(json!({"id":1,"max":10,"string":"@Achievement:2","templateId":5,"type":"kill"})),
+                    condition(json!({"id":2,"max":5,"string":"@Achievement:3","templateId":5})),
+                    condition(json!({"id":3,"max":5,"templateId":5})),
+                    condition(json!({"id":4,"max":5,"string":"@Achievement:2","templateId":5,"type":"check"})),
+                    {"name":"RewardList","attributes":{},"children":[]},
+                ]}),
+                json!({"name":"Achievement","attributes":{"id":8,"name":"@Achievement:4"},"children":[
+                    condition(json!({"id":1,"max":3,"string":"@Achievement:5","templateId":5})),
+                ]}),
+                json!({"name":"Achievement","attributes":{"id":10,"name":"Secret"},"children":[]}),
+            ]
+        } else {
+            assert_eq!(question["query"], "/StrSheet_Achievement/String@id=?/");
+            [(1, "Slayer"), (2, "Kill monsters"), (3, "Kill bosses"), (4, "Explorer"), (5, "Visit towns")]
+                .map(|(id, text)| json!({"name":"String","attributes":{"id":id,"string":text}}))
+                .into()
+        };
+        let ids = question["arguments"][0].as_array().unwrap();
+        let rows: Vec<_> = known.into_iter().filter(|row| ids.contains(&row["attributes"]["id"])).collect();
+        self.reply(question, json!({"success":true,"data":rows}))
+    }
+    fn answer_all(&mut self) -> Vec<String> {
+        let mut shown = Vec::new();
+        loop {
+            let questions = self.questions();
+            if questions.is_empty() {
+                return shown;
+            }
+            for question in questions {
+                shown.extend(self.answer(&question));
+            }
+        }
+    }
+    /// The same call the settings page and My Mods make while Toolbox runs.
+    fn set(&mut self, key: &str, on: bool) {
+        self.bank.get("achievement-tracker").unwrap().change(key, json!(on), true).unwrap();
+        self.s.tick().unwrap();
+    }
+    fn quiet(&self) {
+        assert!(self.s.runtime_errors().is_empty(), "{:?}", self.s.runtime_errors());
+        assert!(self.s.logs().is_empty(), "{:?}", self.s.logs());
+    }
+}
+/// A message on the screen and the same one in the Toolbox chat channel.
+fn both(text: &str) -> [String; 2] {
+    [format!("screen: {text}"), format!("chat: [achievement-tracker] {text}")]
+}
+const NO_MESSAGE: [&str; 0] = [];
+
+#[test]
+fn achievement_steps_are_shown_from_the_second_update_on() {
+    let Some(mut game) = Achievements::new(&["achievement-tracker"]) else { return };
+    assert_eq!(game.update(&[(7, &[(1, 3), (2, 1), (3, 1), (4, 1)]), (8, &[(1, 1)])]), NO_MESSAGE);
+    let question = game.question();
+    assert_eq!(
+        [&question["query"], &question["arguments"], &question["findall"], &question["children"], &question["attributeFilter"]],
+        [&json!("/AchievementList/Achievement@id=?/"), &json!([[7, 8]]), &json!(true), &json!(true), &Value::Null]
+    );
+    assert_eq!(game.answer(&question), NO_MESSAGE);
+    let question = game.question();
+    assert_eq!(
+        [&question["query"], &question["arguments"], &question["findall"]],
+        [&json!("/StrSheet_Achievement/String@id=?/"), &json!([[1, 2, 3, 4, 5]]), &json!(true)]
+    );
+    assert_eq!(game.answer(&question), NO_MESSAGE, "The first update is only remembered");
+
+    // Every requirement that went up gets its own message, in the order of the update.
+    // Requirement 3 has no text in the game: the original shows "undefined" then.
+    // Requirement 4 is a check and 5 is unknown: never shown.
+    assert_eq!(
+        game.update(&[(8, &[(1, 2)]), (7, &[(4, 2), (2, 5), (3, 2), (1, 4), (5, 9)])]),
+        [
+            both("Explorer: Visit towns (2/3)"),
+            both("Slayer: Kill bosses (5/5)"),
+            both("Slayer: undefined (2/5)"),
+            both("Slayer: Kill monsters (4/10)"),
+        ]
+        .concat()
+    );
+    assert_eq!(game.update(&[(7, &[(1, 4)])]), NO_MESSAGE, "Nothing changed");
+    assert_eq!(game.update(&[(7, &[(1, 11)])]), NO_MESSAGE, "Past the goal");
+    assert_eq!(game.update(&[(7, &[(1, 2)])]), NO_MESSAGE, "Started over");
+    assert_eq!(game.update(&[(7, &[(1, 3), (2, 6)])]), both("Slayer: Kill monsters (3/10)"));
+    // The same achievement twice in one update.
+    assert_eq!(game.update(&[(7, &[(1, 5)]), (7, &[(1, 6)])]), [both("Slayer: Kill monsters (5/10)"), both("Slayer: Kill monsters (6/10)")].concat());
+    assert_eq!(game.update(&[]), NO_MESSAGE);
+    assert!(game.questions().is_empty(), "Everything is asked for once");
+
+    // Only updates that really come from the server count, unless another mod blocked them first.
+    let fields = json!({"achievements":[{"id":7,"requirements":[{"index":1,"amount":7}]}]});
+    assert!(game.packet("S_UPDATE_ACHIEVEMENT_PROGRESS", 1, fields.clone(), true));
+    game.s.tick().unwrap();
+    assert_eq!(game.shown(), NO_MESSAGE);
+    let first = toolbox_core::HookOptions { order: -1.0, ..Default::default() };
+    let block = |_: &mut toolbox_core::Dispatch, _: u16, _: &[u8], _: bool, _: bool, _: &toolbox_core::EventMetadata| toolbox_core::RawHookOutcome::Silenced;
+    game.s.connection().dispatch.hook_raw("blocker", "S_UPDATE_ACHIEVEMENT_PROGRESS", first, block).unwrap();
+    assert!(!game.packet("S_UPDATE_ACHIEVEMENT_PROGRESS", 1, fields, false));
+    game.s.tick().unwrap();
+    assert_eq!(game.shown(), NO_MESSAGE);
+    game.s.connection().dispatch.unhook_module("blocker");
+    assert_eq!(game.update(&[(7, &[(1, 7)])]), both("Slayer: Kill monsters (7/10)"));
+    game.quiet();
+}
+
+#[test]
+fn achievement_progress_is_kept_for_each_character_name() {
+    let Some(mut game) = Achievements::new(&["achievement-tracker"]) else { return };
+    game.update(&[(7, &[(1, 1)])]);
+    game.answer_all();
+    game.packet("S_RETURN_TO_LOBBY", 1, json!({}), false);
+    game.login("Other");
+    assert_eq!(game.update(&[(7, &[(1, 5)])]), NO_MESSAGE);
+    assert_eq!(game.update(&[(7, &[(1, 6)])]), both("Slayer: Kill monsters (6/10)"));
+    game.packet("S_RETURN_TO_LOBBY", 1, json!({}), false);
+    game.login("Me");
+    assert_eq!(game.update(&[(7, &[(1, 2)])]), both("Slayer: Kill monsters (2/10)"));
+    // The name counts, so a new name starts new.
+    game.packet("S_USER_CHANGE_NAME", 1, json!({"gameId":1,"name":"Renamed"}), false);
+    assert_eq!(game.update(&[(7, &[(1, 3)])]), NO_MESSAGE);
+    assert_eq!(game.update(&[(7, &[(1, 4)])]), both("Slayer: Kill monsters (4/10)"));
+
+    // The name is read when the answers are in, not when the update came.
+    assert_eq!(game.update(&[(8, &[(1, 1)])]), NO_MESSAGE);
+    game.packet("S_RETURN_TO_LOBBY", 1, json!({}), false);
+    game.login("Me");
+    assert_eq!(game.answer_all(), NO_MESSAGE);
+    assert_eq!(game.update(&[(8, &[(1, 2)])]), both("Explorer: Visit towns (2/3)"));
+    // In the character list there is no name. That counts as a name of its own.
+    game.packet("S_RETURN_TO_LOBBY", 1, json!({}), false);
+    assert_eq!(game.update(&[(8, &[(1, 1)])]), NO_MESSAGE);
+    assert_eq!(game.update(&[(8, &[(1, 2)])]), both("Explorer: Visit towns (2/3)"));
+    game.quiet();
+}
+
+#[test]
+fn achievement_updates_wait_only_for_their_own_answers() {
+    let Some(mut game) = Achievements::new(&["achievement-tracker"]) else { return };
+    game.update(&[(8, &[(1, 0)])]);
+    game.answer_all();
+    // The first update waits for 7. The second one knows everything and overtakes it.
+    assert_eq!(game.update(&[(7, &[(1, 1)]), (8, &[(1, 1)])]), NO_MESSAGE);
+    assert_eq!(game.update(&[(8, &[(1, 2)])]), both("Explorer: Visit towns (2/3)"));
+    // The late one puts the older amount back without a message, so the next update tells it again.
+    assert_eq!(game.answer_all(), NO_MESSAGE);
+    assert_eq!(game.update(&[(8, &[(1, 2)])]), both("Explorer: Visit towns (2/3)"));
+    assert_eq!(game.update(&[(7, &[(1, 2)])]), both("Slayer: Kill monsters (2/10)"));
+
+    // Two quick updates about the same new achievement each ask, and stay in order.
+    let Some(mut game) = Achievements::new(&["achievement-tracker"]) else { return };
+    assert_eq!(game.update(&[(7, &[(1, 1)])]), NO_MESSAGE);
+    assert_eq!(game.update(&[(7, &[(1, 2)])]), NO_MESSAGE);
+    let questions = game.questions();
+    assert_eq!(questions.len(), 2);
+    assert_eq!(game.answer(&questions[0]), NO_MESSAGE);
+    assert_eq!(game.answer(&questions[1]), NO_MESSAGE);
+    let questions = game.questions();
+    assert_eq!(questions.len(), 2);
+    assert_eq!(game.answer(&questions[0]), NO_MESSAGE);
+    assert_eq!(game.answer(&questions[1]), both("Slayer: Kill monsters (2/10)"));
+    game.quiet();
+}
+
+#[test]
+fn achievement_lookups_that_fail_stay_quiet_and_are_tried_again() {
+    let Some(mut game) = Achievements::new(&["achievement-tracker"]) else { return };
+    // An error, an empty answer and no answer at all: the update is forgotten.
+    for (amount, answer) in [(1, json!({"success":false,"error":"busy"})), (2, json!({"success":true,"data":null}))] {
+        assert_eq!(game.update(&[(7, &[(1, amount)])]), NO_MESSAGE);
+        let question = game.question();
+        assert_eq!(game.reply(&question, answer), NO_MESSAGE);
+    }
+    assert_eq!(game.update(&[(7, &[(1, 3)])]), NO_MESSAGE);
+    let late = game.question();
+    game.time.fetch_add(30_000, Ordering::AcqRel);
+    game.broker.expire();
+    game.s.tick().unwrap();
+    assert!(!game.broker.receive(1, json!({"id":late["id"],"success":true,"data":[]})).unwrap());
+    // The same for the texts. What is known by then is not asked for again.
+    assert_eq!(game.update(&[(7, &[(1, 4)])]), NO_MESSAGE);
+    let question = game.question();
+    game.answer(&question);
+    let question = game.question();
+    assert_eq!(game.reply(&question, json!({"success":false})), NO_MESSAGE);
+    assert_eq!(game.update(&[(7, &[(1, 5)])]), NO_MESSAGE);
+    let question = game.question();
+    assert_eq!(question["query"], "/StrSheet_Achievement/String@id=?/");
+    assert_eq!(game.answer(&question), NO_MESSAGE, "None of the earlier updates were remembered");
+    assert_eq!(game.update(&[(7, &[(1, 6)])]), both("Slayer: Kill monsters (6/10)"));
+
+    // An achievement the game does not know is remembered without a message.
+    assert_eq!(game.update(&[(9, &[(1, 1)]), (7, &[(1, 7)])]), NO_MESSAGE);
+    assert_eq!(game.answer_all(), both("Slayer: Kill monsters (7/10)"));
+    assert_eq!(game.update(&[(9, &[(1, 2)]), (7, &[(1, 8)])]), both("Slayer: Kill monsters (8/10)"));
+    // One with an unreadable name: the whole update is ignored, every time.
+    assert_eq!(game.update(&[(7, &[(1, 9)]), (10, &[(1, 1)])]), NO_MESSAGE);
+    assert_eq!(game.answer_all(), NO_MESSAGE);
+    assert_eq!(game.update(&[(7, &[(1, 9)]), (10, &[(1, 2)])]), NO_MESSAGE);
+    assert_eq!(game.update(&[(7, &[(1, 9)])]), both("Slayer: Kill monsters (9/10)"));
+    // Both are only asked for once.
+    assert!(game.questions().is_empty());
+    game.quiet();
+}
+
+#[test]
+fn many_achievements_at_once_stay_light() {
+    let Some(mut game) = Achievements::new(&["achievement-tracker"]) else { return };
+    // One very long list, close to the largest packet there can be.
+    let long: Vec<(i32, &[(i32, i32)])> = (1000..1900).map(|id| (id, &[(1, 1), (2, 1), (3, 1)][..])).collect();
+    assert_eq!(game.update(&long), NO_MESSAGE);
+    let mut asked = 0;
+    loop {
+        let questions = game.questions();
+        let [question] = &questions[..] else { break };
+        asked += 1;
+        assert_eq!(game.answer(question), NO_MESSAGE);
+    }
+    assert_eq!(asked, 3, "900 achievements in parts of 400");
+
+    // Many updates before the game answers: never more than eight open questions.
+    for id in 1..=200 {
+        assert_eq!(game.update(&[(id, &[(1, 1)])]), NO_MESSAGE);
+    }
+    let first = game.questions();
+    assert_eq!(first.len(), 8);
+    game.s.tick().unwrap();
+    assert!(game.questions().is_empty());
+    for question in first {
+        game.answer(&question);
+    }
+    assert_eq!(game.answer_all(), NO_MESSAGE);
+    // None of them got lost.
+    assert_eq!(game.update(&[(7, &[(1, 2)]), (8, &[(1, 2)])]), [both("Slayer: Kill monsters (2/10)"), both("Explorer: Visit towns (2/3)")].concat());
+
+    // A game that never answers cannot pile anything up, and it recovers.
+    for id in 3000..4000 {
+        game.update(&[(id, &[(1, 1)])]);
+    }
+    assert_eq!(game.questions().len(), 8);
+    assert_eq!(game.broker.pending(), 8);
+    for _ in 0..40 {
+        game.time.fetch_add(30_000, Ordering::AcqRel);
+        game.broker.expire();
+        game.s.tick().unwrap();
+        assert!(game.questions().len() <= 8);
+    }
+    assert_eq!(game.broker.pending(), 0);
+    assert_eq!(game.update(&[(7, &[(1, 3)])]), both("Slayer: Kill monsters (3/10)"));
+    game.quiet();
+}
+
+#[test]
+fn achievement_memory_survives_a_reload_but_not_an_unload() {
+    let Some(mut game) = Achievements::new(&["achievement-tracker"]) else { return };
+    game.update(&[(7, &[(1, 1)])]);
+    game.answer_all();
+    assert!(game.s.execute("toolbox reload achievement-tracker").unwrap());
+    game.s.tick().unwrap();
+    game.shown();
+    assert_eq!(game.update(&[(7, &[(1, 2)])]), both("Slayer: Kill monsters (2/10)"));
+    // An update that is still being looked up is finished after the reload.
+    assert_eq!(game.update(&[(7, &[(1, 3)]), (8, &[(1, 1)])]), NO_MESSAGE);
+    game.questions();
+    assert!(game.s.execute("toolbox reload achievement-tracker").unwrap());
+    game.s.tick().unwrap();
+    game.shown();
+    assert_eq!(game.answer_all(), both("Slayer: Kill monsters (3/10)"));
+    assert_eq!(game.update(&[(8, &[(1, 2)])]), both("Explorer: Visit towns (2/3)"));
+
+    assert!(game.s.execute("toolbox unload achievement-tracker").unwrap());
+    assert_eq!(game.broker.pending(), 0);
+    game.shown();
+    assert_eq!(game.update(&[(7, &[(1, 4)])]), NO_MESSAGE);
+    assert!(game.s.execute("toolbox load achievement-tracker").unwrap());
+    game.shown();
+    assert_eq!(game.update(&[(7, &[(1, 5)])]), NO_MESSAGE);
+    assert_eq!(game.answer_all(), NO_MESSAGE);
+    assert_eq!(game.update(&[(7, &[(1, 6)])]), both("Slayer: Kill monsters (6/10)"));
+    assert!(game.s.runtime_errors().is_empty(), "{:?}", game.s.runtime_errors());
+}
+
+#[test]
+fn achievement_tracker_page_changes_apply_to_the_next_message() {
+    let Some(mut game) = Achievements::new(&["achievement-tracker"]) else { return };
+    game.update(&[(7, &[(1, 1)])]);
+    game.answer_all();
+    let [screen, chat] = both("Slayer: Kill monsters (2/10)");
+    assert_eq!(game.update(&[(7, &[(1, 2)])]), [screen, chat], "Both are on without a settings file");
+    game.set("screen", false);
+    assert_eq!(game.update(&[(7, &[(1, 3)])]), both("Slayer: Kill monsters (3/10)")[1..]);
+    // With both off nothing is shown, but steps are still remembered.
+    game.set("chat", false);
+    assert_eq!(game.update(&[(7, &[(1, 4)])]), NO_MESSAGE);
+    game.set("screen", true);
+    assert_eq!(game.update(&[(7, &[(1, 4)])]), NO_MESSAGE);
+    assert_eq!(game.update(&[(7, &[(1, 5)])]), both("Slayer: Kill monsters (5/10)")[..1]);
+    game.set("chat", true);
+
+    // Off: it does nothing, and what was still being looked up is gone.
+    game.update(&[(7, &[(1, 6)]), (8, &[(1, 1)])]);
+    let question = game.question();
+    game.set("enabled", false);
+    assert_eq!(game.broker.pending(), 0);
+    assert!(!game.broker.receive(1, json!({"id":question["id"],"success":true,"data":[]})).unwrap());
+    assert_eq!(game.update(&[(7, &[(1, 7)]), (9, &[(1, 1)])]), NO_MESSAGE);
+    assert!(game.questions().is_empty());
+    // On again: like a fresh start, the first update is only remembered.
+    game.set("enabled", true);
+    assert_eq!(game.update(&[(7, &[(1, 8)])]), NO_MESSAGE);
+    assert_eq!(game.answer_all(), NO_MESSAGE);
+    assert_eq!(game.update(&[(7, &[(1, 9)])]), both("Slayer: Kill monsters (9/10)"));
+    game.quiet();
+    let saved = fs::read(game._root.path().join("modules/achievement-tracker/config.json")).unwrap();
+    let saved: Value = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(saved, json!({"version":1.0,"data":{"enabled":true,"screen":true,"chat":true}}));
+}
+
+#[test]
+fn achievement_tracker_still_sees_updates_that_fps_utils_hides() {
+    // Fps Utils comes last in the original too, whichever of the two is loaded first.
+    for modules in [["achievement-tracker", "fps-utils"], ["fps-utils", "achievement-tracker"]] {
+        let Some(mut game) = Achievements::new(&modules) else { return };
+        // Fps Utils lets the first two updates after a login through.
+        assert!(game.send(&[(7, &[(1, 1)]), (8, &[])]));
+        game.s.tick().unwrap();
+        game.answer_all();
+        assert!(game.send(&[(7, &[(1, 2)]), (8, &[])]));
+        game.s.tick().unwrap();
+        assert_eq!(game.shown(), both("Slayer: Kill monsters (2/10)"));
+        // From then on it hides updates like this one from the game.
+        assert!(!game.send(&[(7, &[(1, 3)]), (8, &[])]));
+        game.s.tick().unwrap();
+        assert_eq!(game.shown(), both("Slayer: Kill monsters (3/10)"), "{modules:?}");
+        assert!(game.s.runtime_errors().is_empty(), "{:?}", game.s.runtime_errors());
+    }
+}
+
+#[test]
+fn achievement_tracker_settings_fill_in_what_is_missing() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("config.json");
+    let load = || toolbox_native::settings::Settings::load(&file, "achievement-tracker");
+    let all = |enabled: bool, screen: bool| json!({"enabled":enabled,"screen":screen,"chat":true});
+    assert_eq!(load().unwrap().data(), all(true, true));
+    assert!(!file.exists());
+    for (saved, expected) in [
+        (json!({"version":1,"data":{"enabled":false,"screen":false,"chat":true}}), all(false, false)),
+        (json!({"version":1,"data":{"enabled":false}}), all(false, true)),
+        (json!({"version":1,"data":{}}), all(true, true)),
+        (json!({"enabled":false}), all(false, true)),
+        (json!({}), all(true, true)),
+    ] {
+        fs::write(&file, saved.to_string()).unwrap();
+        assert_eq!(load().unwrap().data(), expected, "{saved}");
+    }
 }

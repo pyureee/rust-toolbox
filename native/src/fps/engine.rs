@@ -107,6 +107,7 @@ pub(super) struct State {
     pub previous_raid: Option<Value>,
     pub previous_guardian: Option<Value>,
     pub switch: bool,
+    pub reload_again: bool,
     pub projectile_debug: bool,
     pub abnormal_debug: bool,
     pub party: Vec<String>,
@@ -241,6 +242,10 @@ pub(super) struct Engine {
     pub prefix: String,
     pub major: u32,
     pub clock: crate::ports::Millis,
+    /// Settings changes made by this game's own commands since the last poll.
+    pub chat_changes: AtomicU64,
+    pub mail: Arc<super::menu::Mailbox>,
+    pub game: Arc<crate::game::GameState>,
 }
 impl Engine {
     #[inline]
@@ -532,6 +537,34 @@ impl Engine {
         )?;
         Ok(())
     }
+    /// Run buttons pressed on the settings page, and tell it about this game.
+    fn check_mail(self: &Arc<Self>, dispatch: &mut Dispatch) -> Result<()> {
+        let pressed = self.mail.waiting.swap(false, Ordering::AcqRel);
+        let watched = self.mail.watched.swap(false, Ordering::AcqRel);
+        if !pressed && !watched {
+            return Ok(());
+        }
+        let in_game = self.game.snapshot().state == crate::game::State::Ingame;
+        let mut result = Ok(());
+        if pressed {
+            let commands = std::mem::take(&mut *self.mail.commands.lock().unwrap());
+            for command in commands.iter().filter(|_| in_game) {
+                result = result.and(self.command(dispatch, command));
+            }
+        }
+        let state = self.state.lock().unwrap();
+        let mut game = self.mail.game.lock().unwrap();
+        game.in_game = in_game;
+        game.character = state.name.clone();
+        game.players = state
+            .users
+            .values()
+            .map(|user| string(&user.lock().unwrap(), "name"))
+            .collect();
+        game.effect_log = state.abnormal_debug;
+        game.projectile_log = state.projectile_debug;
+        result
+    }
     pub fn gui(&self, dispatch: &mut Dispatch, page: &str, arg: &str) -> Result<()> {
         let cfg = self.settings.data_shared();
         let (users, abn, proj) = {
@@ -585,7 +618,7 @@ pub(crate) fn install(
     };
     let settings = services.settings.get("fps-utils")?;
     let initial_rev = settings.revision();
-    let initial_cfg = settings.data();
+    let initial_cfg = settings.data_shared();
     let misc: Value = serde_json::from_slice(&read("miscData.json")?)?;
     let abnormal: Value = serde_json::from_slice(&read("abnormalities.json")?)?;
     let spawns: Value = serde_json::from_slice(&read("userSpawns.json")?)?;
@@ -599,6 +632,7 @@ pub(crate) fn install(
             previous_raid: None,
             previous_guardian: None,
             switch: false,
+            reload_again: false,
             projectile_debug: false,
             abnormal_debug: false,
             party: vec![],
@@ -624,14 +658,12 @@ pub(crate) fn install(
         runtime: runtime.clone(),
         owner: owner.clone(),
         chat,
-        prefix: services
-            .labels
-            .get("fps-utils")
-            .filter(|s| !s.is_empty())
-            .cloned()
-            .unwrap_or_else(|| "FPS".into()),
+        prefix: services.label("fps-utils", "FPS"),
         major: dispatch.major_patch_version,
         clock,
+        chat_changes: AtomicU64::new(0),
+        mail: services.settings.fps_mail.open(),
+        game: services.game.clone(),
     });
     runtime.hook_raw(
         owner,
@@ -698,14 +730,20 @@ pub(crate) fn install(
         save: true,
         cleanup: None,
         poll: Some(Arc::new(move |dispatch| {
+            polled.check_mail(dispatch)?;
+            let from_chat = polled.chat_changes.swap(0, Ordering::Relaxed);
             let rev = polled.settings.revision();
-            if last_rev.swap(rev, Ordering::AcqRel) == rev {
+            let last = last_rev.swap(rev, Ordering::AcqRel);
+            if last == rev {
                 return Ok(());
             }
-            let next = polled.settings.data();
+            let next = polled.settings.data_shared();
             let prev = std::mem::replace(&mut *last_cfg.lock().unwrap(), next.clone());
             // Refresh cached flags immediately.
             let _ = polled.flags();
+            if rev.wrapping_sub(last) != from_chat {
+                return polled.apply_settings(dispatch, &prev, &next);
+            }
             let prev_mode = crate::js_number::number(&prev["Mode"]);
             let next_mode = crate::js_number::number(&next["Mode"]);
             if prev_mode != next_mode {

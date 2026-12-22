@@ -656,21 +656,6 @@ impl Entry {
         self.later(host, cast.key, 2, 1.)?;
         Ok(())
     }
-    pub fn capture_request(
-        &self,
-        _host: &Host,
-        name: &str,
-        event: &Value,
-        fake: bool,
-    ) -> Result<Option<Ticket>> {
-        if !fake || name != "C_START_SKILL" || !self.has_emitting.load(Ordering::Acquire) {
-            return Ok(None);
-        }
-        let emitting = self.state.lock().unwrap().emitting.clone();
-        Ok(emitting
-            .filter(|(_, skill)| *skill == id(&event["skill"]))
-            .map(|(ticket, _)| ticket))
-    }
     pub fn capture_request_skill(
         &self,
         name: &str,

@@ -330,6 +330,20 @@ fn updated_guides_3401_9043_and_9034_asura_mechanics_work() {
     }
 }
 #[test]
+fn voice_uses_the_speed_and_volume_chosen_in_game() {
+    let Some(mut fixture) = Fixture::new("asura") else { return; };
+    for (command, expected) in [("7", (7, 100)), ("10", (10, 100)), ("1", (1, 100))] {
+        fixture.engine.run(&mut fixture.dispatch, |ctx, host| {
+            ctx.execute_command(host, &[command.to_owned()])?;
+            assert_eq!(speech::pace(&ctx.settings_json()["speech"]), expected, "guide {command}");
+            Ok(V::Undefined)
+        }).unwrap();
+    }
+    assert_eq!(speech::pace(&json!({"rate":2,"volume":25})), (2, 25));
+    assert_eq!(speech::pace(&json!({"rate":0,"volume":0})), (1, 100));
+    assert_eq!(speech::pace(&json!({"rate":99.0,"volume":250.0})), (10, 100));
+}
+#[test]
 fn original_settings_help_debug_and_in_game_html_match(){check_original_reference("ui-parity",44);}
 fn check_original_reference(folder: &str, minimum: usize) {
         let Some(base) = crate::test_env::docs_path("tera-guide-reference-20261118") else {

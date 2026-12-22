@@ -71,6 +71,12 @@
                       "version":  "1.2.0",
                       "settings":  true
                   },
+    "true-everful-nostrum":  {
+                                 "name":  "True Everful Nostrum",
+                                 "author":  "Caali",
+                                 "version":  "2.2",
+                                 "settings":  true
+                             },
     "backstabs-manager":  {
                               "name":  "Backstabs Manager",
                               "author":  "SaltyMonkey",
@@ -251,6 +257,12 @@
                          "version":  "",
                          "settings":  true
                      },
+    "achievement-tracker":  {
+                                "name":  "Achievement Tracker",
+                                "author":  "Memenymous",
+                                "version":  "",
+                                "settings":  true
+                            },
     "shinra-meter-asura":  {
                                "name":  "Shinra Meter Native Preview",
                                "author":  "Shinra contributors; native port",

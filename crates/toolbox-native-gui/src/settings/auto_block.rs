@@ -50,7 +50,8 @@ impl SettingsWindow {
             .child(if open { "Settings  −" } else { "Settings  +" })
             .when(!enabled, |b| b.opacity(0.36))
             .when(enabled, |b| {
-                b.cursor_pointer()
+                let b = b
+                    .cursor_pointer()
                     .track_focus(
                         &self.focus[plugin]
                             .clone()
@@ -58,18 +59,8 @@ impl SettingsWindow {
                             .tab_stop(true),
                     )
                     .hover(move |s| s.bg(tint(p.accent, 0x24)))
-                    .focus_visible(move |s| s.border_color(rgb(p.accent)))
-                    .on_click(
-                        cx.listener(move |view, _, _, cx| view.toggle_block_panel(plugin, cx)),
-                    )
-                    .on_key_down(cx.listener(move |view, event: &KeyDownEvent, _, cx| {
-                        if !event.is_held
-                            && matches!(event.keystroke.key.as_str(), "space" | "enter")
-                        {
-                            view.toggle_block_panel(plugin, cx);
-                            cx.stop_propagation();
-                        }
-                    }))
+                    .focus_visible(move |s| s.border_color(rgb(p.accent)));
+                cards::on_press(b, move |view, _, cx| view.toggle_block_panel(plugin, cx), cx)
             })
     }
 
