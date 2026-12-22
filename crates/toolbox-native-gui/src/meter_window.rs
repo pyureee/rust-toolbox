@@ -218,6 +218,15 @@ unsafe fn suppress_dwm_frame(hwnd: windows_sys::Win32::Foundation::HWND) {
         std::mem::size_of::<u32>() as u32,
     );
 }
+/// The monitor a window with this saved place belongs to. A new window has to name it:
+/// Windows would otherwise open the window on the main monitor and drop the saved place.
+pub fn display_for(bounds: gpui::Bounds<gpui::Pixels>, cx: &gpui::App) -> Option<gpui::DisplayId> {
+    let displays = cx.displays();
+    [bounds.center(), bounds.origin]
+        .iter()
+        .find_map(|point| displays.iter().find(|display| display.bounds().contains(point)))
+        .map(|display| display.id())
+}
 pub fn is_point_on_monitor(x: i32, y: i32) -> bool {
     #[cfg(windows)]
     unsafe {

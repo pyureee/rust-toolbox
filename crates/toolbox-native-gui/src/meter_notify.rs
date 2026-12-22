@@ -33,6 +33,15 @@ pub fn popup_width(scale: f32) -> f32 {
     280. * scale.max(0.5)
 }
 impl Popup {
+    /// Takes over the place the player drags the popup to. Saved when the popup is let go,
+    /// or when it closes, so the next one opens there.
+    fn remember_place(&mut self, window: &Window) {
+        let origin = window.bounds().origin;
+        let place = &mut self.preferences.advanced.popup_notification;
+        place.x = f32::from(origin.x) as f64;
+        place.y = f32::from(origin.y) as f64;
+        self.geometry_dirty = true;
+    }
     fn flush_geometry(&mut self) -> bool {
         if !self.geometry_dirty {
             return true;
@@ -221,6 +230,7 @@ impl Popup {
         };
         let handle = cx.open_window(
             WindowOptions {
+                display_id: crate::meter_window::display_for(bounds, cx),
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 kind,
                 titlebar: None,
@@ -232,6 +242,9 @@ impl Popup {
             },
             move |window, cx| {
                 window.set_window_title("Shinra notification");
+                if visible {
+                    crate::meter_geometry::settle(window, origin, cx.foreground_executor());
+                }
                 cx.new(|cx| {
                     cx.on_release(|popup: &mut Self, _| {
                         popup.flush_geometry();
@@ -241,6 +254,7 @@ impl Popup {
                         cx.observe_window_bounds(window, |view: &mut Self, window, _| {
                             if crate::meter_geometry::is_moving(window) {
                                 view.geometry.note_move();
+                                view.remember_place(window);
                             }
                         });
                     cx.spawn(async move |view, cx| loop {
@@ -258,13 +272,13 @@ impl Popup {
                                     scale,
                                     cx.foreground_executor(),
                                 );
+                                if placed.moving {
+                                    // It stays open while the player holds it.
+                                    cx.notify();
+                                    return;
+                                }
                                 if placed.user_moved {
-                                    let origin = window.bounds().origin;
-                                    popup.preferences.advanced.popup_notification.x =
-                                        f32::from(origin.x) as f64;
-                                    popup.preferences.advanced.popup_notification.y =
-                                        f32::from(origin.y) as f64;
-                                    popup.geometry_dirty = true;
+                                    popup.remember_place(window);
                                 }
                                 if placed.changed {
                                     cx.notify();
@@ -652,6 +666,88 @@ fn play(sound: Sound, resources: PathBuf, preferences: Preferences) -> anyhow::R
         },
     }
     Ok(())
+}
+/// Moves a popup to every monitor and opens it again, the way the player does.
+#[cfg(feature = "ui-verify")]
+pub(super) async fn exercise_places(
+    controller: Arc<Mutex<Controller>>,
+    cx: &mut gpui::AsyncApp,
+) -> anyhow::Result<Vec<String>> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::{
+        Foundation::RECT,
+        UI::WindowsAndMessaging::{
+            GetWindowRect, SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+        },
+    };
+    let timers = cx.background_executor().clone();
+    let wait = |ms| timers.timer(Duration::from_millis(ms));
+    let shown = |cx: &mut gpui::AsyncApp| {
+        cx.update(|cx| {
+            let preferences = controller.lock().unwrap().meter_preferences()?;
+            Popup::show(controller.clone(), 0, &preferences, vec![test_alert()], cx)?;
+            let handle = cx.global::<ActivePopup>().0.clone().unwrap();
+            let hwnd = handle.update(cx, |_, window, _| {
+                let raw = HasWindowHandle::window_handle(window).unwrap().as_raw();
+                let RawWindowHandle::Win32(raw) = raw else { unreachable!() };
+                raw.hwnd.get()
+            })?;
+            anyhow::Ok((handle, hwnd))
+        })
+    };
+    let place = |hwnd: isize| unsafe {
+        let mut rect: RECT = std::mem::zeroed();
+        GetWindowRect(hwnd as _, &mut rect);
+        (rect.left, rect.top)
+    };
+    wait(500).await;
+    cx.update(Popup::clear);
+    let displays = cx.update(|cx| {
+        cx.displays().iter().map(|display| display.bounds()).collect::<Vec<_>>()
+    });
+    let mut log = Vec::new();
+    for display in displays {
+        for closes_by_itself in [false, true] {
+            let (handle, hwnd) = shown(cx)?;
+            wait(300).await;
+            let x = f32::from(display.origin.x) as i32 + 300 + 200 * i32::from(closes_by_itself);
+            let y = f32::from(display.origin.y) as i32 + 400;
+            unsafe {
+                SetWindowPos(
+                    hwnd as _,
+                    std::ptr::null_mut(),
+                    x,
+                    y,
+                    0,
+                    0,
+                    SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER,
+                );
+            }
+            handle.update(cx, |popup, window, _| {
+                popup.geometry.note_move();
+                popup.remember_place(window);
+                if closes_by_itself {
+                    popup.items.clear();
+                }
+            })?;
+            wait(300).await;
+            if !closes_by_itself {
+                cx.update(Popup::clear);
+            }
+            wait(100).await;
+            let (_, hwnd) = shown(cx)?;
+            wait(300).await;
+            let now = place(hwnd);
+            log.push(format!("moved to {x},{y}, next one at {},{}", now.0, now.1));
+            anyhow::ensure!(
+                (now.0 - x).abs() <= 1 && (now.1 - y).abs() <= 1,
+                "Not remembered: {log:?}"
+            );
+            cx.update(Popup::clear);
+            wait(100).await;
+        }
+    }
+    Ok(log)
 }
 #[cfg(test)]
 mod tests {

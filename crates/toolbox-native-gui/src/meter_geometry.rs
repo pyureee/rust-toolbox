@@ -72,6 +72,32 @@ fn queue_rect(hwnd: HWND, rect: Rect, executor: &gpui::ForegroundExecutor) {
         })
         .detach();
 }
+/// Puts a new window exactly at its saved place. GPUI leaves room for a title bar that
+/// these windows do not have, so they open a few pixels off and would creep on every save.
+pub fn settle(
+    window: &gpui::Window,
+    wanted: gpui::Point<gpui::Pixels>,
+    executor: &gpui::ForegroundExecutor,
+) {
+    let Some(hwnd) = handle(window) else {
+        return;
+    };
+    let off = wanted - window.bounds().origin;
+    let pixels = |value: gpui::Pixels| (f32::from(value) * window.scale_factor()).round() as i32;
+    let (x, y) = (pixels(off.x), pixels(off.y));
+    // A larger difference means that Windows chose another place on purpose.
+    if (x, y) == (0, 0) || x.abs() > 64 || y.abs() > 64 {
+        return;
+    }
+    let mut outer: RECT = unsafe { std::mem::zeroed() };
+    if unsafe { GetWindowRect(hwnd, &mut outer) } == 0 {
+        return;
+    }
+    let mut rect = read_rect(outer);
+    rect.x += x;
+    rect.y += y;
+    queue_rect(hwnd, rect, executor);
+}
 impl Geometry {
     #[cfg(feature = "ui-verify")]
     pub fn review_at_edge(

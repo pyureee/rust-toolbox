@@ -198,6 +198,12 @@ fn main() {
             let exercise = render_page == "exercise";
             let mut compact_handle = None;
             let mut settings_handle = None;
+            let popup_controller = controller.clone();
+            if render_notification {
+                // The app would quit when the check closes the only window.
+                crate::meter_settings::MeterSettings::open_page(controller.clone(), 0, 0, false, cx)
+                    .expect("Opening settings preview");
+            }
             let handle: gpui::AnyWindowHandle = if let Some(page) = render_page.strip_prefix("settings:") {
                 let handle = crate::meter_settings::MeterSettings::open_page(controller, 0, page.parse().unwrap_or(0), false, cx).expect("Opening settings preview");
                 settings_handle=Some(handle);
@@ -223,6 +229,10 @@ fn main() {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(500))
                     .await;
+                if render_notification && std::env::var_os("SHINRA_VERIFY_PLACES").is_some() {
+                    let result = crate::meter_notify::exercise_places(popup_controller, cx).await;
+                    std::fs::write(output.with_extension("places.txt"), format!("{result:?}")).unwrap();
+                }
                 if let Some(settings) = settings_handle.filter(|_| std::env::var_os("SHINRA_VERIFY_CONTROLS").is_some()) {
                     let result=crate::meter_settings::exercise_settings(settings,cx);
                     std::fs::write(output.with_extension("controls.txt"),format!("{result:?}")).unwrap();

@@ -48,6 +48,7 @@ impl History {
         }
         cx.open_window(
             WindowOptions {
+                display_id: crate::meter_window::display_for(bounds, cx),
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: None,
                 window_background: WindowBackgroundAppearance::Transparent,
