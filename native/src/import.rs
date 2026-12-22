@@ -431,7 +431,7 @@ fn module(
     code_hashes.sort();
     settings_hashes.sort();
     let mut dependencies = info.dependencies.clone();
-    if matches!(info.name.as_str(), "ping-remover-legacy" | "lotus-cycle" | "true-everful-nostrum")
+    if matches!(info.name.as_str(), "ping-remover-legacy" | "lotus-cycle" | "true-everful-nostrum" | "party-deaths-notifier")
         && !dependencies.iter().any(|id| id == "tera-game-state")
     {
         dependencies.push("tera-game-state".into());

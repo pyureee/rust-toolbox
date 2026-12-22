@@ -605,6 +605,22 @@
                         "reloadable":  true
                     },
                     {
+                        "id":  "party-deaths-notifier",
+                        "enabled":  true,
+                        "implementation":  "native-fixture",
+                        "sourceHash":  "ed90f3bf1a62f09c9d76a587de9b18565578c9299be5e464b8b551ab02271e5c",
+                        "settingsHash":  "856771b5707e8e2a5b1103f2751c4ebede12a910348c8b4670384968e9593936",
+                        "dependencies":  [
+                                             "tera-game-state"
+                                         ],
+                        "conflicts":  [
+
+                                      ],
+                        "reason":  "Exact executable source revision recognized; native fixture coverage, gameplay qualification pending",
+                        "commandPrefix":  "PDN",
+                        "reloadable":  true
+                    },
+                    {
                         "id":  "tera-game-state",
                         "enabled":  true,
                         "implementation":  "native-fixture",

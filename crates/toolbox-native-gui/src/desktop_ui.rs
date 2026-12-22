@@ -660,7 +660,7 @@ impl Launcher {
                         );
                         if memory_changed {
                             view.memory_mib =
-                                tray::current_process_memory().private_bytes as f64 / 1048576.;
+                                tray::current_process_memory().private_working_set_bytes as f64 / 1048576.;
                             view.last_memory_update = Instant::now();
                         }
                         if let Some(state) = state {
@@ -798,7 +798,7 @@ impl Launcher {
             slider_dragging: false,
             expanded_mod: None,
             log_level: LogLevel::All,
-            memory_mib: tray::current_process_memory().private_bytes as f64 / 1048576.,
+            memory_mib: tray::current_process_memory().private_working_set_bytes as f64 / 1048576.,
             last_memory_update: Instant::now(),
             log_scroll: gpui::UniformListScrollHandle::new(),
             follow_logs: true,
@@ -912,7 +912,7 @@ impl Launcher {
                 self.adopt_state(state);
                 self.mods_bell.ring();
                 self.memory_mib =
-                    tray::current_process_memory().private_bytes as f64 / 1048576.;
+                    tray::current_process_memory().private_working_set_bytes as f64 / 1048576.;
                 self.last_memory_update = Instant::now();
                 cx.notify();
             }

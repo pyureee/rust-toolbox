@@ -108,6 +108,9 @@ pub(crate) fn install(
     if id == crate::achievements::ID {
         return crate::achievements::install(runtime, owner, dispatch, chat, services);
     }
+    if id == crate::party_deaths::ID {
+        return crate::party_deaths::install(runtime, owner, dispatch, chat, services);
+    }
     if id == "auto-wine" {
         return crate::auto_wine::install(root, runtime, owner, dispatch, chat, _clock, services);
     }

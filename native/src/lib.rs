@@ -50,6 +50,7 @@ mod ngsp;
 pub mod packet;
 pub mod ping;
 mod pinger;
+mod party_deaths;
 pub mod ports;
 pub mod prediction;
 pub mod profile;

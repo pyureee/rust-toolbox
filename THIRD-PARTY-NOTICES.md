@@ -73,6 +73,7 @@ review and removal on request):
 | `macro-maker` | Matt | Unspecified |
 | `no-more-motes` | Snug | Unspecified |
 | `salt-remover` | SaltyMonkey | Unspecified |
+| `party-deaths-notifier` | SaltyMonkey | MIT (file included) |
 | `achievement-tracker` | Memenymous | Unspecified |
 | `tera-game-state` | Caali | Unspecified |
 | `yarm` | Hail | Unspecified |

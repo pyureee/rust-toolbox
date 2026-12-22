@@ -31,6 +31,7 @@ pub fn implemented(id: &str) -> bool {
             | "no-more-motes"
             | "salt-remover"
             | "achievement-tracker"
+            | "party-deaths-notifier"
             | "tera-swear-words"
             | "tera-game-state"
             | "anti-bodyblock"

@@ -1031,6 +1031,9 @@ impl Party {
     pub fn reset(&self) {
         self.members.lock().unwrap().clear();
     }
+    pub fn in_party(&self) -> bool {
+        !self.members.lock().unwrap().is_empty()
+    }
     pub fn members(&self) -> Vec<Value> {
         self.members.lock().unwrap().clone()
     }

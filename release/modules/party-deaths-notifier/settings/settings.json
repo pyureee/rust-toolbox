@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "data": {
+    "enabled": false,
+    "classBasedBeams": true,
+    "beamsStyle": {
+      "tank": 88704,
+      "healer": 88873,
+      "default": 88874
+    }
+  }
+}

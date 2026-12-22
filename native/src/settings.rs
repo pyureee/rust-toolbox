@@ -296,6 +296,7 @@ impl Settings {
             "auto-cutscene" => (None, json!({"enable":true})),
             "salt-remover" => (None, json!({"enabled":true})),
             "achievement-tracker" => (Some(1.0), crate::achievements::defaults()),
+            "party-deaths-notifier" => (Some(1.0), crate::party_deaths::defaults()),
             "broker-watcher" => (None, crate::broker_watcher::defaults()),
             _ => anyhow::bail!("No native settings schema for {id}"),
         };

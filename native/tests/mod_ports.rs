@@ -3526,7 +3526,7 @@ impl Achievements {
         sent.is_some()
     }
     fn login(&mut self, name: &str) {
-        self.packet("S_LOGIN", 14, json!({"gameId":1,"name":name,"templateId":10101,"alive":true}), false);
+        self.packet("S_LOGIN", 14, json!({"gameId":1,"playerId":77,"name":name,"templateId":10101,"alive":true}), false);
         self.packet("S_LOAD_TOPO", 3, json!({"zone":7031}), false);
         self.packet("S_SPAWN_ME", 3, json!({"gameId":1,"alive":true}), false);
         self.s.tick().unwrap();
@@ -3953,4 +3953,177 @@ fn achievement_tracker_settings_fill_in_what_is_missing() {
         fs::write(&file, saved.to_string()).unwrap();
         assert_eq!(load().unwrap().data(), expected, "{saved}");
     }
+}
+
+const DEATHS: &str = "party-deaths-notifier";
+/// In a party with a lancer, a priest, an archer and a brawler, with the original's switches on.
+fn deaths() -> Option<Achievements> {
+    let mut game = Achievements::new(&[DEATHS])?;
+    let settings = game.bank.get(DEATHS).unwrap();
+    assert_eq!(settings.data()["enabled"], false, "Off until someone turns it on");
+    settings.change("enabled", json!(true), true).unwrap();
+    party(&mut game);
+    Some(game)
+}
+fn party(game: &mut Achievements) {
+    let member = |player: u32, class: u32| json!({"serverId":2,"playerId":player,"gameId":100 + player,"class":class,"name":format!("P{player}")});
+    packet(&mut game.s, "S_PARTY_MEMBER_LIST", 7, json!({"members":[member(1, 1), member(2, 6), member(3, 5), member(4, 10), member(5, 7)]}));
+    assert_eq!(beams(game), NO_MESSAGE);
+}
+/// The beams that came and went, and the chat messages, in order.
+fn beams(game: &mut Achievements) -> Vec<String> {
+    let d = &mut game.s.connection().dispatch;
+    let mut seen = Vec::new();
+    for sent in std::mem::take(&mut d.emitted_packets) {
+        let name = d.name_for_opcode(sent.opcode).unwrap().to_owned();
+        let mut read = |version| toolbox_native::game_model::packet(&d.parse_packet(&name, Some(version), &sent.data).unwrap());
+        // The upper half is the server, the lower half the player.
+        let who = |event: &serde_json::Map<String, Value>| {
+            let id = event["gameId"].as_u64().unwrap();
+            assert_eq!(id >> 32, 2);
+            id as u32
+        };
+        seen.push(match name.as_str() {
+            "S_SPAWN_DROPITEM" => {
+                let event = read(9);
+                let rest = ["amount", "expiry", "owners", "explode", "masterwork", "enchant", "source", "debug", "autoLoot", "ownerName"].map(|key| event[key].clone());
+                assert_eq!(json!(rest), json!([1, 99999, [77], false, false, 0, 0, false, false, ""]));
+                format!("beam {} item {} at {}", who(&event), event["item"], event["loc"])
+            }
+            "S_DESPAWN_DROPITEM" => format!("gone {}", who(&read(4))),
+            "S_PRIVATE_CHAT" => read(1)["message"].as_str().unwrap().to_owned(),
+            _ => continue,
+        });
+    }
+    seen
+}
+/// What the player sees after one packet from the game.
+fn seen(game: &mut Achievements, name: &str, version: u32, value: Value) -> Vec<String> {
+    assert!(packet(&mut game.s, name, version, value), "{name}");
+    beams(game)
+}
+fn dies(game: &mut Achievements, player: u32) -> Vec<String> {
+    seen(game, "S_DEAD_LOCATION", 2, json!({"gameId":100 + player,"loc":{"x":10,"y":20,"z":300}}))
+}
+fn said(game: &mut Achievements, command: &str) -> Vec<String> {
+    assert!(game.s.execute(command).unwrap());
+    game.s.tick().unwrap();
+    beams(game)
+}
+fn a_beam(player: u32, item: u32) -> String {
+    format!(r#"beam {player} item {item} at {{"x":10.0,"y":20.0,"z":265.0}}"#)
+}
+
+#[test]
+fn a_beam_shows_where_a_party_member_died() {
+    let Some(mut game) = deaths() else { return };
+    // Tanks, healers and everyone else have their own beam.
+    for (player, item) in [(1, 88704), (2, 88873), (3, 88874), (4, 88704), (5, 88873)] {
+        assert_eq!(dies(&mut game, player), [a_beam(player, item)]);
+    }
+    assert_eq!(dies(&mut game, 9), NO_MESSAGE, "Not in the party");
+    // Dead again, or seen dead again: the beam moves.
+    assert_eq!(dies(&mut game, 3), ["gone 3".into(), a_beam(3, 88874)]);
+    let user = |player: u32, alive: bool| json!({"serverId":2,"playerId":player,"gameId":100 + player,"alive":alive,"loc":{"x":10,"y":20,"z":300}});
+    assert_eq!(seen(&mut game, "S_SPAWN_USER", 16, user(2, false)), ["gone 2".into(), a_beam(2, 88873)]);
+    assert_eq!(seen(&mut game, "S_SPAWN_USER", 16, user(2, true)), NO_MESSAGE);
+    assert_eq!(seen(&mut game, "S_SPAWN_USER", 16, user(9, false)), NO_MESSAGE);
+    // The game gave this member a new ID. The beam belongs to the player.
+    let mut moved = user(1, false);
+    moved["gameId"] = json!(555);
+    assert_eq!(seen(&mut game, "S_SPAWN_USER", 16, moved), ["gone 1".into(), a_beam(1, 88704)]);
+    game.quiet();
+}
+
+#[test]
+fn a_beam_goes_away_with_the_reason_for_it() {
+    let Some(mut game) = deaths() else { return };
+    let stats = |player: u32, alive: u8| json!({"serverId":2,"playerId":player,"alive":alive});
+    dies(&mut game, 1);
+    assert_eq!(seen(&mut game, "S_PARTY_MEMBER_STAT_UPDATE", 3, stats(1, 0)), NO_MESSAGE);
+    assert_eq!(seen(&mut game, "S_PARTY_MEMBER_STAT_UPDATE", 3, stats(2, 1)), NO_MESSAGE);
+    assert_eq!(seen(&mut game, "S_PARTY_MEMBER_STAT_UPDATE", 3, stats(1, 1)), ["gone 1"]);
+    assert_eq!(seen(&mut game, "S_PARTY_MEMBER_STAT_UPDATE", 3, stats(1, 1)), NO_MESSAGE, "Only once");
+
+    // Type 1 is only out of view: that beam is the one worth seeing.
+    dies(&mut game, 1);
+    assert_eq!(seen(&mut game, "S_DESPAWN_USER", 3, json!({"gameId":101,"type":1})), NO_MESSAGE);
+    assert_eq!(seen(&mut game, "S_DESPAWN_USER", 3, json!({"gameId":999,"type":0})), NO_MESSAGE);
+    assert_eq!(seen(&mut game, "S_DESPAWN_USER", 3, json!({"gameId":101,"type":0})), ["gone 1"]);
+
+    for (name, version) in [("S_LEAVE_PARTY_MEMBER", 2), ("S_BAN_PARTY_MEMBER", 1)] {
+        dies(&mut game, 1);
+        dies(&mut game, 2);
+        assert_eq!(seen(&mut game, name, version, json!({"serverId":2,"playerId":2,"name":"P2"})), ["gone 2"]);
+        assert_eq!(dies(&mut game, 2), NO_MESSAGE, "No longer in the party");
+        assert_eq!(seen(&mut game, "S_LEAVE_PARTY", 1, json!({})), ["gone 1"]);
+        assert_eq!(dies(&mut game, 1), NO_MESSAGE);
+        party(&mut game);
+    }
+    for (name, version, value) in [("S_LOAD_TOPO", 3, json!({"zone":7032})), ("S_RETURN_TO_LOBBY", 1, json!({}))] {
+        dies(&mut game, 3);
+        dies(&mut game, 1);
+        assert_eq!(seen(&mut game, name, version, value), ["gone 3", "gone 1"], "{name}");
+        party(&mut game);
+    }
+    game.quiet();
+}
+
+#[test]
+fn a_beam_cannot_be_picked_up() {
+    let Some(mut game) = deaths() else { return };
+    dies(&mut game, 1);
+    let beam = (2u64 << 32) | 1;
+    let mut loot = |id: u64| packet(&mut game.s, "C_TRY_LOOT_DROPITEM", 4, json!({"gameId":id}));
+    assert!(!loot(beam));
+    assert!(loot(beam + 1), "Real items can");
+    // Not even by another mod.
+    let dispatch = &mut game.s.connection().dispatch;
+    assert!(!toolbox_native::packet::send(dispatch, "C_TRY_LOOT_DROPITEM", 4, json!({"gameId":beam})).unwrap());
+    game.quiet();
+}
+
+#[test]
+fn pdn_commands_answer_like_the_original() {
+    let Some(mut game) = deaths() else { return };
+    dies(&mut game, 1);
+    // Off only stops new beams. The one that is there still goes away by itself.
+    assert_eq!(said(&mut game, "pdn"), ["[PDN] Marking new targets were disabled"]);
+    assert_eq!(dies(&mut game, 1), NO_MESSAGE);
+    assert_eq!(dies(&mut game, 2), NO_MESSAGE);
+    assert_eq!(seen(&mut game, "S_PARTY_MEMBER_STAT_UPDATE", 3, json!({"serverId":2,"playerId":1,"alive":1})), ["gone 1"]);
+    assert_eq!(said(&mut game, "PDN"), ["[PDN] Marking new targets were enabled"]);
+    assert_eq!(said(&mut game, "pdn Class"), ["[PDN] Class based beams were disabled"]);
+    assert_eq!(dies(&mut game, 1), [a_beam(1, 88874)]);
+    let file = game._root.path().join("modules/party-deaths-notifier/settings/settings.json");
+    let saved: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    assert_eq!(saved, json!({"version":1.0,"data":{"enabled":true,"classBasedBeams":false,"beamsStyle":{"tank":88704,"healer":88873,"default":88874}}}));
+    assert_eq!(said(&mut game, "pdn class"), ["[PDN] Class based beams were enabled"]);
+    assert_eq!(dies(&mut game, 2), [a_beam(2, 88873)]);
+    assert_eq!(said(&mut game, "pdn clear"), ["gone 1", "gone 2", "[PDN] All beams were forcefully removed!"]);
+    assert_eq!(said(&mut game, "pdn clear"), ["[PDN] All beams were forcefully removed!"]);
+    assert_eq!(said(&mut game, "pdn something"), NO_MESSAGE);
+
+    // A reload does not forget the beams that are on the screen.
+    dies(&mut game, 3);
+    assert!(game.s.execute(&format!("toolbox reload {DEATHS}")).unwrap());
+    beams(&mut game);
+    assert_eq!(said(&mut game, "pdn clear"), ["gone 3", "[PDN] All beams were forcefully removed!"]);
+}
+
+#[test]
+fn party_deaths_settings_keep_what_someone_chose() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("settings.json");
+    let load = || toolbox_native::settings::Settings::load(&file, DEATHS).unwrap().data();
+    let shipped: Value = serde_json::from_str(include_str!("../../release/modules/party-deaths-notifier/settings/settings.json")).unwrap();
+    assert_eq!(load(), shipped["data"]);
+    let mine = json!({"enabled":true,"classBasedBeams":false,"beamsStyle":{"tank":1,"healer":2,"default":3}});
+    for saved in [json!({"version":1,"data":mine}), mine.clone()] {
+        fs::write(&file, saved.to_string()).unwrap();
+        assert_eq!(load(), mine);
+    }
+    // A file from before there were versions gets what it doesn't have.
+    fs::write(&file, r#"{"enabled":true}"#).unwrap();
+    assert_eq!(load(), json!({"enabled":true,"classBasedBeams":true,"beamsStyle":shipped["data"]["beamsStyle"]}));
 }

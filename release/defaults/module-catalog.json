@@ -263,6 +263,12 @@
                                 "version":  "",
                                 "settings":  true
                             },
+    "party-deaths-notifier":  {
+                                  "name":  "Party Deaths Notifier",
+                                  "author":  "SaltyMonkey",
+                                  "version":  "",
+                                  "settings":  true
+                              },
     "shinra-meter-asura":  {
                                "name":  "Shinra Meter Native Preview",
                                "author":  "Shinra contributors; native port",

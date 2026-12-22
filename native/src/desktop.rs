@@ -38,6 +38,7 @@ const NEW_MODS: &[(&str, &str)] = &[
         "achievement-tracker",
         include_str!("../../release/modules/achievement-tracker/config.json"),
     ),
+    (crate::party_deaths::ID, crate::party_deaths::SETTINGS),
 ];
 fn has(profile: &Profile, id: &str) -> bool {
     profile.modules.iter().any(|module| module.id == id)
@@ -410,13 +411,14 @@ mod tests {
         assert_eq!(now.modules.iter().map(|module| module.id.as_str()).collect::<Vec<_>>()[old.modules.len()..], ids);
         let view = ui.snapshot();
         for (id, settings) in NEW_MODS {
-            // On from the start, with the same settings and name as a fresh install.
+            // Same settings and name as a fresh install, which is also what decides whether it starts on.
             assert!(view.modules.iter().any(|module| module.id == *id && module.enabled), "{id}");
             assert_eq!(fs::read_to_string(settings_path(root, id).unwrap()).unwrap(), *settings);
-            assert_eq!(crate::frontend::saved_features::setting(&root.join("modules"), id), Some(true));
+            assert_eq!(crate::frontend::saved_features::setting(&root.join("modules"), id), Some(*id != crate::party_deaths::ID));
         }
         assert_eq!(view.details["true-everful-nostrum"].name, "True Everful Nostrum");
         assert_eq!(view.details["achievement-tracker"].author, "Memenymous");
+        assert_eq!(view.details["party-deaths-notifier"].name, "Party Deaths Notifier");
 
         // Turned off in My Mods, they stay off. Removed, they stay removed.
         for id in &ids {

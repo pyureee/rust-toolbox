@@ -40,6 +40,7 @@ const IDS: &[&str] = &[
     "resistance-tracker",
     "salt-remover",
     "achievement-tracker",
+    "party-deaths-notifier",
     "tera-guide",
     "translate-chat",
 ];
@@ -48,6 +49,7 @@ use anyhow::{ensure, Context, Result};
 fn path(dir: &Path, id: &str) -> std::path::PathBuf {
     dir.join(id).join(match id {
         "broker-watcher" | "no-more-motes" => "settings.json",
+        crate::party_deaths::ID => "settings/settings.json",
         _ => "config.json",
     })
 }
@@ -56,7 +58,7 @@ fn path(dir: &Path, id: &str) -> std::path::PathBuf {
 pub fn live_switch(id: &str) -> bool {
     matches!(id, "tera-guide" | "afker" | "auto-banker" | "auto-cutscene"
         | "auto-pet" | "auto-vanguard" | "auto-wine" | "true-everful-nostrum" | "justspamf" | "no-more-motes"
-        | "salt-remover" | "achievement-tracker" | "translate-chat")
+        | "salt-remover" | "achievement-tracker" | "party-deaths-notifier" | "translate-chat")
 }
 pub(super) fn key(id: &str) -> &'static str {
     if id == "auto-cutscene" {
@@ -85,6 +87,9 @@ fn load(file: &Path, id: &str) -> std::io::Result<Vec<u8>> {
         }
         Err(e) if id == "barsetrum.js" && e.kind() == std::io::ErrorKind::NotFound => {
             Ok(br#"{"enabled":false}"#.to_vec())
+        }
+        Err(e) if id == crate::party_deaths::ID && e.kind() == std::io::ErrorKind::NotFound => {
+            Ok(crate::party_deaths::SETTINGS.into())
         }
         Err(e) if id == crate::achievements::ID && e.kind() == std::io::ErrorKind::NotFound => {
             Ok(serde_json::to_vec(&crate::achievements::settings_file())?)

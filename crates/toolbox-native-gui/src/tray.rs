@@ -7,6 +7,7 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::ProcessStatus::{
     GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
+    PROCESS_MEMORY_COUNTERS_EX2,
 };
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 use windows_sys::Win32::UI::Shell::{
@@ -234,24 +235,34 @@ pub fn set_main_window_visible(visible: bool) -> bool {
 pub struct ProcessMemoryStats {
     pub private_bytes: u64,
     pub working_set_bytes: u64,
+    /// What Task Manager shows as Memory: RAM in use now that no other program shares.
+    pub private_working_set_bytes: u64,
 }
 
 pub fn current_process_memory() -> ProcessMemoryStats {
     unsafe {
-        let mut pmc: PROCESS_MEMORY_COUNTERS_EX = zeroed();
-        pmc.cb = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
-        let ok = GetProcessMemoryInfo(
-            GetCurrentProcess(),
-            &mut pmc as *mut PROCESS_MEMORY_COUNTERS_EX as *mut PROCESS_MEMORY_COUNTERS,
-            pmc.cb,
-        );
-        if ok != 0 {
-            ProcessMemoryStats {
-                private_bytes: pmc.PrivateUsage as u64,
-                working_set_bytes: pmc.WorkingSetSize as u64,
-            }
-        } else {
-            ProcessMemoryStats::default()
+        let mut pmc: PROCESS_MEMORY_COUNTERS_EX2 = zeroed();
+        let mut read = |size: usize| {
+            pmc.cb = size as u32;
+            GetProcessMemoryInfo(
+                GetCurrentProcess(),
+                &mut pmc as *mut PROCESS_MEMORY_COUNTERS_EX2 as *mut PROCESS_MEMORY_COUNTERS,
+                size as u32,
+            ) != 0
+        };
+        // Older Windows only knows the shorter form, which starts with the same fields.
+        let full = read(size_of::<PROCESS_MEMORY_COUNTERS_EX2>());
+        if !full && !read(size_of::<PROCESS_MEMORY_COUNTERS_EX>()) {
+            return ProcessMemoryStats::default();
+        }
+        ProcessMemoryStats {
+            private_bytes: pmc.PrivateUsage as u64,
+            working_set_bytes: pmc.WorkingSetSize as u64,
+            private_working_set_bytes: if full {
+                pmc.PrivateWorkingSetSize
+            } else {
+                pmc.WorkingSetSize
+            } as u64,
         }
     }
 }

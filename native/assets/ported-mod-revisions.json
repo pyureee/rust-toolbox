@@ -73,6 +73,21 @@
     "label": "Achievement Tracker",
     "packageSha256": null
   },
+  "party-deaths-notifier": {
+    "files": {
+      "lib/deathsNotifier.js": "6385063c610dc85fab0b24c1764047925d1119c0a40d20a0536d5b564abb8ea1",
+      "lib/migration.js": "af8c0bfb096b25c0de5e60f8cdebeb982cb44066a8d295d99c82bb6a17ce9ac0"
+    },
+    "options": {
+      "cliName": "PDN",
+      "guiName": "Party deaths notifier",
+      "settingsVersion": 1,
+      "settingsFile": "./settings/settings.json",
+      "settingsMigrator": "./lib/migration.js"
+    },
+    "label": "Party Deaths Notifier",
+    "packageSha256": "0797b12cc06ea3d770e2e405d9364ed57b730a5e96a788d44c715ee50a981f5b"
+  },
   "tera-swear-words": {
     "files": {
       "index.js": "7277beacc2b4b97a2fd844097cf77e506556642642e51f2de5baffe182dd9d88"
