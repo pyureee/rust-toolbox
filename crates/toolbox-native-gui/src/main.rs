@@ -8,6 +8,7 @@ mod lazy_row;
 mod log_search;
 mod launcher_window;
 mod logger;
+mod tcc_windows;
 #[cfg(feature = "memory-profile")]
 mod memory_profile;
 #[cfg(feature = "shinra-preview")]

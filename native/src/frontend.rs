@@ -113,6 +113,7 @@ pub struct Controller {
     root: PathBuf,
     profile: Profile,
     engine: Option<Engine>,
+    tcc: Arc<crate::tcc::Host>,
     editor: Option<Arc<CameraStore>>,
     details: Arc<std::collections::BTreeMap<String, crate::desktop::ModDetails>>,
     // Rebuilt only on profile replacement; active UI polls share immutable metadata.
@@ -229,6 +230,7 @@ impl Controller {
             view_modules: Arc::from(profile.modules.as_slice()),
             profile,
             engine: None,
+            tcc: Default::default(),
             editor,
             details: Arc::new(details),
             logs: Mutex::new(Logs::default()),
@@ -510,7 +512,7 @@ impl Controller {
             }
         }
         self.editor.take();
-        match Engine::start(&self.root) {
+        match Engine::start_with(&self.root, self.tcc.clone()) {
             Ok(engine) => {
                 if let Some((changed, page)) = &self.news {
                     engine.on_news(changed.clone(), page.clone());
@@ -902,6 +904,12 @@ impl Controller {
     /// None between connections. A mod is active if loaded in any live session.
     pub fn active_session_modules(&self) -> Option<std::collections::BTreeSet<String>> {
         self.engine.as_ref()?.settings.active_modules()
+    }
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+    pub fn tcc(&self) -> Arc<crate::tcc::Host> {
+        self.tcc.clone()
     }
     pub fn module_settings_dir(&self) -> PathBuf {
         self.root.join("modules")

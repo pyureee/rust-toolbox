@@ -483,7 +483,7 @@ impl Bridge {
     }
     fn package_lines(&self, client: u64, lines: Vec<crate::ninja_skill_effects::Line>) {
         for line in lines {
-            let text = format!("[ninja-skill-effects] Client {client}: {}", line.text);
+            let text = format!("[{}] Client {client}: {}", line.from, line.text);
             if line.error {
                 self.error(text);
             } else {

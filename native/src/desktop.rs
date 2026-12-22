@@ -28,7 +28,9 @@ pub fn details(info: &toolbox_core::ModInfo) -> ModDetails {
         settings: info.has_settings_schema(),
     }
 }
-/// Mods that came after the first release, and the settings each one starts with.
+/// Mods that came after the first release, and the settings each one starts with. The release profile
+/// has every mod off, for new installations. In an existing one these are loaded, and their settings
+/// decide whether they are on. TCC takes over the game's own windows, so it waits to be turned on.
 const NEW_MODS: &[(&str, &str)] = &[
     (
         "true-everful-nostrum",
@@ -40,6 +42,7 @@ const NEW_MODS: &[(&str, &str)] = &[
     ),
     (crate::party_deaths::ID, crate::party_deaths::SETTINGS),
     (crate::emulator_swapper::ID, crate::emulator_swapper::SETTINGS),
+    (crate::tcc::ID, crate::tcc::SETTINGS),
 ];
 fn has(profile: &Profile, id: &str) -> bool {
     profile.modules.iter().any(|module| module.id == id)
@@ -67,7 +70,7 @@ pub(crate) fn add_new_mods(root: &Path) -> Result<Vec<&'static str>> {
             .context("New mod is missing from the release profile")?
             .clone();
         // Never keep Toolbox from starting because of a mod nobody asked for.
-        module.enabled &= module.dependencies.iter().all(|need| {
+        module.enabled = *id != crate::tcc::ID && module.dependencies.iter().all(|need| {
             profile.modules.iter().any(|module| module.id == *need && module.enabled)
         });
         let file = settings_path(root, id)?;
@@ -183,7 +186,7 @@ pub fn toggle(profile: &mut Profile, id: &str) -> Result<()> {
     let enabling = !current.enabled;
     if enabling {
         ensure!(
-            current.implementation == "native-fixture" && crate::ports::implemented(id),
+            current.is_ported(),
             "This module still needs a native Rust port"
         );
     }
@@ -196,9 +199,9 @@ pub fn toggle(profile: &mut Profile, id: &str) -> Result<()> {
                 .modules
                 .iter()
                 .find(|module| module.id == ids[at])
-                .context("Missing dependency")?;
+                .with_context(|| format!("{id} requires enabled native module {}", ids[at]))?;
             ensure!(
-                module.implementation == "native-fixture" && crate::ports::implemented(&module.id),
+                module.is_ported(),
                 "Dependency {} has no native port",
                 module.id
             );
@@ -395,7 +398,7 @@ mod tests {
         let ids = NEW_MODS.iter().map(|(id, _)| *id).collect::<Vec<_>>();
         let mut old = Profile::load(root).unwrap();
         old.modules.retain(|module| !ids.contains(&module.id.as_str()));
-        old.modules.iter_mut().find(|module| module.id == "auto-pot").unwrap().enabled = false;
+        old.modules.iter_mut().for_each(|module| module.enabled = !["auto-pot", "ngsp_100"].contains(&module.id.as_str()));
         let mut names: BTreeMap<String, ModDetails> =
             serde_json::from_slice(&fs::read(root.join("module-catalog.json")).unwrap()).unwrap();
         names.retain(|id, _| !ids.contains(&id.as_str()));
@@ -413,14 +416,16 @@ mod tests {
         let view = ui.snapshot();
         for (id, settings) in NEW_MODS {
             // Same settings and name as a fresh install, which is also what decides whether it starts on.
-            assert!(view.modules.iter().any(|module| module.id == *id && module.enabled), "{id}");
+            // TCC takes over the game's own windows, so it waits for someone to turn it on.
+            assert!(view.modules.iter().any(|module| module.id == *id && module.enabled == (*id != crate::tcc::ID)), "{id}");
             assert_eq!(fs::read_to_string(settings_path(root, id).unwrap()).unwrap(), *settings);
-            assert_eq!(crate::frontend::saved_features::setting(&root.join("modules"), id), Some(![crate::party_deaths::ID, crate::emulator_swapper::ID].contains(id)), "{id}");
+            assert_eq!(crate::frontend::saved_features::setting(&root.join("modules"), id), Some(![crate::party_deaths::ID, crate::emulator_swapper::ID, crate::tcc::ID].contains(id)), "{id}");
         }
         assert_eq!(view.details["true-everful-nostrum"].name, "True Everful Nostrum");
         assert_eq!(view.details["achievement-tracker"].author, "Memenymous");
         assert_eq!(view.details["party-deaths-notifier"].name, "Party Deaths Notifier");
         assert_eq!(view.details["emulator-swapper"].name, "Emulator Swapper");
+        assert_eq!(view.details["tcc"].name, "TCC");
 
         // Turned off in My Mods, they stay off. Removed, they stay removed.
         for id in &ids {

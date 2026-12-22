@@ -77,6 +77,10 @@ impl Engine {
     /// Demo/imported profiles stay in loopback mode. A checksum-pinned game
     /// bridge manifest explicitly enables discovery of newly launched games.
     pub fn start(root: &Path) -> Result<Self> {
+        Self::start_with(root, Default::default())
+    }
+    /// With the TCC whose windows and settings outlive this run.
+    pub fn start_with(root: &Path, tcc: Arc<crate::tcc::Host>) -> Result<Self> {
         let profile = Arc::new(Profile::load(root)?);
         profile.ensure_startable()?;
         let bridge = match crate::bridge::Config::load(root)? {
@@ -132,7 +136,7 @@ impl Engine {
             None
         };
         let external_routes = external.clone();
-        let logger = Arc::new(crate::logger::registry::Registry::default());
+        let logger = Arc::new(crate::logger::registry::Registry::with_tcc(tcc));
         let logger_routes = logger.clone();
         let settings_bank = crate::settings::Bank::new(root);
         let global_settings = settings_bank.clone();

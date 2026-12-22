@@ -275,6 +275,12 @@
                              "version":  "",
                              "settings":  true
                          },
+    "tcc":  {
+                "name":  "TCC",
+                "author":  "Foglio; native port",
+                "version":  "1.4.166",
+                "settings":  true
+            },
     "shinra-meter-asura":  {
                                "name":  "Shinra Meter Native Preview",
                                "author":  "Shinra contributors; native port",

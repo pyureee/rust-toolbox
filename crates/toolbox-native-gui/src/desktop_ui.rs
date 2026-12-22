@@ -336,6 +336,8 @@ pub struct Launcher {
     controller: Arc<Mutex<Controller>>,
     state: ViewState,
     ping_ms: Option<u64>,
+    /// Whether TCC is on and the toolbox runs, as last seen.
+    tcc: (bool, bool),
     #[cfg(feature = "ui-verify")]
     preview_ping: Option<u64>,
     filter: Entity<text_field::TextField>,
@@ -526,6 +528,8 @@ impl Launcher {
                             match action {
                                 TrayAction::Restore => view.hide(false, cx),
                                 TrayAction::ToggleVisibility => view.hide(!view.hidden, cx),
+                                TrayAction::TccDashboard => view.tcc_window(toolbox_tcc::WindowId::Dashboard, cx),
+                                TrayAction::TccSettings => view.tcc_window(toolbox_tcc::WindowId::Settings, cx),
                                 TrayAction::Quit => {
                                     view.close(cx);
                                     return true;
@@ -705,6 +709,7 @@ impl Launcher {
                                     view.mods_bell.ring();
                                 }
                                 view.adopt_state(state);
+                                view.sync_tcc(cx);
                                 if !view.hidden {
                                     cx.notify();
                                 }
@@ -822,9 +827,11 @@ impl Launcher {
             #[cfg(feature = "ui-verify")]
             preview_ping: None,
             ping_ms: None,
+            tcc: (false, false),
         };
         view.start_updates(verification, cx);
         view.add_new_mods();
+        view.sync_tcc(cx);
         view
     }
     /// Opens the settings page a chat command asked for.
@@ -872,6 +879,8 @@ impl Launcher {
             }
         }
         self.closing = true;
+        // Right away: ending the connection can take a moment.
+        crate::tcc_windows::stop(cx);
         #[cfg(feature = "shinra-preview")]
         if let Some(presence) = &mut self.presence {
             presence.update(None);
@@ -963,6 +972,7 @@ impl Launcher {
                     }
                 }
                 view.adopt_state(state);
+                view.sync_tcc(cx);
                 #[cfg(feature = "shinra-preview")]
                 if !was_running && view.state.engine.is_some() && view.shinra_enabled()
                 {
@@ -985,6 +995,22 @@ impl Launcher {
         })
         .detach();
     }
+    fn tcc_window(&mut self, window: toolbox_tcc::WindowId, cx: &mut Context<Self>) {
+        let (host, root) = { let controller = self.controller.lock().unwrap(); (controller.tcc(), controller.root().to_owned()) };
+        crate::tcc_windows::open(window, &host, &root, cx);
+    }
+    /// Follow TCC's switch in My Mods, and the toolbox when it starts and stops.
+    fn sync_tcc(&mut self, cx: &mut Context<Self>) {
+        let on = self.state.modules.iter().any(|m| m.enabled && m.id == toolbox_native::tcc::ID);
+        let now = (on, self.state.engine.is_some());
+        if self.closing || std::mem::replace(&mut self.tcc, now) == now { return; }
+        tray::TCC_ON.store(on, std::sync::atomic::Ordering::Relaxed);
+        if !on { return crate::tcc_windows::stop(cx); }
+        // Its tables are read before the game starts, so that they are there in time.
+        let (host, root) = { let controller = self.controller.lock().unwrap(); (controller.tcc(), controller.root().to_owned()) };
+        crate::tcc_windows::start(&host, &root, cx);
+        if now.1 { crate::tcc_windows::resume(cx) } else { crate::tcc_windows::stop(cx) }
+    }
     #[cfg(feature = "shinra-preview")]
     fn shinra_enabled(&self) -> bool {
         self.state.modules.iter().any(|m| m.enabled && m.id == "shinra-meter-asura")
@@ -1006,6 +1032,7 @@ impl Launcher {
 
     fn toggle_engine(&mut self, cx: &mut Context<Self>) {
         let active = self.state.engine.is_some();
+        if active { crate::tcc_windows::stop(cx); }
         #[cfg(feature = "shinra-preview")]
         if active {
             if let Some(presence) = &mut self.presence {
@@ -1286,6 +1313,7 @@ impl Launcher {
                 | "translate-chat"
                 | "achievement-tracker"
                 | "emulator-swapper"
+                | "tcc"
         )
     }
     fn mod_settings(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -1301,6 +1329,10 @@ impl Launcher {
         }
         // Finish pending edits before replacing the tab. Keep it on failure.
         if !self.finish_mod_settings_edit(cx) {
+            return;
+        }
+        if id == toolbox_native::tcc::ID {
+            self.tcc_window(toolbox_tcc::WindowId::Settings, cx);
             return;
         }
         #[cfg(feature = "shinra-preview")]
@@ -1657,6 +1689,7 @@ mod mod_index_tests {
             "translate-chat",
             "achievement-tracker",
             "emulator-swapper",
+            "tcc",
         ] {
             assert!(Launcher::mod_settings_enabled(id), "{id}");
         }

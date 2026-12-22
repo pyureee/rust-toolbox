@@ -329,6 +329,25 @@ fn redirected_pm(pm: &str, package: &str) -> Option<(String, Vec<String>)> {
     (!logical.is_empty()).then(|| (entries.join("|"), logical))
 }
 
+/// The game's maps with the packages of TCC in the session folder already put in, as the interface
+/// does it: `pm` entries pointed at themselves, and the package's group added to `cpm`.
+fn with_windows(session: &Path, game_cpm: &[u8], game_pm: &[u8], session_cpm: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
+    let installed: Vec<&str> = crate::tcc::files::WINDOWS.iter().map(|(name, ..)| *name)
+        .filter(|name| session.join(format!("{name}.gpk")).exists()).collect();
+    if installed.is_empty() { return Ok((game_cpm.to_vec(), game_pm.to_vec())); }
+    let (mut cpm, mut pm, session) = (decode(game_cpm), decode(game_pm), decode(session_cpm));
+    for package in installed {
+        // A package the game's map doesn't know is left alone by the interface too.
+        let Some((redirected, names)) = redirected_pm(&pm, package) else { continue };
+        pm = redirected;
+        let own = |group: &&str| names.iter().any(|name| group.contains(&format!("{name},")));
+        let groups: Vec<&str> = session.split('!').filter(own).filter(|group| !cpm.contains(*group)).collect();
+        check(!groups.is_empty(), format!("The interface did not install {package}"))?;
+        for group in groups { cpm += group; cpm.push('!'); }
+    }
+    Ok((encode(&cpm), encode(&pm)))
+}
+
 fn sorted_entries(text: &str) -> Vec<&str> {
     let mut entries: Vec<&str> = text.split('|').filter(|entry| !entry.is_empty()).collect();
     entries.sort_unstable();
@@ -359,8 +378,10 @@ pub fn apply(cooked_pc: &Path, spec: &Spec, folder: &str) -> Result<bool> {
     let old_pm = read("pm")?;
     let pkg = read(&spec.package.file)?;
 
-    // The session maps must be the game's own plus the anchor redirect, and nothing else.
+    // The session maps must be the game's own plus the anchor redirect and those of TCC's window
+    // packages, and nothing else. TCC's redirects stay; only the anchor's is undone.
     let (game_cpm, game_pm) = game_maps(cooked_pc)?;
+    let (game_cpm, game_pm) = with_windows(&session, &game_cpm, &game_pm, &old_cpm)?;
     let game_pm_text = decode(&game_pm);
     let (expected_pm, anchored) =
         anchored_pm(&game_pm_text).context("The game maps no longer know the anchor package")?;
@@ -438,6 +459,8 @@ pub fn restore_game_maps(cooked_pc: &Path, folder: &str) -> Result<bool> {
         return Ok(false);
     }
     let (cpm, pm) = game_maps(cooked_pc)?;
+    // TCC's windows stay hidden when that is still possible.
+    let (cpm, pm) = fs::read(session.join("cpm")).ok().and_then(|now| with_windows(&session, &cpm, &pm, &now).ok()).unwrap_or((cpm, pm));
     fs::write(session.join("cpm"), &cpm)?;
     fs::write(session.join("pm"), &pm)?;
     check(
@@ -453,6 +476,8 @@ pub fn restore_game_maps(cooked_pc: &Path, folder: &str) -> Result<bool> {
 /// One line for the Toolbox log; errors are shown as errors.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
+    /// The mod it is about.
+    pub from: &'static str,
     pub error: bool,
     pub text: String,
 }
@@ -494,6 +519,8 @@ fn replace_file(path: &Path, bytes: &[u8]) -> Result<()> {
 /// leftovers from the session folder when a game starts, like Toolbox's GPKManager.
 pub struct Packages {
     effects: Option<Effects>,
+    /// The profile's folder while TCC is on: its packages hide the game windows it replaces.
+    windows: Option<PathBuf>,
     sessions: Mutex<Sessions>,
 }
 
@@ -572,17 +599,17 @@ impl Packages {
     pub fn disabled() -> Self {
         Self {
             effects: None,
+            windows: None,
             sessions: Mutex::default(),
         }
     }
 
     /// Reads the enabled mod's data from the profile's `modules\ninja-skill-effects`.
     pub fn load(root: &Path, modules: &[crate::profile::Module]) -> Result<Self> {
-        let enabled = modules
-            .iter()
-            .any(|module| module.id == ID && module.enabled);
-        if !enabled {
-            return Ok(Self::disabled());
+        let on = |id| modules.iter().any(|module| module.id == id && module.enabled);
+        let windows = on(crate::tcc::ID).then(|| root.to_owned());
+        if !on(ID) {
+            return Ok(Self { windows, ..Self::disabled() });
         }
         let module = root.join("modules").join(ID);
         let spec: Spec = serde_json::from_slice(
@@ -597,6 +624,7 @@ impl Packages {
         );
         Ok(Self {
             effects: Some(Effects { module, spec }),
+            windows,
             sessions: Mutex::default(),
         })
     }
@@ -616,7 +644,7 @@ impl Packages {
                 let _ = writeln!(file, "{stamp} {text}");
             }
         }
-        lines.push(Line { error, text });
+        lines.push(Line { from: ID, error, text });
     }
 
     /// A newly started game connected; runs before the interface is told to install packages.
@@ -637,6 +665,14 @@ impl Packages {
                 let _ = fs::remove_dir_all(&folder);
             }
         }
+        if let (Some(root), Some(cooked)) = (&self.windows, cooked.as_ref().filter(|_| metadata["arch"] == "x64")) {
+            for (name, bytes) in crate::tcc::files::wanted(root) {
+                match self.install_window(client, cooked, name, bytes) {
+                    Ok(()) => lines.push(Line { from: crate::tcc::ID, error: false, text: format!("Hiding the game's own window ({name}).") }),
+                    Err(error) => lines.push(Line { from: crate::tcc::ID, error: true, text: format!("Could not hide the game's own window ({name}): {error:#}") }),
+                }
+            }
+        }
         let Some(effects) = &self.effects else {
             return lines;
         };
@@ -652,6 +688,16 @@ impl Packages {
             }
         }
         lines
+    }
+
+    fn install_window(&self, client: u64, cooked: &Path, name: &str, bytes: &[u8]) -> Result<()> {
+        let (folder, target) = (session_folder(cooked), session_folder(cooked).join(format!("{name}.gpk")));
+        if !target.exists() {
+            fs::create_dir_all(&folder)?;
+            fs::write(&target, bytes)?;
+        }
+        self.sessions.lock().unwrap().installed.insert(client, cooked.to_owned());
+        Ok(())
     }
 
     fn stage(
@@ -1100,6 +1146,22 @@ mod tests {
         assert!(restore_game_maps(cooked, SESSION_FOLDER).unwrap());
         assert_eq!(fs::read(session.join("pm")).unwrap(), game_pm);
         assert_eq!(fs::read(session.join("cpm")).unwrap(), game_cpm);
+    }
+
+    #[test]
+    fn tcc_windows_keep_their_place_in_the_session_maps() {
+        let session = tempfile::tempdir().unwrap();
+        let game_cpm = encode("Big?S1UI_Chat2.Chat2,k1,0,10|S1UI_CardComposeWindow.X,k2,10,20|!");
+        let game_pm = encode("S1UI_Chat2.Chat2,k1|S1UI_CardComposeWindow.X,k2|S1UI_Shop.Shop,k3|");
+        let own = "_RustTB\\S1UI_Chat2?S1UI_Chat2.Chat2,S1UI_Chat2.Chat2,0,99|";
+        let written = encode(&format!("{}{own}!_RustTB\\{ANCHOR}?{ANCHOR}.X,{ANCHOR}.X,0,5|!", decode(&game_cpm)));
+        // Without TCC's file nothing changes.
+        assert_eq!(with_windows(session.path(), &game_cpm, &game_pm, &written).unwrap(), (game_cpm.clone(), game_pm.clone()));
+        fs::write(session.path().join("S1UI_Chat2.gpk"), b"x").unwrap();
+        let (cpm, pm) = with_windows(session.path(), &game_cpm, &game_pm, &written).unwrap();
+        assert_eq!(decode(&pm), "S1UI_Chat2.Chat2,S1UI_Chat2.Chat2|S1UI_CardComposeWindow.X,k2|S1UI_Shop.Shop,k3|");
+        assert_eq!(decode(&cpm), format!("{}{own}!", decode(&game_cpm)), "the anchor stays out");
+        assert!(with_windows(session.path(), &game_cpm, &game_pm, &game_cpm).is_err(), "the interface skipped it");
     }
 
     #[test]
@@ -1624,7 +1686,7 @@ mod tests {
         // A second game from the same client shares the package; other colors must wait.
         fs::write(module.join("config.json"), r##"{"skills":{"Skyfall":"#00FF00"}}"##).unwrap();
         let lines = packages.launch(8, &metadata);
-        assert_eq!(lines.last().unwrap(), &Line { error: true, text: "Install error: Close all TERA clients before switching colors.".into() });
+        assert_eq!(lines.last().unwrap(), &Line { from: ID, error: true, text: "Install error: Close all TERA clients before switching colors.".into() });
         assert_eq!(fs::read(module.join("data/selected.gpk")).unwrap(), expected);
         fs::write(module.join("config.json"), COLORS).unwrap();
         let lines = packages.launch(9, &metadata);
@@ -1708,7 +1770,7 @@ mod tests {
             }
             let lines = packages.packages_ready(client, &data, released);
             assert!(lines.len() == 2 && lines[0].error && lines[0].text.starts_with(error), "{lines:?}");
-            assert_eq!(lines[1], Line { error: false, text: "Session maps set back to the game's own; effects stay unchanged.".into() });
+            assert_eq!(lines[1], Line { from: ID, error: false, text: "Session maps set back to the game's own; effects stay unchanged.".into() });
             assert_eq!(fs::read(folder.join("cpm")).unwrap(), cpm);
             assert_eq!(fs::read(folder.join("pm")).unwrap(), pm);
             packages.disconnected(client);
@@ -1732,7 +1794,7 @@ mod tests {
         let packages = Packages::load(&root, &profile).unwrap();
         let data = root.join("modules").join(ID).join("data");
         let lines = packages.launch(1, &json!({"arch":"ia32","path":metadata["path"]}));
-        assert_eq!(lines.last().unwrap(), &Line { error: true, text: "Skipped: this mod is built for the TERA Asura x64 client.".into() });
+        assert_eq!(lines.last().unwrap(), &Line { from: ID, error: true, text: "Skipped: this mod is built for the TERA Asura x64 client.".into() });
         fs::write(relative(&cooked, &spec.client.file), b"patched").unwrap();
         let lines = packages.launch(2, &metadata);
         assert!(lines.last().unwrap().error);
@@ -1747,16 +1809,16 @@ mod tests {
             fs::write(relative(&cooked, &spec.client.file), bytes).unwrap();
             fs::write(data.join("NinjaSkillColors.gpk"), b"broken").unwrap();
             let lines = packages.launch(3, &metadata);
-            assert_eq!(lines.last().unwrap(), &Line { error: true, text: "Install error: Palette and base package do not match.".into() });
+            assert_eq!(lines.last().unwrap(), &Line { from: ID, error: true, text: "Install error: Palette and base package do not match.".into() });
             fs::copy(reference17.join("data/NinjaSkillColors.gpk"), data.join("NinjaSkillColors.gpk")).unwrap();
             fs::write(root.join("modules").join(ID).join("config.json"), r##"{"skills":{"Hit Effect":"#FF0000"}}"##).unwrap();
             fs::write(data.join("extra.bin"), b"broken").unwrap();
             let lines = packages.launch(4, &metadata);
-            assert_eq!(lines.last().unwrap(), &Line { error: true, text: "Install error: Damaged extra.bin".into() });
+            assert_eq!(lines.last().unwrap(), &Line { from: ID, error: true, text: "Install error: Damaged extra.bin".into() });
             fs::write(root.join("modules").join(ID).join("config.json"), COLORS).unwrap();
             fs::remove_file(data.join("S1UI_CardComposeWindow.gpk")).unwrap();
             let lines = packages.launch(5, &metadata);
-            assert_eq!(lines.last().unwrap(), &Line { error: true, text: "Install error: data/S1UI_CardComposeWindow.gpk is missing or damaged (it comes from Instant Everything's client folder).".into() });
+            assert_eq!(lines.last().unwrap(), &Line { from: ID, error: true, text: "Install error: data/S1UI_CardComposeWindow.gpk is missing or damaged (it comes from Instant Everything's client folder).".into() });
             assert!(!cooked.join(SESSION_FOLDER).join("NinjaSkillColors.gpk").exists());
         }
     }

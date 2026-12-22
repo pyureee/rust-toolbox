@@ -84,6 +84,9 @@ impl AssetSource for LauncherAssets {
         if let Some((_, bytes)) = ASSETS.iter().find(|(name, _)| *name == path) {
             return Ok(Some(Cow::Borrowed(*bytes)));
         }
+        if path.starts_with("tcc/") {
+            return Ok(toolbox_tcc_gui::assets::load(path));
+        }
         #[cfg(feature = "shinra-preview")]
         return self.meter.load(path);
         #[cfg(not(feature = "shinra-preview"))]

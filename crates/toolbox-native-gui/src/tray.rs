@@ -26,13 +26,19 @@ const WM_TRAYICON: u32 = WM_APP + 42;
 const CMD_RESTORE: usize = 1001;
 const CMD_TOGGLE_VISIBILITY: usize = 1002;
 const CMD_QUIT: usize = 1003;
+const CMD_TCC_DASHBOARD: usize = 1004;
+const CMD_TCC_SETTINGS: usize = 1005;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayAction {
     ToggleVisibility,
     Restore,
+    TccDashboard,
+    TccSettings,
     Quit,
 }
+/// Whether the menu offers TCC's windows, as TCC's own icon did.
+pub static TCC_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 static TRAY_TX: OnceLock<Mutex<Option<Sender<TrayAction>>>> = OnceLock::new();
 
@@ -147,6 +153,10 @@ unsafe extern "system" fn tray_wnd_proc(
                 let quit_str = to_wide("Quit TERA Toolbox");
                 AppendMenuW(menu, MF_STRING, CMD_RESTORE, restore_str.as_ptr());
                 AppendMenuW(menu, MF_STRING, CMD_TOGGLE_VISIBILITY, toggle_str.as_ptr());
+                if TCC_ON.load(std::sync::atomic::Ordering::Relaxed) {
+                    AppendMenuW(menu, MF_STRING, CMD_TCC_DASHBOARD, to_wide("TCC Dashboard").as_ptr());
+                    AppendMenuW(menu, MF_STRING, CMD_TCC_SETTINGS, to_wide("TCC Settings").as_ptr());
+                }
                 AppendMenuW(menu, MF_STRING, CMD_QUIT, quit_str.as_ptr());
 
                 let mut pt: POINT = zeroed();
@@ -167,6 +177,8 @@ unsafe extern "system" fn tray_wnd_proc(
                 match cmd as usize {
                     CMD_RESTORE => send_tray_action(TrayAction::Restore),
                     CMD_TOGGLE_VISIBILITY => send_tray_action(TrayAction::ToggleVisibility),
+                    CMD_TCC_DASHBOARD => send_tray_action(TrayAction::TccDashboard),
+                    CMD_TCC_SETTINGS => send_tray_action(TrayAction::TccSettings),
                     CMD_QUIT => send_tray_action(TrayAction::Quit),
                     _ => {}
                 }

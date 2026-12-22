@@ -60,6 +60,7 @@ review and removal on request):
 | `auto-vanguard` | seraphinush / baldera-mods | Unspecified |
 | `auto-wine`, `emulator-swapper` | Rust Toolbox contributor | MIT |
 | `true-everful-nostrum` | Caali | GPL-3.0 (file included) |
+| `tcc` | Foglio | MIT (file included), with parts of Nostrum (MIT) and the Noto Sans and Inconsolata fonts (OFL) |
 | `battle-notify` | Caali / wuaw | Unspecified |
 | `broker-watcher` | eemj / CEM | Unspecified |
 | `bugfix` | Caali / Pinkie Pie | Unspecified |

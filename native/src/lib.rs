@@ -65,6 +65,7 @@ mod snapshot_value;
 mod compact_attributes;
 #[cfg(feature = "shinra-preview")]
 pub mod shinra;
+pub mod tcc;
 #[cfg(feature = "shinra-preview")]
 pub mod shinra_files;
 pub mod tcp_stats;

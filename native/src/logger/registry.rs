@@ -81,6 +81,7 @@ pub struct View {
 pub struct Registry {
     #[cfg(feature = "shinra-preview")]
     pub meter: Arc<crate::shinra::Registry>,
+    pub tcc: Arc<crate::tcc::Host>,
     next: AtomicU64,
     session_count: AtomicUsize,
     generation: Arc<AtomicU64>,
@@ -93,6 +94,9 @@ pub struct Lease {
     endpoint: Arc<Endpoint>,
 }
 impl Registry {
+    pub fn with_tcc(tcc: Arc<crate::tcc::Host>) -> Self {
+        Self { tcc, ..Self::default() }
+    }
     pub fn attach(
         self: &Arc<Self>,
         root: &Path,

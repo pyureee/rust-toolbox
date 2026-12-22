@@ -23,6 +23,14 @@ pub struct Module {
     #[serde(default)]
     pub reloadable: bool,
 }
+impl Module {
+    /// Whether this build can run the mod, so that it can be on.
+    pub fn is_ported(&self) -> bool {
+        (self.implementation == "native-fixture"
+            || cfg!(feature = "shinra-preview") && self.id == "shinra-meter-asura" && self.implementation == "native-preview")
+            && crate::ports::implemented(&self.id)
+    }
+}
 
 fn camera_path() -> PathBuf {
     PathBuf::from("camera-control.json")
@@ -78,14 +86,7 @@ impl Profile {
         let pending: Vec<_> = self
             .modules
             .iter()
-            .filter(|module| {
-                module.enabled
-                    && ((module.implementation != "native-fixture"
-                        && !(cfg!(feature = "shinra-preview")
-                            && module.id == "shinra-meter-asura"
-                            && module.implementation == "native-preview"))
-                        || !crate::ports::implemented(&module.id))
-            })
+            .filter(|module| module.enabled && !module.is_ported())
             .map(|module| module.id.as_str())
             .collect();
         ensure!(

@@ -4366,6 +4366,22 @@ fn a_swapped_in_emulator_works_like_one_that_was_on_from_the_start() {
 }
 
 #[test]
+fn the_emulator_swapper_works_when_both_emulators_are_off() {
+    // As after a new installation, where only the swapper was turned on.
+    let picks = json!({"enabled":true,"classes":{"warrior":NGSP}});
+    let Some(games) = EmulatorGames::new("", Some(picks)) else { return };
+    let mut game = games.open(&EMULATORS);
+    assert!(EmulatorGames::on(&game).is_empty());
+    for (class, emulator) in [(0, NGSP), (1, PING_REMOVER), (0, NGSP)] {
+        games.login(&mut game, class);
+        assert_eq!(EmulatorGames::on(&game), [emulator]);
+        assert_eq!(games.saved(emulator)["enabled"], true);
+        assert!(class != 0 || !games.cast(&mut game, 10100).is_empty(), "{emulator} plays the skill before the server answers");
+        games.lobby(&mut game);
+    }
+}
+
+#[test]
 fn the_emulator_follows_the_class_of_each_login() {
     let picks = json!({"enabled":true,"classes":{"warrior":NGSP,"lancer":PING_REMOVER}});
     let Some(games) = EmulatorGames::new(PING_REMOVER, Some(picks)) else { return };

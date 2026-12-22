@@ -33,6 +33,7 @@ pub fn implemented(id: &str) -> bool {
             | "achievement-tracker"
             | "party-deaths-notifier"
             | "emulator-swapper"
+            | "tcc"
             | "tera-swear-words"
             | "tera-game-state"
             | "anti-bodyblock"

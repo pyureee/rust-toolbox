@@ -308,6 +308,7 @@ impl Settings {
             "achievement-tracker" => (Some(1.0), crate::achievements::defaults()),
             "party-deaths-notifier" => (Some(1.0), crate::party_deaths::defaults()),
             crate::emulator_swapper::ID => (None, crate::emulator_swapper::defaults()),
+            crate::tcc::ID => (None, serde_json::from_str(crate::tcc::SETTINGS)?),
             "broker-watcher" => (None, crate::broker_watcher::defaults()),
             _ => anyhow::bail!("No native settings schema for {id}"),
         };

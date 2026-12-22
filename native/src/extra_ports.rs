@@ -114,6 +114,9 @@ pub(crate) fn install(
     if id == crate::emulator_swapper::ID {
         return crate::emulator_swapper::install(root, runtime, owner, dispatch, chat, services);
     }
+    if id == crate::tcc::ID {
+        return crate::tcc::install(root, runtime, owner, dispatch, chat, services);
+    }
     if id == "auto-wine" {
         return crate::auto_wine::install(root, runtime, owner, dispatch, chat, _clock, services);
     }

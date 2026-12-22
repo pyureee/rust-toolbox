@@ -42,6 +42,7 @@ const IDS: &[&str] = &[
     "achievement-tracker",
     "party-deaths-notifier",
     "emulator-swapper",
+    "tcc",
     "tera-guide",
     "translate-chat",
 ];
@@ -94,6 +95,9 @@ fn load(file: &Path, id: &str) -> std::io::Result<Vec<u8>> {
         }
         Err(e) if id == crate::emulator_swapper::ID && e.kind() == std::io::ErrorKind::NotFound => {
             Ok(crate::emulator_swapper::SETTINGS.into())
+        }
+        Err(e) if id == crate::tcc::ID && e.kind() == std::io::ErrorKind::NotFound => {
+            Ok(crate::tcc::SETTINGS.into())
         }
         Err(e) if id == crate::achievements::ID && e.kind() == std::io::ErrorKind::NotFound => {
             Ok(serde_json::to_vec(&crate::achievements::settings_file())?)
@@ -184,6 +188,60 @@ pub(super) fn commit(
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A new installation, as the release puts it together.
+    fn fresh_install(root: &Path) {
+        fn copy(from: &Path, to: &Path) {
+            std::fs::create_dir_all(to).unwrap();
+            for entry in std::fs::read_dir(from).unwrap().flatten() {
+                let (from, target) = (entry.path(), to.join(entry.file_name()));
+                // Only settings matter here, not the data that the mods read.
+                if from.is_dir() { copy(&from, &target) } else if from.extension().is_some_and(|kind| kind == "json") { std::fs::copy(from, target).unwrap(); }
+            }
+        }
+        let release = Path::new(env!("CARGO_MANIFEST_DIR")).join("../release");
+        copy(&release.join("defaults"), root);
+        copy(&release.join("modules"), &root.join("modules"));
+    }
+    #[test]
+    fn a_fresh_install_starts_with_every_mod_off_and_each_can_be_turned_on() {
+        use crate::{frontend::Controller, profile::Profile};
+        const CORE: [&str; 2] = ["command", "tera-game-state"];
+        let temp = tempfile::tempdir().unwrap();
+        fresh_install(temp.path());
+        let root = temp.path();
+        let mut ui = Controller::open(root).unwrap();
+        ui.add_new_mods().unwrap();
+        let fresh = Profile::load(root).unwrap();
+        fresh.ensure_startable().unwrap();
+        assert!(!fresh.camera_enabled);
+        assert_eq!(fresh.modules.iter().filter(|m| m.enabled).map(|m| m.id.as_str()).collect::<Vec<_>>(), CORE);
+        assert_eq!(ui.read_dynamic_day().unwrap()["enabled"], false);
+        for module in &fresh.modules {
+            let id = module.id.as_str();
+            if CORE.contains(&id) || id == "shinra-meter-asura" && !cfg!(feature = "shinra-preview") { continue; }
+            let temp = tempfile::tempdir().unwrap();
+            fresh_install(temp.path());
+            let root = temp.path();
+            let mut ui = Controller::open(root).unwrap();
+            ui.set_module_enabled(id, true).unwrap_or_else(|error| panic!("{id}: {error:#}"));
+            let now = Profile::load(root).unwrap();
+            now.ensure_startable().unwrap();
+            // It is on, with what it needs, and nothing else.
+            let mut needed = vec![id.to_owned()];
+            let mut at = 0;
+            while at < needed.len() {
+                let more = fresh.modules.iter().find(|m| m.id == needed[at]).unwrap().dependencies.clone();
+                needed.extend(more.into_iter().filter(|need| !needed.contains(need)).collect::<Vec<_>>());
+                at += 1;
+            }
+            for m in &now.modules {
+                assert_eq!(m.enabled, CORE.contains(&m.id.as_str()) || needed.contains(&m.id), "{} after turning on {id}", m.id);
+            }
+            let flag = read(&root.join("modules")).get(id).copied();
+            assert!(flag.is_none_or(|flag| flag.effective(true)), "{id} still shows as off");
+            ui.set_module_enabled(id, false).unwrap_or_else(|error| panic!("{id} off: {error:#}"));
+        }
+    }
     #[test]
     fn packaged_switches_round_trip() {
         use crate::{frontend::Controller, profile::Profile};
@@ -223,6 +281,7 @@ mod tests {
             std::fs::write(root.join("profile.json"), &original).unwrap();
             let mut ui = Controller::open(root).unwrap();
             if id == "ngsp_100" {
+                ui.set_module_enabled("ping-remover-legacy", true).unwrap();
                 assert!(ui.set_module_enabled(id, true).is_err());
                 ui.set_module_enabled("ping-remover-legacy", false).unwrap();
             }

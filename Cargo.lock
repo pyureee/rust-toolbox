@@ -5671,7 +5671,7 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "toolbox-core"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5720,6 +5720,7 @@ dependencies = [
  "tokio",
  "toolbox-core",
  "toolbox-meter",
+ "toolbox-tcc",
  "windows 0.62.2",
  "windows-sys 0.61.2",
  "zip",
@@ -5727,7 +5728,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-native-gui"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -5738,8 +5739,42 @@ dependencies = [
  "serde",
  "serde_json",
  "toolbox-native",
+ "toolbox-tcc",
+ "toolbox-tcc-gui",
  "unicode-segmentation",
  "windows 0.62.2",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "toolbox-tcc"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "roxmltree 0.21.2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "toolbox-core",
+]
+
+[[package]]
+name = "toolbox-tcc-gui"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "futures",
+ "gpui",
+ "gpui_platform",
+ "raw-window-handle",
+ "serde_json",
+ "smallvec",
+ "toolbox-core",
+ "toolbox-tcc",
+ "unicode-segmentation",
  "windows-sys 0.59.0",
 ]
 

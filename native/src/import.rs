@@ -205,6 +205,30 @@ fn details(info: &toolbox_core::ModInfo) -> crate::desktop::ModDetails {
     details
 }
 
+/// The old TCC is a program of its own that the Toolbox only started. Its settings and what it remembers
+/// about the characters come along; the Rust TCC does the rest.
+fn tcc(staging: &Path, info: &toolbox_core::ModInfo, source: &Path) -> Result<(Module, ModuleRecord)> {
+    let shipped: crate::profile::Profile = serde_json::from_str(include_str!("../../release/defaults/profile.json"))?;
+    let mut module = shipped.modules.into_iter().find(|module| module.id == crate::tcc::ID).context("TCC is missing from the release profile")?;
+    module.enabled = !info.disabled;
+    let target = staging.join("modules").join(crate::tcc::ID);
+    let mut files_seen = vec![];
+    for path in files(source)? {
+        let relative = path.strip_prefix(source)?.to_string_lossy().replace('\\', "/");
+        let own = relative == toolbox_tcc::settings::FILE || relative.starts_with("resources/config/") || relative == "resources/data/dungeon-defs.tsv"
+            || relative == "resources/data/monsters/monsters-override.xml";
+        if !own {
+            continue;
+        }
+        let bytes = fs::read(&path)?;
+        write(&target.join(&relative), &bytes)?;
+        files_seen.push(FileRecord { path: relative, sha256: digest(&bytes), bytes: bytes.len() as u64, category: "settings".into(), disposition: "copied-data".into() });
+    }
+    write(&target.join("config.json"), &serde_json::to_vec_pretty(&json!({"enabled": module.enabled}))?)?;
+    let record = ModuleRecord { id: module.id.clone(), source_path: source.to_string_lossy().into_owned(), enabled: module.enabled, files: files_seen };
+    Ok((module, record))
+}
+
 fn module(
     root: &Path,
     staging: &Path,
@@ -225,6 +249,9 @@ fn module(
             .starts_with(root.join("mods").canonicalize()?),
         "Module path escaped source inventory"
     );
+    if info.name.eq_ignore_ascii_case(crate::tcc::ID) {
+        return tcc(staging, info, source);
+    }
     let mut records = vec![];
     let mut executable = BTreeMap::new();
     let mut code_hashes = vec![];
@@ -493,9 +520,9 @@ pub fn install_local_native(
         "Skill Emulator is excluded from this build"
     );
     let staging = tempfile::tempdir_in(root)?;
-    let (entry, _) = module(legacy.path(), staging.path(), &info)?;
+    let (mut entry, _) = module(legacy.path(), staging.path(), &info)?;
     ensure!(
-        entry.implementation == "native-fixture" && crate::ports::implemented(&entry.id),
+        entry.is_ported(),
         "This executable revision has no compiled native Rust port"
     );
     let mut profile = Profile::load(root)?;
@@ -504,8 +531,14 @@ pub fn install_local_native(
         "This module is already installed; remove it first to preserve its backup"
     );
     let id = entry.id.clone();
+    let on = std::mem::take(&mut entry.enabled);
     profile.modules.push(entry);
-    profile.ensure_startable()?;
+    if on {
+        // This also turns on the mods it needs, which are off in a new installation.
+        crate::desktop::toggle(&mut profile, &id)?;
+    } else {
+        profile.ensure_startable()?;
+    }
     let target = root.join("modules").join(&id);
     ensure!(!target.exists(), "Module folder already exists");
     fs::create_dir_all(root.join("modules"))?;
@@ -853,6 +886,36 @@ mod tests {
         assert!(import_profile(&root, &destination, 1, 100, 0).is_err());
     }
     #[test]
+    fn an_old_tcc_becomes_the_rust_one_with_its_settings() {
+        let temp = tempfile::tempdir().unwrap();
+        let old = temp.path().join("TCC");
+        for (file, text) in [
+            ("module.json", r#"{"name":"TCC","author":"Foglio","options":{"cliName":"TCC"}}"#), ("index.js", "exports.x = 1"), ("TCC.exe", "MZ"),
+            ("tcc-settings.json", r#"{"FlightGaugeWindowSettings":{"Enabled":false}}"#), ("resources/config/skills/warrior-skills.json", "{}"),
+            ("resources/data/items/items-EU-EN.tsv", "1\ta"), ("client/gpk/x64/S1UI_Chat2.gpk", "x"),
+        ] {
+            write(&old.join(file), text.as_bytes()).unwrap();
+        }
+        let root = temp.path().join("profile");
+        crate::profile::init_demo(&root).unwrap();
+        let mut profile = crate::profile::Profile::load(&root).unwrap();
+        let shipped: crate::profile::Profile = serde_json::from_str(include_str!("../../release/defaults/profile.json")).unwrap();
+        profile.modules = shipped.modules.into_iter().filter(|module| module.id == "tera-game-state").collect();
+        profile.modules[0].dependencies.clear();
+        fs::write(root.join("profile.json"), serde_json::to_vec(&profile).unwrap()).unwrap();
+        let (id, details) = install_local_native(&root, &old).unwrap();
+        assert_eq!((id.as_str(), details.name.as_str()), ("tcc", "TCC"));
+        let new = root.join("modules/tcc");
+        assert_eq!(fs::read_to_string(new.join("tcc-settings.json")).unwrap(), fs::read_to_string(old.join("tcc-settings.json")).unwrap());
+        assert!(new.join("resources/config/skills/warrior-skills.json").is_file());
+        for left in ["TCC.exe", "index.js", "resources/data/items/items-EU-EN.tsv", "client"] {
+            assert!(!new.join(left).exists(), "{left}");
+        }
+        let profile = crate::profile::Profile::load(&root).unwrap();
+        assert_eq!(profile.modules.iter().find(|module| module.id == "tcc").unwrap().implementation, "native-fixture");
+    }
+
+    #[test]
     fn failed_import_preserves_source_and_does_not_publish_or_create_source_subdirectories() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("source");
@@ -894,6 +957,27 @@ mod tests {
         // The switch in My Mods works even if the file is lost.
         fs::remove_file(modules.join("achievement-tracker/config.json")).unwrap();
         assert_eq!(crate::frontend::saved_features::setting(&modules, "achievement-tracker"), Some(true));
+    }
+    #[test]
+    fn an_added_mod_turns_on_what_it_needs() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("native");
+        crate::profile::init_demo(&root).unwrap();
+        let mut profile = Profile::load(&root).unwrap();
+        let shipped: Profile = serde_json::from_str(include_str!("../../release/defaults/profile.json")).unwrap();
+        profile.modules = shipped.modules.into_iter().filter(|module| module.id != crate::tcc::ID).collect();
+        // As if everything was off, even what cannot be turned off by hand.
+        profile.modules.iter_mut().for_each(|module| module.enabled = false);
+        crate::desktop::write_json(&root.join("profile.json"), &profile).unwrap();
+        let old = temp.path().join("TCC");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("module.json"), r#"{"name":"tcc","author":"Foglio","options":{}}"#).unwrap();
+        fs::write(old.join("index.js"), "tcc").unwrap();
+        let (id, _) = install_local_native(&root, &old).unwrap();
+        let now = Profile::load(&root).unwrap();
+        now.ensure_startable().unwrap();
+        let on = now.modules.iter().filter(|module| module.enabled).map(|module| module.id.as_str()).collect::<Vec<_>>();
+        assert_eq!(on, ["tera-game-state", id.as_str()]);
     }
     #[test]
     fn original_lotus_cycle_download_installs_as_native_port_requiring_game_state() {

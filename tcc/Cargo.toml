@@ -1,0 +1,19 @@
+[package]
+name = "toolbox-tcc"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT"
+description = "TERA Custom Cooldowns, rewritten in Rust (game state and rules, no windows)"
+
+[dependencies]
+anyhow = "1.0"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+roxmltree = "0.21"
+sha2 = "0.10"
+toolbox-core = { path = "../crates/toolbox-core" }
+
+[dev-dependencies]
+tempfile = "3"
