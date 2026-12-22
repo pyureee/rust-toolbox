@@ -11,11 +11,11 @@ use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
 };
-use toolbox_core::{Dispatch, FieldValue, HookOptions, ParsedHookOutcome, RawHookOutcome};
+use toolbox_core::{Dispatch, FieldValue, HookOptions, Name, ParsedHookOutcome, RawHookOutcome};
 struct State {
     hooks: Vec<u64>,
     enabled: bool,
-    box_event: Option<BTreeMap<String, FieldValue>>,
+    box_event: Option<BTreeMap<Name, FieldValue>>,
     gacha: bool,
     contract: Value,
     looting: bool,

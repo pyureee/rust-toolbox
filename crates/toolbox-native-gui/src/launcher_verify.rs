@@ -542,3 +542,159 @@ fn automatic_offers_and_manual_updates_stay_separate() -> anyhow::Result<()> {
     std::fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[cfg(test)]
+mod news_tests {
+    use super::*;
+
+    struct Fixture {
+        root: std::path::PathBuf,
+        view: Entity<Launcher>,
+        app: gpui::TestAppContext,
+    }
+    impl Fixture {
+        fn open(name: &str) -> Self {
+            let root = std::env::temp_dir().join(format!("toolbox-{name}-{}", std::process::id()));
+            toolbox_native::profile::init_demo(&root).unwrap();
+            let controller = Controller::open(&root).unwrap();
+            let app = gpui::TestAppContext::single();
+            let view = app.update(|cx| cx.new(|cx| Launcher::new(controller, true, cx)));
+            let page = Self { root, view, app };
+            page.pass(1000); // The launcher's own first lines.
+            page
+        }
+        fn read<T>(&self, read: impl FnOnce(&Launcher) -> T) -> T {
+            self.app.read(|cx| read(self.view.read(cx)))
+        }
+        fn update<T>(&self, update: impl FnOnce(&mut Launcher, &mut Context<Launcher>) -> T) -> T {
+            self.app.update(|cx| self.view.update(cx, update))
+        }
+        fn last_line(&self) -> String {
+            self.read(|view| view.state.logs.last().map(|line| line.message.clone()).unwrap_or_default())
+        }
+        fn note(&self, text: &str) {
+            self.read(|view| view.controller.clone()).lock().unwrap().note("INFO", text);
+            self.app.run_until_parked();
+        }
+        fn pass(&self, ms: u64) {
+            self.app.executor().advance_clock(Duration::from_millis(ms));
+            self.app.run_until_parked();
+        }
+        fn close(self) {
+            self.update(|view, _| view.controller.lock().unwrap().stop()).unwrap();
+            let Self { root, view, app } = self;
+            drop(view);
+            drop(app);
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn log_lines_and_settings_pages_reach_the_window_without_waiting() {
+        let page = Fixture::open("news-ui");
+        page.note("first");
+        assert_eq!(page.last_line(), "first", "No time has passed");
+        page.note("second");
+        assert_ne!(page.last_line(), "second", "A burst is collected");
+        page.pass(30);
+        assert_eq!(page.last_line(), "second");
+
+        page.update(|view, _| view.controller.lock().unwrap().start()).unwrap();
+        page.pass(1000);
+        assert!(page.read(|view| view.state.engine.is_some()));
+        assert!(page.read(|view| view.tab == Tab::Logs));
+        page.update(|view, _| view.controller.lock().unwrap().ask_for_mod_settings("dynamic-day"));
+        page.app.run_until_parked();
+        assert!(page.read(|view| view.tab == Tab::ModSettings), "The page opens at once");
+        page.close();
+    }
+
+    #[test]
+    fn a_window_in_the_tray_only_looks_once_a_second() {
+        let page = Fixture::open("tray-ui");
+        page.update(|view, _| {
+            view.hidden = true;
+            view.hidden_flag.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
+        page.pass(250);
+        page.note("hidden");
+        page.pass(990);
+        assert_ne!(page.last_line(), "hidden");
+        page.pass(10);
+        assert_eq!(page.last_line(), "hidden");
+        page.note("still hidden");
+        // A chat command still opens its page at once.
+        page.update(|view, _| view.controller.lock().unwrap().start()).unwrap();
+        page.update(|view, _| view.controller.lock().unwrap().ask_for_mod_settings("dynamic-day"));
+        page.app.run_until_parked();
+        assert!(page.read(|view| view.tab == Tab::ModSettings));
+        page.close();
+    }
+
+    #[test]
+    fn my_mods_shows_a_switch_changed_elsewhere_as_soon_as_it_opens() {
+        let page = Fixture::open("mods-ui");
+        let flag = |page: &Fixture| page.read(|view| view.saved_features.get("afker").copied());
+        let before = flag(&page);
+        let dir = page.root.join("modules/afker");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.json"), br#"{"enabled":true}"#).unwrap();
+        page.pass(5000);
+        assert!(flag(&page) == before, "Nothing is read while the tab is closed");
+        page.update(|view, cx| {
+            view.tab = Tab::Mods;
+            view.mods_bell.ring();
+            cx.notify();
+        });
+        page.app.run_until_parked();
+        assert!(flag(&page) == Some(saved_features::Flag::On));
+        page.close();
+    }
+
+    /// Closed cards that cannot be seen are not built, so they must all be as tall as each other.
+    #[test]
+    fn my_mods_cards_open_and_close_the_same_when_only_the_visible_ones_are_built() -> anyhow::Result<()> {
+        let root = std::env::temp_dir().join(format!("toolbox-mod-cards-{}", std::process::id()));
+        let packaged = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../release");
+        std::fs::create_dir(&root)?;
+        for name in ["profile.json", "camera-control.json", "module-catalog.json", "desktop-ui.json"] {
+            std::fs::copy(packaged.join("defaults").join(name), root.join(name))?;
+        }
+        std::fs::create_dir(root.join("modules"))?;
+        let controller = Controller::open(&root)?;
+        let app = gpui::TestAppContext::single();
+        let window = app.update(|cx| {
+            let bounds = gpui::Bounds { origin: gpui::point(px(0.), px(0.)), size: gpui::size(px(1295.), px(708.)) };
+            let options = gpui::WindowOptions {
+                window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
+                ..Default::default()
+            };
+            cx.open_window(options, |_, cx| cx.new(|cx| Launcher::new(controller, true, cx)))
+        })?;
+        let mut view = gpui::VisualTestContext::from_window(window.into(), &app);
+        // Changes something and returns how many lines of cards the next frame builds.
+        let look = |view: &mut gpui::VisualTestContext, act: &dyn Fn(&mut Launcher)| {
+            let rows = window.update(&mut view.cx, |view, _, _| view.mod_rows.clone()).unwrap();
+            rows.take_built();
+            window.update(&mut view.cx, |view, _, cx| { act(view); cx.notify(); }).unwrap();
+            rows.take_built()
+        };
+        look(&mut view, &|view| view.tab = Tab::Mods);
+        let built = look(&mut view, &|_| ());
+        let heights = window.update(&mut view.cx, |view, _, _| view.mod_rows.heights()).unwrap();
+        assert!(heights.len() > 15 && heights.iter().all(|height| *height == px(44.)), "{heights:?}");
+        assert!((4..heights.len() - 4).contains(&built), "{built} of {}", heights.len());
+        // An open card is always laid out, also below the fold.
+        let last = window.update(&mut view.cx, |view, _, _| view.filtered().last().unwrap().id.clone()).unwrap();
+        assert_eq!(look(&mut view, &|view| view.expanded_mod = Some(last.clone())), built + 1);
+        assert_eq!(look(&mut view, &|view| view.expanded_mod = None), built);
+        // A card built this way takes clicks.
+        view.simulate_click(gpui::point(px(250.), px(320.)), gpui::Modifiers::default());
+        let first = window.update(&mut view.cx, |view, _, _| (view.expanded_mod.clone(), view.filtered()[0].id.clone())).unwrap();
+        assert_eq!(first.0, Some(first.1));
+        drop(view);
+        drop(app);
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+}

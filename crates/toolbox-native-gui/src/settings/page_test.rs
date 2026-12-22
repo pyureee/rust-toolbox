@@ -29,7 +29,9 @@ impl Page {
         height: f32,
         prepare: impl FnOnce(&Path) -> anyhow::Result<()>,
     ) -> anyhow::Result<Self> {
-        let root = std::env::temp_dir().join(format!("toolbox-{id}-page-{}", std::process::id()));
+        static OPENED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let nth = OPENED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("toolbox-{id}-page-{}-{nth}", std::process::id()));
         let defaults = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../release/defaults");
         let module = root.join("modules").join(id);
         fs::create_dir(&root)?;
@@ -74,11 +76,32 @@ impl Page {
     pub(super) fn shows(&mut self, key: &str) -> bool {
         self.bounds(key).is_some()
     }
-    fn bounds(&mut self, key: &str) -> Option<gpui::Bounds<gpui::Pixels>> {
+    /// Where these are in one drawing of the page.
+    pub(super) fn all_bounds<'a>(&mut self, keys: impl IntoIterator<Item = &'a str>) -> Vec<Option<gpui::Bounds<gpui::Pixels>>> {
+        self.view.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+        keys.into_iter().map(|key| self.view.debug_bounds(Box::leak(key.to_owned().into_boxed_str()))).collect()
+    }
+    pub(super) fn bounds(&mut self, key: &str) -> Option<gpui::Bounds<gpui::Pixels>> {
         self.view.update(|window, cx| {
             let _ = window.draw(cx);
         });
         self.view.debug_bounds(Box::leak(key.to_owned().into_boxed_str()))
+    }
+    pub(super) fn resize(&mut self, width: f32, height: f32, scale: f32) {
+        self.view.simulate_scale_factor_change(scale);
+        self.view.simulate_resize(gpui::size(px(width), px(height)));
+    }
+    /// Scrolls the page and returns how far it could go.
+    pub(super) fn scroll_to(&mut self, y: f32) -> f32 {
+        self.window
+            .update(&mut self.view.cx, |view, _, cx| {
+                view.scroll.set_offset(gpui::point(px(0.), px(-y)));
+                cx.notify();
+                view.scroll.max_offset().y.into()
+            })
+            .unwrap()
     }
     pub(super) fn click(&mut self, key: &str) {
         let bounds = self.bounds(key).unwrap_or_else(|| panic!("{key} is not on the page"));

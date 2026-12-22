@@ -442,20 +442,18 @@ impl CameraSession {
         if !self.enabled || self.connection.state != 2 {
             return Ok(());
         }
+        let due = |deadlines: &VecDeque<Instant>| deadlines.front().is_some_and(|at| *at <= now);
+        // Asked after every packet, and nearly always there is nothing to do.
+        if self.store.generation() == self.generation && !due(&self.loading.lock().unwrap().deadlines) {
+            return Ok(());
+        }
         let (generation, settings) = self.store.snapshot();
         if generation != self.generation {
             self.apply(&settings)?;
             self.generation = generation;
         }
         loop {
-            let due = self
-                .loading
-                .lock()
-                .unwrap()
-                .deadlines
-                .front()
-                .is_some_and(|deadline| *deadline <= now);
-            if !due {
+            if !due(&self.loading.lock().unwrap().deadlines) {
                 break;
             }
             self.apply(&settings)?;

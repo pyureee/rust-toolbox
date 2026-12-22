@@ -257,7 +257,7 @@ impl Broker {
         self.deliver(pending, value);
         Ok(true)
     }
-    pub(crate) fn receive_raw(&self, client: u64, result: &RawValue) -> Result<bool> {
+    pub fn receive_raw(&self, client: u64, result: &RawValue) -> Result<bool> {
         #[derive(serde::Deserialize)]
         struct Header<'a> {
             id: Value,

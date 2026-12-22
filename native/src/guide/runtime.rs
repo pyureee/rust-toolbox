@@ -359,7 +359,7 @@ impl Context {
             FieldValue::Object(v) => {
                 let values = v
                     .iter()
-                    .map(|(k, v)| (k.clone(), self.from_field(v)))
+                    .map(|(k, v)| (k.to_string(), self.from_field(v)))
                     .collect();
                 self.object(values)
             }
@@ -369,7 +369,7 @@ impl Context {
     pub fn fields(&mut self, fields: &crate::game_model::Packet) -> V {
         let values = fields
             .iter()
-            .map(|(k, v)| (k.clone(), self.from_field(v)))
+            .map(|(k, v)| (k.to_string(), self.from_field(v)))
             .collect();
         self.object(values)
     }

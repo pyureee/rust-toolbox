@@ -60,6 +60,11 @@ impl TextField {
     fn selection(&self) -> Range<usize> {
         self.anchor.min(self.cursor)..self.anchor.max(self.cursor)
     }
+    /// For the hidden review of the meter settings.
+    #[cfg(all(feature = "ui-verify", feature = "shinra-preview"))]
+    pub fn selected_text(&self) -> &str {
+        &self.text[self.selection()]
+    }
     /// The text index nearest to a window x position, allowing for scrolling.
     fn index_at(&self, x: Pixels) -> usize {
         self.layout

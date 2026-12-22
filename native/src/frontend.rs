@@ -123,6 +123,8 @@ pub struct Controller {
     last_change: Option<String>,
     startup_blocker: Option<String>,
     revision: u64,
+    /// (something changed, a chat command asks for a settings page)
+    news: Option<(crate::transport::Wake, crate::transport::Wake)>,
     #[cfg(feature = "shinra-preview")]
     meter_cache: Mutex<Option<(Arc<crate::shinra::Preferences>, bool)>>,
     #[cfg(feature = "shinra-preview")]
@@ -235,6 +237,7 @@ impl Controller {
             last_change: None,
             startup_blocker,
             revision: 1,
+            news: None,
             #[cfg(feature = "shinra-preview")]
             meter_cache: Mutex::new(None),
             #[cfg(feature = "shinra-preview")]
@@ -279,6 +282,17 @@ impl Controller {
 
     fn touch(&mut self) {
         self.revision = self.revision.wrapping_add(1);
+        self.ring();
+    }
+    /// Tells the window about news at once, so it does not have to keep looking.
+    /// The callbacks run under locks and must not call back into the controller.
+    pub fn on_news(&mut self, changed: crate::transport::Wake, page: crate::transport::Wake) {
+        self.news = Some((changed, page));
+    }
+    fn ring(&self) {
+        if let Some((changed, _)) = &self.news {
+            changed();
+        }
     }
     fn replace_profile(&mut self, profile: Profile) {
         self.view_modules = Arc::from(profile.modules.as_slice());
@@ -498,6 +512,9 @@ impl Controller {
         self.editor.take();
         match Engine::start(&self.root) {
             Ok(engine) => {
+                if let Some((changed, page)) = &self.news {
+                    engine.on_news(changed.clone(), page.clone());
+                }
                 self.engine = Some(engine);
                 self.touch();
                 self.note(
@@ -791,6 +808,8 @@ impl Controller {
         let mut logs = self.logs.lock().unwrap();
         push(&mut logs, level, message.into());
         self.log_version.store(logs.version, Ordering::Release);
+        drop(logs);
+        self.ring();
     }
     pub fn clear_logs(&self) {
         let mut logs = self.logs.lock().unwrap();
@@ -798,6 +817,8 @@ impl Controller {
         logs.published = None;
         logs.version = logs.version.wrapping_add(1);
         self.log_version.store(logs.version, Ordering::Release);
+        drop(logs);
+        self.ring();
     }
     pub fn transparency(&mut self, delta: i16) -> Result<()> {
         let value = (i16::from(self.preferences.transparency) + delta).clamp(0, 100) as u8;
@@ -1069,6 +1090,13 @@ impl Controller {
     }
     pub fn take_mod_settings_request(&self) -> Option<String> {
         self.engine.as_ref()?.settings.take_window_request()
+    }
+    /// What a chat command does to open a settings page. Lets the window be tested without a game.
+    #[doc(hidden)]
+    pub fn ask_for_mod_settings(&self, id: &str) {
+        if let Some(engine) = &self.engine {
+            engine.settings.request_window(id);
+        }
     }
     /// Editors whose edits apply live while Toolbox is running. Ninja Skill Effects builds
     /// its client-side package on game launch, so edits apply on the next TERA launch.
@@ -1390,6 +1418,45 @@ mod tests {
         assert_eq!(json["modules"], json!(profile.modules));
         assert_eq!(json["loggers"], json!([]));
         assert_eq!(json["details"], json!(&*refreshed.details));
+    }
+    #[test]
+    fn news_rings_as_soon_as_the_window_has_something_new_to_show() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("profile");
+        crate::profile::init_demo(&root).unwrap();
+        let mut ui = Controller::open(&root).unwrap();
+        let (changed, page) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
+        let counter = |count: &Arc<AtomicU64>| {
+            let count = count.clone();
+            Arc::new(move || { count.fetch_add(1, Ordering::SeqCst); })
+        };
+        ui.on_news(counter(&changed), counter(&page));
+        let rang = |count: &AtomicU64| count.swap(0, Ordering::SeqCst) > 0;
+        let (_, mut token) = ui.snapshot_with_token();
+        assert!(ui.poll_snapshot(&mut token).is_none() && !rang(&changed), "Looking rings nothing");
+        ui.note("INFO", "line");
+        assert!(rang(&changed) && ui.poll_snapshot(&mut token).is_some());
+        ui.clear_logs();
+        assert!(rang(&changed) && ui.poll_snapshot(&mut token).is_some());
+        ui.set_clean_start(false).unwrap();
+        assert!(rang(&changed) && ui.poll_snapshot(&mut token).is_some());
+        ui.start().unwrap();
+        assert!(rang(&changed) && ui.poll_snapshot(&mut token).is_some());
+        let generation = ui.engine.as_ref().unwrap().snapshot_generation();
+        ui.engine.as_ref().unwrap().say("connected");
+        assert!(rang(&changed) && ui.engine.as_ref().unwrap().snapshot_generation() != generation);
+        assert!(ui.poll_snapshot(&mut token).is_some());
+        assert!(!rang(&page));
+        ui.ask_for_mod_settings("auto-pot");
+        assert!(rang(&page) && !rang(&changed));
+        assert_eq!(ui.take_mod_settings_request().as_deref(), Some("auto-pot"));
+        ui.stop().unwrap();
+        assert!(rang(&changed) && ui.poll_snapshot(&mut token).is_some());
+        ui.start().unwrap();
+        rang(&changed);
+        ui.engine.as_ref().unwrap().say("again");
+        assert!(rang(&changed), "The next engine rings too");
+        ui.stop().unwrap();
     }
     #[test]
     fn launcher_snapshots_share_log_entries_and_keep_their_old_values() {

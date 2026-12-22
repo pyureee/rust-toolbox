@@ -16,7 +16,7 @@ use std::{
     path::Path,
     sync::{Arc, Mutex},
 };
-use toolbox_core::{Dispatch, FieldValue, HookOptions};
+use toolbox_core::{Dispatch, FieldValue, HookOptions, Name};
 /// Every language with its name, as shown on the settings page.
 pub const LANGUAGES: &[(&str, &str)] = &[
     ("af", "Afrikaans"), ("sq", "Albanian"), ("ar", "Arabic"), ("az", "Azerbaijani"),
@@ -42,7 +42,7 @@ fn known(language: &str) -> bool {
 struct Job {
     name: String,
     version: u32,
-    event: BTreeMap<String, FieldValue>,
+    event: BTreeMap<Name, FieldValue>,
     text: String,
     outgoing: bool,
 }
@@ -78,7 +78,7 @@ impl Translator {
         &self,
         name: &str,
         version: u32,
-        event: &BTreeMap<String, FieldValue>,
+        event: &BTreeMap<Name, FieldValue>,
         outgoing: bool,
     ) -> Result<()> {
         let Some(FieldValue::String(message)) = event.get("message") else {

@@ -13,7 +13,7 @@ use std::{
     },
 };
 use toolbox_core::{Dispatch, FieldValue as F, HookFilter, HookOptions, SkillId};
-type Packet = BTreeMap<String, F>;
+type Packet = BTreeMap<toolbox_core::Name, F>;
 #[derive(Clone, Debug)]
 pub struct SkillData {
     pub rear_cancel_time: f64,

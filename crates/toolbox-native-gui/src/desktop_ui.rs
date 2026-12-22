@@ -328,6 +328,7 @@ impl ModIndex {
     }
 }
 
+mod news;
 mod saved_features;
 pub struct Launcher {
     saved_features: saved_features::Flags,
@@ -342,6 +343,7 @@ pub struct Launcher {
     mod_filter: ModFilter,
     mod_index: std::cell::OnceCell<ModIndex>,
     mod_filter_cache: Option<(String, ModFilter, Vec<usize>)>,
+    mod_rows: crate::lazy_row::Rows,
     log_rows_cache: Option<(
         Arc<[Arc<toolbox_native::frontend::UiLog>]>,
         LogLevel,
@@ -359,6 +361,8 @@ pub struct Launcher {
     closing: bool,
     hidden: bool,
     hidden_flag: Arc<std::sync::atomic::AtomicBool>,
+    /// Wakes the loop that keeps My Mods up to date.
+    mods_bell: news::Bell,
     tray: Option<Arc<TrayController>>,
     logger: Entity<logger::Panel>,
     show_logger: bool,
@@ -409,7 +413,16 @@ impl Focusable for Launcher {
     }
 }
 impl Launcher {
-    pub fn new(controller: Controller, verification: bool, cx: &mut Context<Self>) -> Self {
+    pub fn new(mut controller: Controller, verification: bool, cx: &mut Context<Self>) -> Self {
+        let hidden_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (changed, mut news) = news::bell();
+        let (page_bell, page_asked) = news::bell();
+        let in_tray = hidden_flag.clone();
+        controller.on_news(
+            // Nothing is drawn while the window is in the tray, so the timer is enough there.
+            Arc::new(move || if !in_tray.load(std::sync::atomic::Ordering::Relaxed) { changed.ring() }),
+            Arc::new(move || page_bell.ring()),
+        );
         let (state, initial_poll_token) = controller.snapshot_with_token();
         // The meter's own close button doesn't change the engine snapshot.
         #[cfg(feature = "shinra-preview")]
@@ -528,8 +541,21 @@ impl Launcher {
             })
             .detach();
         }
+        // A chat command that asks for a settings page never waits for the loop below.
+        let asked = Arc::downgrade(&controller);
+        cx.spawn(async move |view, cx| {
+            while page_asked.ring().await.is_some() {
+                let Some(controller) = asked.upgrade() else { break };
+                let id = cx.background_executor()
+                    .spawn(async move { controller.lock().unwrap().take_mod_settings_request() })
+                    .await;
+                if view.update(cx, |view, cx| view.open_asked_page(id, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         let poll = controller.clone();
-        let hidden_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let poll_hidden = hidden_flag.clone();
         cx.spawn(async move |view, cx| {
             let mut poll_token = initial_poll_token;
@@ -545,7 +571,9 @@ impl Launcher {
                 } else {
                     Duration::from_millis(250)
                 };
-                cx.background_executor().timer(delay).await;
+                // Ping, camera chat commands and the packet logger have no bell, so the timer stays.
+                let executor = cx.background_executor().clone();
+                news.next(delay, &executor).await;
                 let controller = poll.clone();
                 #[cfg(feature = "shinra-preview")]
                 let prev_presence = last_presence_seq;
@@ -600,12 +628,7 @@ impl Launcher {
                                 editor.update(cx, |editor, cx| editor.refresh(cx));
                             }
                         }
-                        if let Some(id) = settings_request {
-                            if !view.closing {
-                                view.mod_settings(&id, cx);
-                                cx.activate(true);
-                            }
-                        }
+                        view.open_asked_page(settings_request, cx);
                         #[cfg(feature = "shinra-preview")]
                         if !view.closing && !view.busy && view.state.engine.is_some() {
                             let running = cx
@@ -674,6 +697,12 @@ impl Launcher {
                                         day["randomActive"] = serde_json::Value::Bool(false);
                                     }
                                 }
+                                let route = |state: &ViewState| {
+                                    state.engine.as_ref().map(|e| (e.active_connections, e.running_connections))
+                                };
+                                if route(&view.state) != route(&state) {
+                                    view.mods_bell.ring();
+                                }
                                 view.adopt_state(state);
                                 if !view.hidden {
                                     cx.notify();
@@ -693,6 +722,7 @@ impl Launcher {
         .detach();
         // Keep disk reads off the UI thread and outside the controller lock.
         let switch_source = controller.clone();
+        let (mods_bell, mut mods_news) = news::bell();
         cx.spawn(async move |view, cx| {
             loop {
                 let Ok(visible) = view.update(cx, |v, _| v.tab == Tab::Mods && !v.hidden) else { break };
@@ -718,7 +748,8 @@ impl Launcher {
                         }
                     }).is_err() { break; }
                 }
-                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let executor = cx.background_executor().clone();
+                mods_news.next(Duration::from_secs(1), &executor).await;
             }
         }).detach();
         let mut view = Self {
@@ -731,6 +762,7 @@ impl Launcher {
             mod_filter: ModFilter::All,
             mod_index: std::cell::OnceCell::new(),
             mod_filter_cache: None,
+            mod_rows: Default::default(),
             log_rows_cache: None,
             tab: Tab::Logs,
             mod_settings_tab: None,
@@ -744,6 +776,7 @@ impl Launcher {
             closing: false,
             hidden: false,
             hidden_flag,
+            mods_bell,
             tray,
             logger,
             show_logger: false,
@@ -792,6 +825,13 @@ impl Launcher {
         view.start_updates(verification, cx);
         view.add_new_mods();
         view
+    }
+    /// Opens the settings page a chat command asked for.
+    fn open_asked_page(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        if let Some(id) = id.filter(|_| !self.closing) {
+            self.mod_settings(&id, cx);
+            cx.activate(true);
+        }
     }
     fn adopt_state(&mut self, state: ViewState) {
         let refresh_search = self.search_visible && !Arc::ptr_eq(&self.state.logs, &state.logs);
@@ -870,6 +910,7 @@ impl Launcher {
             if !hidden {
                 let state = self.controller.lock().unwrap().snapshot();
                 self.adopt_state(state);
+                self.mods_bell.ring();
                 self.memory_mib =
                     tray::current_process_memory().private_bytes as f64 / 1048576.;
                 self.last_memory_update = Instant::now();
@@ -893,6 +934,9 @@ impl Launcher {
         self.busy = true;
         let controller = self.controller.clone();
         let refresh_flags = self.tab == Tab::Mods;
+        // Only an operation starts or stops the engine. The loop above may show the new
+        // state first, so it is no use asking afterwards.
+        let was_running = self.state.engine.is_some();
         cx.notify();
         cx.spawn(async move |view, cx| {
             let (state, flags) = cx
@@ -912,7 +956,6 @@ impl Launcher {
                     view.mod_filter_cache = None;
                 }
                 view.busy = false;
-                let was_running = view.state.engine.is_some();
                 if was_running && state.engine.is_none() {
                     if let Some(day) = view.day_data.as_mut() {
                         day["randomActive"] = serde_json::Value::Bool(false);
@@ -935,6 +978,7 @@ impl Launcher {
                 view.logger.update(cx, |panel, cx| {
                     panel.update(view.state.loggers.clone(), cx);
                 });
+                view.mods_bell.ring();
                 cx.notify();
             });
         })
@@ -1327,6 +1371,7 @@ impl Launcher {
         self.mod_settings_tab.take();
         if self.tab == Tab::ModSettings {
             self.tab = Tab::Mods;
+            self.mods_bell.ring();
         }
         cx.notify();
     }

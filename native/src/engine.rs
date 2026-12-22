@@ -38,13 +38,23 @@ struct State {
     next_route: usize,
     snapshot_seq: Arc<AtomicU64>,
     has_console: Arc<AtomicBool>,
+    wake: Option<crate::transport::Wake>,
+}
+impl State {
+    /// Something the window shows has changed.
+    fn changed(&self) {
+        self.snapshot_seq.fetch_add(1, Ordering::Release);
+        if let Some(wake) = &self.wake {
+            wake();
+        }
+    }
 }
 fn message(state: &mut State, text: String) {
     if state.snapshot.messages.len() == 128 {
         state.snapshot.messages.remove(0);
     }
     state.snapshot.messages.push(text);
-    state.snapshot_seq.fetch_add(1, Ordering::Release);
+    state.changed();
 }
 
 pub struct Engine {
@@ -166,6 +176,7 @@ impl Engine {
             next_route: 0,
             snapshot_seq: snapshot_seq.clone(),
             has_console: has_console.clone(),
+            wake: None,
         }));
         let routes = listeners.clone();
         let route_state = state.clone();
@@ -459,7 +470,7 @@ impl Engine {
                         }
                         .into();
                     }
-                    state.snapshot_seq.fetch_add(1, Ordering::Release);
+                    state.changed();
                 }),
                 live,
             )?;
@@ -496,7 +507,7 @@ impl Engine {
                                 .snapshot
                                 .errors
                                 .push(format!("Game startup: {error:#}"));
-                            state.snapshot_seq.fetch_add(1, Ordering::Release);
+                            state.changed();
                             return Err(error);
                         }
                     }
@@ -585,7 +596,7 @@ impl Engine {
                         let routes = disconnect_routes.lock().unwrap();
                         let mut guard = interface_state.lock().unwrap();
                         guard.snapshot.listeners = routes.len();
-                        guard.snapshot_seq.fetch_add(1, Ordering::Release);
+                        guard.changed();
                     }
                 }
                 ClientEvent::Tick => {
@@ -656,6 +667,16 @@ impl Engine {
         })
     }
 
+    /// `changed` rings whenever the state or the console has news, `page` when a chat
+    /// command asks for a settings page. Both ring under locks, so they must not call back.
+    pub fn on_news(&self, changed: crate::transport::Wake, page: crate::transport::Wake) {
+        self.state.lock().unwrap().wake = Some(changed);
+        self.settings.on_window_request(page);
+    }
+    #[cfg(test)]
+    pub(crate) fn say(&self, text: &str) {
+        message(&mut self.state.lock().unwrap(), text.into());
+    }
     pub fn snapshot_generation(&self) -> (u64, u64, u64) {
         (
             self.snapshot_seq.load(Ordering::Acquire),
@@ -738,7 +759,7 @@ impl Engine {
         {
             let mut state = self.state.lock().unwrap();
             state.snapshot.status = "Stopping".into();
-            state.snapshot_seq.fetch_add(1, Ordering::Release);
+            state.changed();
         }
         // Never hold the endpoint mutex while waiting for interface callbacks.
         let endpoint = self.interface.lock().unwrap().take();
@@ -757,7 +778,7 @@ impl Engine {
         state.snapshot.status = "Stopped".into();
         state.snapshot.interface_address = None;
         state.snapshot.listeners = 0;
-        state.snapshot_seq.fetch_add(1, Ordering::Release);
+        state.changed();
         self.profile_lock.take();
     }
 }

@@ -9,7 +9,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 license = "MIT"
 
@@ -21,6 +21,10 @@ opt-level = "s"
 lto = "thin"
 codegen-units = 8
 strip = "symbols"
+
+# Every packet goes through this small crate.
+[profile.release.package.toolbox-core]
+opt-level = 3
 
 # Opt-in meter development builds omit large debug symbols. Shipping builds
 # and the already-installed release are unaffected by this profile.

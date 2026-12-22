@@ -1,7 +1,7 @@
 use super::*;
 use crate::{query::Broker, runtime::Scope};
 use std::sync::atomic::{AtomicU64, Ordering};
-use toolbox_core::{PaddingTable, ProtocolCatalog};
+use toolbox_core::{Name, PaddingTable, ProtocolCatalog};
 
 fn load_asura_catalog() -> Option<Arc<ProtocolCatalog>> {
     let profile = crate::test_env::release_dir()?;
@@ -27,7 +27,7 @@ fn wire_packet(d: &mut Dispatch, name: &str, data: Value) -> Option<Vec<u8>> {
     d.handle(bytes, name.starts_with("S_"), false).unwrap()
 }
 
-fn emitted_packets(d: &mut Dispatch, name: &str) -> Vec<BTreeMap<String, FieldValue>> {
+fn emitted_packets(d: &mut Dispatch, name: &str) -> Vec<BTreeMap<Name, FieldValue>> {
     let Some(code) = d.opcode_for_name(name) else {
         return Vec::new();
     };

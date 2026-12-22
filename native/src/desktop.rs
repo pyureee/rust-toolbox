@@ -298,6 +298,7 @@ pub fn remove(root: &Path, profile: &mut Profile, id: &str) -> Result<String> {
                 .starts_with(root.canonicalize()?.join("modules")),
             "Module folder escaped this profile"
         );
+        let _still = crate::disk_space::wait();
         fs::rename(&folder, saved.join("module"))?;
     }
     if let Err(error) = write_json(&root.join("profile.json"), &next) {
@@ -330,6 +331,7 @@ pub fn undo_remove(root: &Path, history: &str) -> Result<Profile> {
     ensure!(!destination.exists(), "Module folder already exists");
     let moved = saved.join("module").exists();
     if moved {
+        let _still = crate::disk_space::wait();
         fs::rename(saved.join("module"), &destination)?;
     }
     if let Err(error) = write_json(&root.join("profile.json"), &change.profile) {

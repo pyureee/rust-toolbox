@@ -1,5 +1,6 @@
 //! Protocol 376012 Trade Broker item-tooltip request builder, decoder, and rule matcher.
 
+use toolbox_core::Name;
 use crate::broker_watcher::{
     catalog::{
         is_random_roll, is_support_option, is_supported_mahtnan_item, support_roll_stat,
@@ -32,7 +33,7 @@ pub struct TooltipRequest {
 }
 
 impl TooltipRequest {
-    pub fn to_fields(&self) -> BTreeMap<String, FieldValue> {
+    pub fn to_fields(&self) -> BTreeMap<Name, FieldValue> {
         BTreeMap::from([
             ("type".into(), FieldValue::Int32(BROKER_TOOLTIP_TYPE)),
             ("dbid".into(), FieldValue::UInt64(self.dbid)),
@@ -78,7 +79,7 @@ pub fn build_request(
     })
 }
 
-pub fn tooltip_key_from_event(event: &BTreeMap<String, FieldValue>) -> Option<u64> {
+pub fn tooltip_key_from_event(event: &BTreeMap<Name, FieldValue>) -> Option<u64> {
     let kind = as_i32(event.get("type"))?;
     let dbid = as_u64(event.get("dbid"))?;
     if kind == BROKER_TOOLTIP_TYPE && dbid > 0 {
@@ -90,7 +91,7 @@ pub fn tooltip_key_from_event(event: &BTreeMap<String, FieldValue>) -> Option<u6
 
 pub fn decode_detail(
     item_id: u32,
-    event: &BTreeMap<String, FieldValue>,
+    event: &BTreeMap<Name, FieldValue>,
 ) -> Option<TooltipDetail> {
     let event_item = as_u32(event.get("id"))?;
     let dbid = as_u64(event.get("dbid"))?;

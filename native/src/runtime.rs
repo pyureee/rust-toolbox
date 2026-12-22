@@ -10,7 +10,7 @@ use std::{
     },
 };
 use toolbox_core::{
-    CowHookOutcome, Dispatch, EventMetadata, FieldValue, HookOptions, PacketView,
+    CowHookOutcome, Dispatch, EventMetadata, FieldValue, HookOptions, Name, PacketView,
     ParsedHookOutcome, RawHookOutcome,
 };
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -264,7 +264,7 @@ impl Runtime {
     where
         F: Fn(
                 &mut Dispatch,
-                &mut BTreeMap<String, FieldValue>,
+                &mut BTreeMap<Name, FieldValue>,
                 bool,
                 &EventMetadata,
             ) -> ParsedHookOutcome
@@ -288,7 +288,7 @@ impl Runtime {
         callback: F,
     ) -> Result<u64>
     where
-        F: Fn(&mut Dispatch, &BTreeMap<String, FieldValue>, bool, &EventMetadata) -> Option<bool>
+        F: Fn(&mut Dispatch, &BTreeMap<Name, FieldValue>, bool, &EventMetadata) -> Option<bool>
             + Send
             + Sync
             + 'static,
@@ -351,7 +351,7 @@ impl Runtime {
         callback: F,
     ) -> Result<u64>
     where
-        F: Fn(&mut Dispatch, &BTreeMap<String, FieldValue>, bool, &EventMetadata) -> CowHookOutcome
+        F: Fn(&mut Dispatch, &BTreeMap<Name, FieldValue>, bool, &EventMetadata) -> CowHookOutcome
             + Send
             + Sync
             + 'static,

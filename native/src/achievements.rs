@@ -21,7 +21,7 @@ use std::{
         Arc, Mutex,
     },
 };
-use toolbox_core::{Dispatch, FieldValue, HookOptions};
+use toolbox_core::{Dispatch, FieldValue, HookOptions, Name};
 
 pub(crate) const ID: &str = "achievement-tracker";
 pub(crate) const NAME: &str = "Achievement Tracker";
@@ -354,17 +354,17 @@ impl Tracker {
 }
 
 /// `None` if the packet is not the expected list.
-fn update(event: &BTreeMap<String, FieldValue>) -> Option<Update> {
+fn update(event: &BTreeMap<Name, FieldValue>) -> Option<Update> {
     fn list<'a>(
-        event: &'a BTreeMap<String, FieldValue>,
+        event: &'a BTreeMap<Name, FieldValue>,
         key: &str,
-    ) -> Option<impl Iterator<Item = &'a BTreeMap<String, FieldValue>>> {
+    ) -> Option<impl Iterator<Item = &'a BTreeMap<Name, FieldValue>>> {
         let Some(FieldValue::Array(rows)) = event.get(key) else {
             return None;
         };
         Some(rows.iter().filter_map(FieldValue::as_object))
     }
-    fn number(event: &BTreeMap<String, FieldValue>, key: &str) -> Option<i32> {
+    fn number(event: &BTreeMap<Name, FieldValue>, key: &str) -> Option<i32> {
         match event.get(key) {
             Some(FieldValue::Int32(value)) => Some(*value),
             _ => None,

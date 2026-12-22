@@ -10,7 +10,7 @@ memory-profile = []
 [dependencies]
 anyhow = "1.0"
 base64 = "0.22"
-serde = { version = "1.0", features = ["derive"] }
+serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = { version = "1.0", features = ["float_roundtrip"] }
 sha2 = "0.10"
 roxmltree = "0.21"

@@ -367,7 +367,7 @@ impl Log {
     }
 }
 fn selected_debug_values(
-    fields: &std::collections::BTreeMap<String, F>,
+    fields: &std::collections::BTreeMap<toolbox_core::Name, F>,
     spec: &Value,
 ) -> Option<Vec<Value>> {
     // The history schema selects a few fields, often from a nested reaction.
@@ -420,7 +420,7 @@ fn debug_value(field: &F) -> Value {
         F::Object(values) => Value::Object(
             values
                 .iter()
-                .map(|(key, value)| (key.clone(), debug_value(value)))
+                .map(|(key, value)| (key.to_string(), debug_value(value)))
                 .collect(),
         ),
         value => crate::game_model::value(value),

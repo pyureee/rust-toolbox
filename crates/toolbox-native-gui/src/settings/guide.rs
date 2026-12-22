@@ -11,6 +11,9 @@ pub(super) const SWITCHES: [Switch; 4] = [
     ("gNotice", "Also Show in Party Chat", "Adds each message to your party chat. Only you can see it."),
 ];
 
+/// (saved name, button) of what each dungeon can show.
+const SHOWN: [(&str, &str); 2] = [("verbose", "Messages"), ("spawnObject", "Markers")];
+
 /// What a button on the page does.
 #[derive(Clone)]
 enum Press {
@@ -29,6 +32,7 @@ pub(super) struct Page {
     dungeons: bool,
     search: String,
     voice: Arc<Voice>,
+    rows: crate::lazy_row::Rows,
     /// False when Windows has only one voice, so there is nothing to choose.
     both_voices: bool,
 }
@@ -37,6 +41,7 @@ impl Default for Page {
         Self {
             dungeons: false,
             search: String::new(),
+            rows: Default::default(),
             voice: Arc::new(Voice::new(!cfg!(test))),
             both_voices: true,
         }
@@ -242,27 +247,41 @@ impl SettingsWindow {
             ),
         ]
     }
+    fn guide_pair(&self, pair: &[Dungeon], cx: &mut Context<Self>) -> gpui::Div {
+        let mut row = div().w_full().flex().gap(px(28.));
+        for dungeon in pair {
+            let mut cell = div().flex_1().flex_basis(px(0.)).min_w_0().flex().items_center().gap(px(7.)).child(
+                div().flex_1().min_w_0().text_sm().font_weight(FontWeight::MEDIUM).child(dungeon.name.clone()),
+            );
+            for (key, label) in SHOWN {
+                let on = shows(&self.data, dungeon, key);
+                let press = Press::Save(Action::Dungeons(key, dungeon.ids.clone(), !on));
+                let button = format!("guide.{key}.{}", dungeon.ids[0]);
+                cell = cell.child(self.guide_button(button, label, on, press, cx));
+            }
+            row = row.child(cell);
+        }
+        if pair.len() == 1 {
+            row = row.child(div().flex_1().flex_basis(px(0.)));
+        }
+        row
+    }
     fn guide_dungeons(&self, cx: &mut Context<Self>) -> Vec<gpui::Div> {
         let found = listed(&self.data, &self.guide.search);
         let mut rows = div().flex().flex_col().gap(px(8.));
-        for pair in found.chunks(2) {
-            let mut row = div().flex().gap(px(28.));
-            for dungeon in pair {
-                let mut cell = div().flex_1().flex_basis(px(0.)).min_w_0().flex().items_center().gap(px(7.)).child(
-                    div().flex_1().min_w_0().text_sm().font_weight(FontWeight::MEDIUM).child(dungeon.name.clone()),
-                );
-                for (key, label) in [("verbose", "Messages"), ("spawnObject", "Markers")] {
-                    let on = shows(&self.data, dungeon, key);
-                    let press = Press::Save(Action::Dungeons(key, dungeon.ids.clone(), !on));
-                    let button = format!("guide.{key}.{}", dungeon.ids[0]);
-                    cell = cell.child(self.guide_button(button, label, on, press, cx));
-                }
-                row = row.child(cell);
-            }
-            if pair.len() == 1 {
-                row = row.child(div().flex_1().flex_basis(px(0.)));
-            }
-            rows = rows.child(row);
+        let nothing = found.is_empty();
+        let mut found = found.into_iter();
+        while let Some(first) = found.next() {
+            let pair: Vec<_> = std::iter::once(first).chain(found.next()).collect();
+            // The names can wrap, and a lit button is wider.
+            let key = pair.iter().fold(String::new(), |key, dungeon| {
+                let [messages, markers] = SHOWN.map(|(key, _)| u8::from(shows(&self.data, dungeon, key)));
+                key + &dungeon.name + &format!("\n{messages}{markers}\n")
+            });
+            let view = cx.entity();
+            rows = rows.child(self.guide.rows.row(Some(key.into()), move |cx| {
+                view.update(cx, |view, cx| view.guide_pair(&pair, cx).into_any_element())
+            }));
         }
         let search = self.pot_box(SEARCH.into(), self.guide.search.clone(), "Search by name", 240., false, cx);
         vec![self
@@ -274,7 +293,7 @@ impl SettingsWindow {
                 card.child(self.fps_small("Markers are turned off for every dungeon on the Settings tab."))
             })
             .child(search)
-            .when(found.is_empty(), |card| card.child(self.fps_small("Nothing found. Try part of the name.")))
+            .when(nothing, |card| card.child(self.fps_small("Nothing found. Try part of the name.")))
             .child(rows)]
     }
 
@@ -376,6 +395,73 @@ mod tests {
         assert_eq!(page.saved()["dungeons"]["9070"]["verbose"], true);
         assert!(!page.shows("guide.verbose.3101"), "The search narrows the list");
         assert_eq!(page.error(), None);
+        page.close()
+    }
+
+    /// The buttons of the dungeons, where a window that fits them all has them.
+    #[cfg(feature = "ui-verify")]
+    fn everything(page: &mut page_test::Page, width: f32, scale: f32) -> Vec<(String, gpui::Bounds<gpui::Pixels>)> {
+        page.resize(width, 9000., scale);
+        page.scroll_to(0.);
+        let keys: Vec<_> = listed(&page.saved(), "")
+            .iter()
+            .flat_map(|dungeon| SHOWN.map(|(key, _)| format!("guide.{key}.{}", dungeon.ids[0])))
+            .collect();
+        let bounds = page.all_bounds(keys.iter().map(String::as_str));
+        keys.into_iter().zip(bounds).map(|(key, bounds)| (key, bounds.unwrap())).collect()
+    }
+
+    #[cfg(feature = "ui-verify")]
+    #[test]
+    fn a_scrolled_list_builds_only_what_shows_and_puts_it_in_the_same_place() -> anyhow::Result<()> {
+        let mut page = page_test::Page::open("tera-guide", 900.)?;
+        page.click_saves_nothing("guide.tab.Dungeons");
+        for (width, scale) in [(1295., 1.), (700., 1.), (1295., 1.25), (700., 1.5)] {
+            let all = everything(&mut page, width, scale);
+            let search = page.bounds(SEARCH);
+            page.resize(width, 900., scale);
+            assert_eq!(page.bounds(SEARCH), search, "The rest of the page stays where it is");
+            let end = page.scroll_to(0.);
+            assert!(end > 900., "{end}");
+            for y in [0., 37., 500., 1234., end - 1., end] {
+                page.scroll_to(y);
+                let mut shown = 0;
+                let drawn = page.all_bounds(all.iter().map(|(key, _)| key.as_str()));
+                for ((key, full), now) in all.iter().zip(drawn) {
+                    let top = f32::from(full.top()) - y;
+                    if (260.0..850.).contains(&top) {
+                        let now = now.unwrap_or_else(|| panic!("{key} is missing at {y}"));
+                        assert_eq!((now.size, now.left()), (full.size, full.left()), "{key}");
+                        assert!((f32::from(now.top()) - top).abs() < 1., "{key} {now:?} {top}");
+                        shown += 1;
+                    } else if !(-60.0..1000.).contains(&top) {
+                        assert_eq!(now, None, "{key} is not needed at {y}");
+                    }
+                }
+                assert!(shown > 10, "{shown}");
+            }
+            assert_eq!(page.scroll_to(0.), end, "The page is as long as before");
+        }
+        page.close()
+    }
+
+    #[cfg(feature = "ui-verify")]
+    #[test]
+    fn the_button_with_the_focus_keeps_it_while_scrolled_away() -> anyhow::Result<()> {
+        let mut page = page_test::Page::open("tera-guide", 900.)?;
+        page.click_saves_nothing("guide.tab.Dungeons");
+        let all = listed(&page.saved(), "");
+        let id = all[2].ids[0].clone();
+        let (button, other) = (format!("guide.verbose.{id}"), format!("guide.verbose.{}", all[8].ids[0]));
+        page.click(&button);
+        let clicked = page.saved()["dungeons"][&id]["verbose"].clone();
+        let end = page.scroll_to(0.);
+        page.scroll_to(end);
+        assert!(page.shows(&button) && !page.shows(&other), "Only the button with the focus is kept");
+        page.press_key("space");
+        assert_ne!(page.saved()["dungeons"][&id]["verbose"], clicked, "Space still presses it");
+        page.press_key("space");
+        assert_eq!(page.saved()["dungeons"][&id]["verbose"], clicked);
         page.close()
     }
 }

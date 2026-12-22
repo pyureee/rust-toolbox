@@ -14,6 +14,7 @@ pub struct Bank {
     root: PathBuf,
     stores: Mutex<std::collections::HashMap<String, Arc<Settings>>>,
     open_window: Mutex<Option<String>>,
+    window_wake: Mutex<Option<crate::transport::Wake>>,
     pub(crate) fps_mail: crate::fps::menu::Mail,
     sessions: Mutex<Vec<std::sync::Weak<crate::ports::Manager>>>,
     // Odd generations indicate a session-only Random override.
@@ -31,6 +32,7 @@ impl Bank {
             root: root.to_owned(),
             stores: Mutex::new(std::collections::HashMap::new()),
             open_window: Mutex::new(None),
+            window_wake: Mutex::new(None),
             fps_mail: Default::default(),
             sessions: Mutex::new(Vec::new()),
             dynamic_day_roll: AtomicU64::new(0),
@@ -112,11 +114,16 @@ impl Bank {
     }
 
     pub fn mod_config_revision(&self, id: &str) -> u64 {
-        let key = id.to_ascii_lowercase();
+        // Asked around every packet, almost always with a lowercase name.
+        let key = if id.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            std::borrow::Cow::Owned(id.to_ascii_lowercase())
+        } else {
+            std::borrow::Cow::Borrowed(id)
+        };
         self.mod_config_revisions
             .lock()
             .unwrap()
-            .get(&key)
+            .get(&*key)
             .copied()
             .unwrap_or(0)
     }
@@ -204,6 +211,12 @@ impl Bank {
 
     pub(crate) fn request_window(&self, id: &str) {
         *self.open_window.lock().unwrap() = Some(id.to_owned());
+        if let Some(wake) = self.window_wake.lock().unwrap().as_ref() {
+            wake();
+        }
+    }
+    pub(crate) fn on_window_request(&self, wake: crate::transport::Wake) {
+        *self.window_wake.lock().unwrap() = Some(wake);
     }
     pub fn take_window_request(&self) -> Option<String> {
         self.open_window.lock().unwrap().take()

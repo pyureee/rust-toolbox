@@ -986,6 +986,7 @@ impl Launcher {
                         return;
                     }
                     view.tab = tab;
+                    view.mods_bell.ring();
                     view.show_logger = false;
                     cx.notify();
                 }))
@@ -1431,13 +1432,13 @@ impl Launcher {
             .into_any_element()
     }
     fn mods_page(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
-        let modules: Vec<&Module> = self
-            .mod_filter_cache
-            .as_ref()
-            .map_or_else(
-                || self.filtered(),
-                |(_, _, rows)| rows.iter().map(|&ix| &self.state.modules[ix]).collect(),
-            );
+        let modules: Vec<usize> = self.mod_filter_cache.as_ref().map_or_else(
+            || {
+                let all = &self.state.modules;
+                self.filtered().into_iter().filter_map(|shown| all.iter().position(|module| std::ptr::eq(module, shown))).collect()
+            },
+            |(_, _, rows)| rows.clone(),
+        );
         let running = self.state.engine.is_some();
         let disabled = self.busy || running;
         let body: AnyElement = if modules.is_empty() {
@@ -1464,15 +1465,18 @@ impl Launcher {
         } else {
             let mut grid = div().w_full().flex().flex_col().gap(px(8.)).p(px(10.));
             for pair in modules.chunks(2) {
-                let mut line = div().w_full().flex().items_start().gap(px(8.));
-                for col in 0..2 {
-                    let mut cell = div().flex_1().min_w_0();
-                    if let Some(module) = pair.get(col) {
-                        cell = cell.child(self.mod_row(module, p, disabled, cx));
-                    }
-                    line = line.child(cell);
-                }
-                grid = grid.child(line);
+                // A closed card is always the same height.
+                let closed = pair.iter().all(|&ix| {
+                    let id = &self.state.modules[ix].id;
+                    self.expanded_mod.as_ref() != Some(id) && (id != "dynamic-day" || self.day_error.is_none())
+                });
+                let key = closed.then(|| {
+                    pair.iter().map(|&ix| self.state.modules[ix].id.as_str()).collect::<Vec<_>>().join("\n").into()
+                });
+                let (view, pair) = (cx.entity(), pair.to_vec());
+                grid = grid.child(self.mod_rows.row(key, move |cx| {
+                    view.update(cx, |view, cx| view.mod_line(&pair, p, disabled, cx).into_any_element())
+                }));
             }
             grid.into_any_element()
         };
@@ -1557,6 +1561,17 @@ impl Launcher {
                     ),
             )
             .into_any_element()
+    }
+    fn mod_line(&self, pair: &[usize], p: Palette, disabled: bool, cx: &mut Context<Self>) -> gpui::Div {
+        let mut line = div().w_full().flex().items_start().gap(px(8.));
+        for col in 0..2 {
+            let mut cell = div().flex_1().min_w_0();
+            if let Some(module) = pair.get(col).and_then(|&ix| self.state.modules.get(ix)) {
+                cell = cell.child(self.mod_row(module, p, disabled, cx));
+            }
+            line = line.child(cell);
+        }
+        line
     }
     /// One card in the 2-column My Mods grid; "more" opens its actions below it.
     fn mod_row(

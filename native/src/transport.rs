@@ -268,11 +268,41 @@ pub type WakeSlot = Arc<Mutex<Option<Wake>>>;
 
 /// Process-local 1 ms timer resolution guard held while a proxy session runs so
 /// short PR/macro timer waits do not oversleep on Windows' 15.6 ms system tick.
+/// Windows 11 ignores that resolution, and slows the process down, once its window
+/// is minimized or behind the game, so it is asked not to do either meanwhile.
 struct TimerPrecision(bool);
+#[cfg(windows)]
+fn keep_speed_in_background(keep: bool) {
+    use windows_sys::Win32::System::Threading::*;
+    let set = |mask| {
+        let state = PROCESS_POWER_THROTTLING_STATE {
+            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            ControlMask: mask,
+            StateMask: 0,
+        };
+        let size = std::mem::size_of_val(&state) as u32;
+        let state = std::ptr::from_ref(&state).cast();
+        unsafe { SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, state, size) != 0 }
+    };
+    let speed = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+    if !keep {
+        set(0);
+    } else if !set(speed | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION) {
+        set(speed); // Windows 10 always keeps the timer resolution and refuses the question.
+    }
+}
+/// How many sessions hold a [`TimerPrecision`]; the last one gives it back.
+#[cfg(windows)]
+static PRECISE: Mutex<usize> = Mutex::new(0);
 impl TimerPrecision {
     fn new() -> Self {
         #[cfg(windows)]
         {
+            let mut sessions = PRECISE.lock().unwrap();
+            if *sessions == 0 {
+                keep_speed_in_background(true);
+            }
+            *sessions += 1;
             Self(unsafe { windows_sys::Win32::Media::timeBeginPeriod(1) } == 0)
         }
         #[cfg(not(windows))]
@@ -284,9 +314,16 @@ impl TimerPrecision {
 impl Drop for TimerPrecision {
     fn drop(&mut self) {
         #[cfg(windows)]
-        if self.0 {
-            unsafe {
-                windows_sys::Win32::Media::timeEndPeriod(1);
+        {
+            if self.0 {
+                unsafe {
+                    windows_sys::Win32::Media::timeEndPeriod(1);
+                }
+            }
+            let mut sessions = PRECISE.lock().unwrap();
+            *sessions -= 1;
+            if *sessions == 0 {
+                keep_speed_in_background(false);
             }
         }
     }

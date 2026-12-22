@@ -18,6 +18,7 @@ pub mod commands;
 pub mod console;
 pub mod const_data;
 pub mod desktop;
+pub mod disk_space;
 mod dynamic_day;
 pub mod engine;
 pub mod external;

@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use toolbox_core::{
-    CompiledDefinition, CompiledFieldType as Type, Customize, Dispatch, FieldValue as Field,
+    CompiledDefinition, CompiledFieldType as Type, Customize, Dispatch, FieldValue as Field, Name,
     SkillId, Vec3,
 };
 fn number(value: Option<&Value>) -> f64 {
@@ -41,7 +41,7 @@ fn u64_value(value: Option<&Value>) -> Result<u64> {
     );
     Ok(value.rem_euclid(18446744073709551616.0) as u64)
 }
-fn merge_fields(target: &mut BTreeMap<String, Field>, incoming: BTreeMap<String, Field>) {
+fn merge_fields(target: &mut BTreeMap<Name, Field>, incoming: BTreeMap<Name, Field>) {
     for (name, value) in incoming {
         match (target.get_mut(&name), value) {
             (Some(Field::Object(existing)), Field::Object(nested)) => {
@@ -53,13 +53,13 @@ fn merge_fields(target: &mut BTreeMap<String, Field>, incoming: BTreeMap<String,
         }
     }
 }
-fn fields(schema: &[(String, Type)], data: &Value) -> Result<BTreeMap<String, Field>> {
+fn fields(schema: &[(Name, Type)], data: &Value) -> Result<BTreeMap<Name, Field>> {
     let mut out = BTreeMap::new();
     for (name, kind) in schema {
         if matches!(kind, Type::RefArray | Type::RefBytes | Type::RefString) {
             continue;
         }
-        let value = convert(kind, data.get(name))?;
+        let value = convert(kind, data.get(&**name))?;
         match (out.get_mut(name), value) {
             (Some(Field::Object(existing)), Field::Object(nested)) => {
                 merge_fields(existing, nested);
@@ -218,7 +218,7 @@ pub fn event(
     name: &str,
     version: u32,
     data: &Value,
-) -> Result<BTreeMap<String, Field>> {
+) -> Result<BTreeMap<Name, Field>> {
     let (_, definition) = dispatch.get_compiled_definition(name, Some(version))?;
     match &*definition {
         CompiledDefinition::Standard { fields: schema, .. } => fields(schema, data),
@@ -268,18 +268,18 @@ mod tests {
     fn split_object_fields_merge_instead_of_overwriting() {
         let schema = vec![
             (
-                "reaction".to_string(),
+                "reaction".into(),
                 Type::Object(vec![
-                    ("enable".to_string(), Type::Bool),
-                    ("push".to_string(), Type::Bool),
+                    ("enable".into(), Type::Bool),
+                    ("push".into(), Type::Bool),
                 ]),
             ),
-            ("damageType".to_string(), Type::Int16),
+            ("damageType".into(), Type::Int16),
             (
-                "reaction".to_string(),
+                "reaction".into(),
                 Type::Object(vec![
-                    ("id".to_string(), Type::UInt32),
-                    ("stage".to_string(), Type::Int32),
+                    ("id".into(), Type::UInt32),
+                    ("stage".into(), Type::Int32),
                 ]),
             ),
         ];

@@ -323,7 +323,7 @@ impl Host {
                                 .get(&key)
                                 .map(crate::game_model::value)
                                 .as_ref()
-                                == event.get(&key);
+                                == event.get(&*key);
                             if !unchanged {
                                 updated.insert(key, value);
                             }
@@ -380,7 +380,7 @@ impl Host {
                                 .get(&key)
                                 .map(crate::game_model::value)
                                 .as_ref()
-                                == shared.get(&key);
+                                == shared.get(&*key);
                             if !unchanged {
                                 updated.insert(key, value);
                             }
@@ -449,7 +449,7 @@ impl Host {
                                 .get(&key)
                                 .map(crate::game_model::value)
                                 .as_ref()
-                                == shared.get(&key);
+                                == shared.get(&*key);
                             if !unchanged {
                                 updated.insert(key, value);
                             }
@@ -531,7 +531,7 @@ impl Host {
                                     .get(&key)
                                     .map(crate::game_model::value)
                                     .as_ref()
-                                    == shared.get(&key);
+                                    == shared.get(&*key);
                                 if !unchanged {
                                     updated.insert(key, value);
                                 }

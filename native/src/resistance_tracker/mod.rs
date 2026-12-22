@@ -25,7 +25,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     sync::{Arc, Mutex},
 };
-use toolbox_core::{CowHookOutcome, Dispatch, FieldValue, HookFilter, HookOptions};
+use toolbox_core::{CowHookOutcome, Dispatch, FieldValue, HookFilter, HookOptions, Name};
 
 const NICE_NAME: &str = "BTR";
 const LOG_PREFIX: &str = "[Boss True Resistance]";
@@ -889,7 +889,7 @@ impl Tracker {
         }
     }
 
-    fn on_player_stat_update(&mut self, event: &BTreeMap<String, FieldValue>) -> Vec<OutgoingPacket> {
+    fn on_player_stat_update(&mut self, event: &BTreeMap<Name, FieldValue>) -> Vec<OutgoingPacket> {
         let mut out = Vec::new();
         let phys_pierce = (math::field_to_finite(event.get("piercingPhysical"), 0.0)
             + math::field_to_finite(event.get("piercingPhysicalBonus"), 0.0))
@@ -1242,15 +1242,13 @@ impl Tracker {
 
         if !self.dc_pending.is_empty() {
             let mut completed = Vec::new();
-            let mut remaining = HashMap::new();
-            for (id, ticket) in self.dc_pending.drain() {
-                if let Some(result) = ticket.poll() {
-                    completed.push((id, result));
-                } else {
-                    remaining.insert(id, ticket);
+            self.dc_pending.retain(|id, ticket| match ticket.poll() {
+                Some(result) => {
+                    completed.push((*id, result));
+                    false
                 }
-            }
-            self.dc_pending = remaining;
+                None => true,
+            });
 
             for (id, result) in completed {
                 let Ok(data) = result else {
@@ -1855,7 +1853,7 @@ fn try_hook_parsed<F>(
 ) where
     F: Fn(
             &mut Dispatch,
-            &BTreeMap<String, FieldValue>,
+            &BTreeMap<Name, FieldValue>,
             bool,
             &toolbox_core::EventMetadata,
         ) -> Option<bool>

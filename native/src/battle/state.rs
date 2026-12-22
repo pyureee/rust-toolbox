@@ -17,6 +17,8 @@ pub const CLASSES: [&str; 13] = [
     "valkyrie",
 ];
 pub const ENRAGE: u32 = 8888888;
+/// What `packet` reads from S_SPAWN_USER.
+pub const SPAWN_USER_FIELDS: &[&str] = &["gameId", "name", "templateId", "alive"];
 #[derive(Clone, Default)]
 pub struct Entity {
     pub name: Option<String>,

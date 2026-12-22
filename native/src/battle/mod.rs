@@ -372,7 +372,12 @@ pub(crate) fn install(
             version,
             opts,
             move |dispatch, event, _, _| {
-                let event = crate::game_model::shared_packet(dispatch, version, event);
+                let event = if name == "S_SPAWN_USER" {
+                    // Every player nearby sends this, with about a hundred fields.
+                    Arc::new(crate::game_model::fields(event, state::SPAWN_USER_FIELDS))
+                } else {
+                    crate::game_model::shared_packet(dispatch, version, event)
+                };
                 let result = state
                     .state
                     .lock()

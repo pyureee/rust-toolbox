@@ -4,6 +4,7 @@ mod desktop_ui;
 mod elevation;
 mod gear;
 mod launcher_assets;
+mod lazy_row;
 mod log_search;
 mod launcher_window;
 mod logger;
@@ -299,6 +300,9 @@ fn main() {
                 },
             )
             .expect("Opening native GPUI window");
+        if !hidden {
+            toolbox_native::disk_space::shrink_in_background(&root);
+        }
         // GPUI defers placement of hidden Windows windows until first show.
         // Resize explicitly so offscreen reviews use the requested client size.
         #[cfg(feature = "ui-verify")]

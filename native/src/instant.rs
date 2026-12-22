@@ -13,7 +13,7 @@ use std::{
         Arc, Mutex,
     },
 };
-use toolbox_core::{Dispatch, FieldValue, HookOptions, ParsedHookOutcome};
+use toolbox_core::{Dispatch, FieldValue, HookOptions, Name, ParsedHookOutcome};
 pub(crate) const PURPOSES: &[&str] = &["enchant", "upgrade", "soulbind", "merge", "dismantle"];
 pub struct Instant {
     runtime: Runtime,
@@ -22,8 +22,8 @@ pub struct Instant {
     last_rev: AtomicU64,
     model: Arc<Model>,
     hooks: Mutex<HashMap<String, Vec<u64>>>,
-    enchanting: Mutex<Option<BTreeMap<String, FieldValue>>>,
-    upgrading: Mutex<Option<BTreeMap<String, FieldValue>>>,
+    enchanting: Mutex<Option<BTreeMap<Name, FieldValue>>>,
+    upgrading: Mutex<Option<BTreeMap<Name, FieldValue>>>,
 }
 impl Instant {
     pub fn install(

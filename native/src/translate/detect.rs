@@ -5,12 +5,22 @@ use icu_collator::{Collator, CollatorBorrowed};
 use indexmap::{IndexMap, IndexSet};
 use serde::Deserialize;
 use serde_json::Value;
-use std::{collections::BTreeMap, path::Path};
+use std::{collections::{BTreeMap, HashMap}, path::Path};
 #[derive(Deserialize)]
 struct Database {
-    trigram: IndexMap<String, IndexMap<String, Value>>,
+    trigram: IndexMap<String, HashMap<Box<str>, Rank>>,
     #[serde(rename = "trigram-unicodemap")]
-    unicode: IndexMap<String, IndexMap<String, Value>>,
+    unicode: IndexMap<String, IndexMap<String, serde::de::IgnoredAny>>,
+}
+/// Where a letter group stands in a language; the file has it as text. There are
+/// thousands, so only the number is kept.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(from = "Value")]
+struct Rank(Option<f64>);
+impl From<Value> for Rank {
+    fn from(value: Value) -> Self {
+        Self(crate::settings::truthy(&value).then(|| crate::js_number::number(&value)))
+    }
 }
 pub struct Detector {
     db: Database,
@@ -173,9 +183,7 @@ impl Detector {
             for (key, rank) in ranks.iter().rev() {
                 let value = String::from_utf16(key)
                     .ok()
-                    .and_then(|key| database.get(&key))
-                    .filter(|rank| crate::settings::truthy(rank))
-                    .map(crate::js_number::number);
+                    .and_then(|key| database.get(key.as_str())?.0);
                 sum += value
                     .map(|reference| (rank - reference).abs())
                     .unwrap_or(300.0);

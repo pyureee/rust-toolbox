@@ -17,7 +17,7 @@ pub use catalog::{
     LoadOrderResolution, ModInfo, ModSettingsEnvelope,
 };
 pub use codec::{
-    build_system_message, compile_def_str, parse_system_message, CompiledDefinition,
+    build_system_message, compile_def_str, parse_system_message, CompiledDefinition, Name,
     CompiledFieldType, Customize, FieldValue, FlatArray, FlatField, FlatFieldKind, FlatLayout,
     FlatReader, ParsedSystemMessage, SkillId, Vec3,
 };
@@ -747,19 +747,19 @@ array<string> notes
         let compiled = compile_def_str(def_str, false).unwrap();
         let mut obj = BTreeMap::new();
         obj.insert(
-            "gameId".to_string(),
+            "gameId".into(),
             FieldValue::UInt64(0x0102_0304_0506_0708),
         );
         obj.insert(
-            "loc".to_string(),
+            "loc".into(),
             FieldValue::Vec3(Vec3::new(123.5, -456.25, 789.0)),
         );
         obj.insert(
-            "w".to_string(),
+            "w".into(),
             FieldValue::Angle(std::f64::consts::FRAC_PI_2),
         );
         obj.insert(
-            "skill".to_string(),
+            "skill".into(),
             FieldValue::SkillId(SkillId {
                 npc: false,
                 kind: 1,
@@ -770,40 +770,40 @@ array<string> notes
             }),
         );
         obj.insert(
-            "appearance".to_string(),
+            "appearance".into(),
             FieldValue::Customize(Customize::from_u64(0x1122_3344_5566_7788)),
         );
-        obj.insert("name".to_string(), FieldValue::String("Asura".to_string()));
+        obj.insert("name".into(), FieldValue::String("Asura".to_string()));
         obj.insert(
-            "payload".to_string(),
+            "payload".into(),
             FieldValue::Bytes(vec![0xDE, 0xAD, 0xBE, 0xEF]),
         );
 
         let mut info_obj = BTreeMap::new();
-        info_obj.insert("level".to_string(), FieldValue::UInt32(70));
+        info_obj.insert("level".into(), FieldValue::UInt32(70));
         info_obj.insert(
-            "title".to_string(),
+            "title".into(),
             FieldValue::String("Shining".to_string()),
         );
-        obj.insert("info".to_string(), FieldValue::Object(info_obj));
+        obj.insert("info".into(), FieldValue::Object(info_obj));
 
         let mut item1 = BTreeMap::new();
-        item1.insert("dbid".to_string(), FieldValue::UInt32(99911));
-        item1.insert("label".to_string(), FieldValue::String("Sword".to_string()));
+        item1.insert("dbid".into(), FieldValue::UInt32(99911));
+        item1.insert("label".into(), FieldValue::String("Sword".to_string()));
         let mut tag1 = BTreeMap::new();
-        tag1.insert("tagId".to_string(), FieldValue::UInt16(7));
+        tag1.insert("tagId".into(), FieldValue::UInt16(7));
         let mut tag2 = BTreeMap::new();
-        tag2.insert("tagId".to_string(), FieldValue::UInt16(42));
+        tag2.insert("tagId".into(), FieldValue::UInt16(42));
         item1.insert(
-            "tags".to_string(),
+            "tags".into(),
             FieldValue::Array(vec![FieldValue::Object(tag1), FieldValue::Object(tag2)]),
         );
         obj.insert(
-            "items".to_string(),
+            "items".into(),
             FieldValue::Array(vec![FieldValue::Object(item1)]),
         );
         obj.insert(
-            "notes".to_string(),
+            "notes".into(),
             FieldValue::Array(vec![
                 FieldValue::String("alpha".to_string()),
                 FieldValue::String("beta".to_string()),
@@ -830,24 +830,24 @@ array<string> notes
         // 2. C_CHANGE_EQUIP_PRESET.1 interleaved array roundtrip
         let preset_def = CompiledDefinition::ChangeEquipPreset1 { has_padding: false };
         let mut preset_obj = BTreeMap::new();
-        preset_obj.insert("gameId".to_string(), FieldValue::UInt64(72057594037927939));
+        preset_obj.insert("gameId".into(), FieldValue::UInt64(72057594037927939));
         let mut eq1 = BTreeMap::new();
-        eq1.insert("slot".to_string(), FieldValue::UInt32(1));
-        eq1.insert("dbid".to_string(), FieldValue::UInt64(111111));
-        eq1.insert("passivitySet".to_string(), FieldValue::UInt32(0));
+        eq1.insert("slot".into(), FieldValue::UInt32(1));
+        eq1.insert("dbid".into(), FieldValue::UInt64(111111));
+        eq1.insert("passivitySet".into(), FieldValue::UInt32(0));
         let mut eq2 = BTreeMap::new();
-        eq2.insert("slot".to_string(), FieldValue::UInt32(3));
-        eq2.insert("dbid".to_string(), FieldValue::UInt64(222222));
-        eq2.insert("passivitySet".to_string(), FieldValue::UInt32(2));
+        eq2.insert("slot".into(), FieldValue::UInt32(3));
+        eq2.insert("dbid".into(), FieldValue::UInt64(222222));
+        eq2.insert("passivitySet".into(), FieldValue::UInt32(2));
         preset_obj.insert(
-            "items".to_string(),
+            "items".into(),
             FieldValue::Array(vec![FieldValue::Object(eq1), FieldValue::Object(eq2)]),
         );
         let mut cr1 = BTreeMap::new();
-        cr1.insert("slot".to_string(), FieldValue::UInt32(1));
-        cr1.insert("id".to_string(), FieldValue::UInt32(555555));
+        cr1.insert("slot".into(), FieldValue::UInt32(1));
+        cr1.insert("id".into(), FieldValue::UInt32(555555));
         preset_obj.insert(
-            "crystals".to_string(),
+            "crystals".into(),
             FieldValue::Array(vec![FieldValue::Object(cr1)]),
         );
 
@@ -1011,10 +1011,10 @@ array<string> notes
                             .unwrap()
                             .push(format!("parsed-order-0:len={}", count));
                         let mut item = BTreeMap::new();
-                        item.insert("index".to_string(), FieldValue::UInt32(0));
-                        item.insert("value".to_string(), FieldValue::UInt32(381290));
+                        item.insert("index".into(), FieldValue::UInt32(0));
+                        item.insert("value".into(), FieldValue::UInt32(381290));
                         ev.insert(
-                            "version".to_string(),
+                            "version".into(),
                             FieldValue::Array(vec![FieldValue::Object(item)]),
                         );
 
@@ -1088,7 +1088,7 @@ array<string> notes
         }
 
         let mut init_msg = BTreeMap::new();
-        init_msg.insert("version".to_string(), FieldValue::Array(vec![]));
+        init_msg.insert("version".into(), FieldValue::Array(vec![]));
         let raw_msg = dispatch
             .write_packet_bytes("C_CHECK_VERSION", Some(1), &init_msg)
             .unwrap();

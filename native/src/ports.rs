@@ -148,12 +148,13 @@ fn string(value: Option<&FieldValue>) -> Option<&str> {
         None
     }
 }
+type Poll = Arc<dyn Fn(&mut Dispatch) -> Result<()> + Send + Sync>;
 pub(crate) struct Port {
     pub(crate) owner: Owner,
     pub(crate) settings: Option<Arc<Settings>>,
     pub(crate) save: bool,
     pub(crate) cleanup: Option<Arc<dyn Fn() + Send + Sync>>,
-    pub(crate) poll: Option<Arc<dyn Fn(&mut Dispatch) -> Result<()> + Send + Sync>>,
+    pub(crate) poll: Option<Poll>,
     pub(crate) save_state: Option<Arc<dyn Fn() -> Value + Send + Sync>>,
     pub(crate) restore_state: Option<Arc<dyn Fn(Value) + Send + Sync>>,
 }
@@ -191,6 +192,8 @@ pub struct Manager {
     available: HashSet<String>,
     dependencies: HashMap<String, Vec<String>>,
     active: Mutex<indexmap::IndexMap<String, Port>>,
+    /// The checks `tick` runs, in the order of `active`; rebuilt after `active` changes.
+    polls: Mutex<Option<Arc<[(Owner, Poll)]>>>,
     mod_config_seq_seen: AtomicU64,
     macro_config_seen: AtomicU64,
     reload_seq_seen: AtomicU64,
@@ -228,6 +231,7 @@ impl Manager {
             reload_seen,
             services,
             active: Mutex::new(indexmap::IndexMap::new()),
+            polls: Mutex::new(None),
         })
     }
     pub fn load(&self, id: &str, dispatch: &mut Dispatch) -> Result<bool> {
@@ -289,6 +293,7 @@ impl Manager {
         ) {
             Ok(port) => {
                 self.active.lock().unwrap().insert(id, port);
+                *self.polls.lock().unwrap() = None;
                 Ok(true)
             }
             Err(error) => {
@@ -315,6 +320,7 @@ impl Manager {
             self.unload(&dependent, dispatch)?;
         }
         let port = self.active.lock().unwrap().shift_remove(&id);
+        *self.polls.lock().unwrap() = None;
         let Some(port) = port else { return Ok(false) };
         self.runtime.clone().emit(
             dispatch,
@@ -349,6 +355,8 @@ impl Manager {
                 target += 1;
             }
         }
+        drop(active);
+        *self.polls.lock().unwrap() = None;
     }
 
     pub fn control(
@@ -490,19 +498,21 @@ impl Manager {
                 }
             }
         }
-        let callbacks: Vec<_> = self
-            .active
-            .lock()
-            .unwrap()
-            .values()
-            .filter(|port| port.owner.is_active())
-            .filter_map(|port| port.poll.clone())
-            .collect();
-        for callback in callbacks {
+        for (_, callback) in self.polls().iter().filter(|(owner, _)| owner.is_active()) {
             if let Err(error) = callback(dispatch) {
                 self.runtime.record_error(format!("{error:#}"));
             }
         }
+    }
+    fn polls(&self) -> Arc<[(Owner, Poll)]> {
+        let mut polls = self.polls.lock().unwrap();
+        polls
+            .get_or_insert_with(|| {
+                let active = self.active.lock().unwrap();
+                let polled = |port: &Port| Some((port.owner.clone(), port.poll.clone()?));
+                active.values().filter_map(polled).collect()
+            })
+            .clone()
     }
     pub fn active(&self) -> Vec<String> {
         let mut names: Vec<_> = self.active.lock().unwrap().keys().cloned().collect();

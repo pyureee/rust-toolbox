@@ -22,7 +22,7 @@ use std::{
 };
 use toolbox_core::{
     CompiledDefinition, CowHookOutcome as C, Dispatch, FieldValue, FlatField, FlatReader,
-    HookFilter, HookOptions, SkillId, Vec3,
+    HookFilter, HookOptions, Name, SkillId, Vec3,
 };
 #[derive(Clone, Copy, Debug)]
 pub struct PlayerSnap {
@@ -623,13 +623,13 @@ fn options(order: f64, fake: Option<bool>) -> HookOptions {
 fn cached(value: Value) -> Cached {
     Arc::new(Mutex::new(value.into()))
 }
-fn field_vec3(fields: &BTreeMap<String, FieldValue>, key: &str) -> Option<Vec3> {
+fn field_vec3(fields: &BTreeMap<Name, FieldValue>, key: &str) -> Option<Vec3> {
     match fields.get(key) {
         Some(FieldValue::Vec3(v) | FieldValue::Vec3fa(v)) => Some(*v),
         _ => None,
     }
 }
-fn field_f64(fields: &BTreeMap<String, FieldValue>, key: &str) -> Option<f64> {
+fn field_f64(fields: &BTreeMap<Name, FieldValue>, key: &str) -> Option<f64> {
     match fields.get(key) {
         Some(FieldValue::Angle(v) | FieldValue::Double(v)) => Some(*v),
         Some(FieldValue::Float(v)) => Some(f64::from(*v)),
@@ -643,7 +643,7 @@ fn field_f64(fields: &BTreeMap<String, FieldValue>, key: &str) -> Option<f64> {
         _ => None,
     }
 }
-fn field_skill_id(fields: &BTreeMap<String, FieldValue>, key: &str) -> u32 {
+fn field_skill_id(fields: &BTreeMap<Name, FieldValue>, key: &str) -> u32 {
     match fields.get(key) {
         Some(FieldValue::SkillId(s) | FieldValue::SkillId32(s)) => s.id,
         Some(v) => v.as_u64().unwrap_or(0) as u32,
@@ -1605,7 +1605,7 @@ impl Core {
         &self,
         dispatch: &mut Dispatch,
         name: &str,
-        fields: &BTreeMap<String, FieldValue>,
+        fields: &BTreeMap<Name, FieldValue>,
         fake: bool,
     ) {
         let source = match name {
@@ -1866,7 +1866,7 @@ impl Core {
         }
         PositionOutcome::Pass
     }
-    fn position_fields(&self, name: &str, fields: &BTreeMap<String, FieldValue>) -> PositionOutcome {
+    fn position_fields(&self, name: &str, fields: &BTreeMap<Name, FieldValue>) -> PositionOutcome {
         if matches!(name, "S_INSTANT_MOVE" | "S_ACTION_STAGE" | "S_ACTION_END")
             && !fields
                 .get("gameId")

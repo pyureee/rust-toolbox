@@ -1,5 +1,5 @@
 use crate::codec::{
-    build_system_message, compile_def_str, parse_system_message, CompiledDefinition, FieldValue,
+    build_system_message, compile_def_str, parse_system_message, CompiledDefinition, FieldValue, Name,
     FlatLayout, FlatReader, ParsedSystemMessage,
 };
 use crate::crypto::{PacketIntegrity, PaddingTable};
@@ -97,7 +97,7 @@ pub enum ParsedHookOutcome {
 pub enum CowHookOutcome {
     Pass,
     Silenced,
-    Modified(BTreeMap<String, FieldValue>),
+    Modified(BTreeMap<Name, FieldValue>),
 }
 
 pub struct PacketView<'a> {
@@ -140,7 +140,7 @@ impl<'a> PacketView<'a> {
     pub fn flat(&self) -> Option<FlatReader<'a>> {
         self.flat?.reader(self.bytes)
     }
-    pub fn parsed(&mut self, dispatch: &mut Dispatch) -> Result<&BTreeMap<String, FieldValue>> {
+    pub fn parsed(&mut self, dispatch: &mut Dispatch) -> Result<&BTreeMap<Name, FieldValue>> {
         let pos = match self.parsed_cache.find(self.version) {
             Some(pos) => pos,
             None => {
@@ -178,7 +178,7 @@ pub enum HookKind {
         callback: Arc<
             dyn Fn(
                     &mut Dispatch,
-                    &mut BTreeMap<String, FieldValue>,
+                    &mut BTreeMap<Name, FieldValue>,
                     bool,
                     &EventMetadata,
                 ) -> ParsedHookOutcome
@@ -193,7 +193,7 @@ pub enum HookKind {
         callback: Arc<
             dyn Fn(
                     &mut Dispatch,
-                    &BTreeMap<String, FieldValue>,
+                    &BTreeMap<Name, FieldValue>,
                     bool,
                     &EventMetadata,
                 ) -> Option<bool>
@@ -208,7 +208,7 @@ pub enum HookKind {
         callback: Arc<
             dyn Fn(
                     &mut Dispatch,
-                    &BTreeMap<String, FieldValue>,
+                    &BTreeMap<Name, FieldValue>,
                     bool,
                     &EventMetadata,
                 ) -> CowHookOutcome
@@ -278,7 +278,7 @@ impl OpcodeBits {
     }
 }
 
-type ParsedPacket = (u32, BTreeMap<String, FieldValue>);
+type ParsedPacket = (u32, BTreeMap<Name, FieldValue>);
 #[derive(Default)]
 struct ParsedCache {
     first: Option<ParsedPacket>,
@@ -292,10 +292,10 @@ impl ParsedCache {
         if self.first.is_none() { self.first = Some(packet); 0 }
         else { self.rest.push(packet); self.rest.len() }
     }
-    fn get(&self, pos: usize) -> &BTreeMap<String, FieldValue> {
+    fn get(&self, pos: usize) -> &BTreeMap<Name, FieldValue> {
         if pos == 0 { &self.first.as_ref().unwrap().1 } else { &self.rest[pos-1].1 }
     }
-    fn take(&mut self, pos: usize) -> BTreeMap<String, FieldValue> {
+    fn take(&mut self, pos: usize) -> BTreeMap<Name, FieldValue> {
         if pos == 0 { std::mem::replace(&mut self.first, self.rest.pop()).unwrap().1 }
         else { self.rest.swap_remove(pos-1).1 }
     }
@@ -605,7 +605,7 @@ impl Dispatch {
         name: &str,
         version: Option<u32>,
         buf: &[u8],
-    ) -> Result<BTreeMap<String, FieldValue>> {
+    ) -> Result<BTreeMap<Name, FieldValue>> {
         let (_, compiled) = self.get_compiled_definition(name, version)?;
         compiled.parse(buf)
     }
@@ -614,7 +614,7 @@ impl Dispatch {
         &mut self,
         name: &str,
         version: Option<u32>,
-        data: &BTreeMap<String, FieldValue>,
+        data: &BTreeMap<Name, FieldValue>,
     ) -> Result<Vec<u8>> {
         let code = self
             .opcode_for_name(name)
@@ -740,7 +740,7 @@ impl Dispatch {
     where
         F: Fn(
                 &mut Dispatch,
-                &mut BTreeMap<String, FieldValue>,
+                &mut BTreeMap<Name, FieldValue>,
                 bool,
                 &EventMetadata,
             ) -> ParsedHookOutcome
@@ -786,7 +786,7 @@ impl Dispatch {
         cb: F,
     ) -> Result<u64>
     where
-        F: Fn(&mut Dispatch, &BTreeMap<String, FieldValue>, bool, &EventMetadata) -> Option<bool>
+        F: Fn(&mut Dispatch, &BTreeMap<Name, FieldValue>, bool, &EventMetadata) -> Option<bool>
             + Send
             + Sync
             + 'static,
@@ -922,7 +922,7 @@ impl Dispatch {
         cb: F,
     ) -> Result<u64>
     where
-        F: Fn(&mut Dispatch, &BTreeMap<String, FieldValue>, bool, &EventMetadata) -> CowHookOutcome
+        F: Fn(&mut Dispatch, &BTreeMap<Name, FieldValue>, bool, &EventMetadata) -> CowHookOutcome
             + Send
             + Sync
             + 'static,
@@ -1039,7 +1039,7 @@ impl Dispatch {
         outgoing: bool,
         name: &str,
         version: Option<u32>,
-        data: &BTreeMap<String, FieldValue>,
+        data: &BTreeMap<Name, FieldValue>,
     ) -> Result<bool> {
         let raw = self.write_packet_bytes(name, version, data)?;
         self.write_raw_packet(outgoing, raw)

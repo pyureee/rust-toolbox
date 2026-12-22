@@ -15,7 +15,7 @@ use std::{
         Arc, Mutex,
     },
 };
-use toolbox_core::{Dispatch, FieldValue, HookFilter, HookOptions};
+use toolbox_core::{Dispatch, FieldValue, HookFilter, HookOptions, Name};
 fn minimum(a: f64, b: f64) -> f64 {
     if a.is_nan() || b.is_nan() {
         f64::NAN
@@ -74,7 +74,7 @@ fn options(order: f64) -> HookOptions {
         once: false,
     }
 }
-fn field_f64(fields: &BTreeMap<String, FieldValue>, key: &str) -> f64 {
+fn field_f64(fields: &BTreeMap<Name, FieldValue>, key: &str) -> f64 {
     match fields.get(key) {
         Some(FieldValue::Angle(v) | FieldValue::Double(v)) => *v,
         Some(FieldValue::Float(v)) => f64::from(*v),
@@ -88,7 +88,7 @@ fn field_f64(fields: &BTreeMap<String, FieldValue>, key: &str) -> f64 {
         _ => f64::NAN,
     }
 }
-fn field_pos(fields: &BTreeMap<String, FieldValue>, key: &str) -> (Position, bool) {
+fn field_pos(fields: &BTreeMap<Name, FieldValue>, key: &str) -> (Position, bool) {
     match fields.get(key) {
         Some(FieldValue::Vec3(v) | FieldValue::Vec3fa(v)) => (
             Position {
@@ -1034,7 +1034,7 @@ impl Library {
             }
         }
     }
-    fn entity_event_fields(&self, name: &str, fields: &BTreeMap<String, FieldValue>) {
+    fn entity_event_fields(&self, name: &str, fields: &BTreeMap<Name, FieldValue>) {
         let key = if matches!(name, "S_CREATURE_CHANGE_HP" | "S_CHANGE_RELATION") {
             "target"
         } else {

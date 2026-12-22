@@ -10,14 +10,14 @@ use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex,
     },
 };
 use toolbox_core::{Dispatch, FieldValue as F, HookFilter, HookOptions, RawHookOutcome};
-pub(super) type Packet = BTreeMap<String, F>;
+pub(super) type Packet = BTreeMap<toolbox_core::Name, F>;
 pub(super) type Cached = Arc<Mutex<Packet>>;
 pub(super) struct DataIndex {
     pub important_abns: HashSet<u64>,
@@ -91,13 +91,16 @@ impl DataIndex {
         }
     }
 }
+fn read_data(folder: &Path, name: &str) -> Result<Vec<u8>> {
+    fs::read(folder.join(name)).with_context(|| format!("Reading FPS data {name}"))
+}
 pub(super) struct Data {
     pub misc: Value,
     pub abnormal: Value,
     pub spawns: Value,
     pub skills: IndexMap<String, IndexMap<String, Value>>,
-    pub npcs: Vec<Value>,
     pub index: DataIndex,
+    pub folder: PathBuf,
 }
 pub(super) struct State {
     pub me: Option<u64>,
@@ -584,12 +587,18 @@ impl Engine {
                 state.projectile_debug,
             )
         };
+        // 18,000 names that only this page shows, so they are not kept in memory.
+        let npcs: Vec<Value> = if matches!(page, "npc" | "searchnpc" | "npcsearch") {
+            serde_json::from_slice(&read_data(&self.data.folder, "npcData.json")?)?
+        } else {
+            Vec::new()
+        };
         let view = super::ui::View {
             cfg: &cfg,
             misc: &self.data.misc,
             users: &users,
             skills: &self.data.skills,
-            npcs: &self.data.npcs,
+            npcs: &npcs,
             abn_debug: abn,
             proj_debug: proj,
         };
@@ -613,9 +622,7 @@ pub(crate) fn install(
     services: &Services,
 ) -> Result<Port> {
     let directory = root.join("modules/fps-utils/lib/data");
-    let read = |name: &str| -> Result<Vec<u8>> {
-        fs::read(directory.join(name)).with_context(|| format!("Reading FPS data {name}"))
-    };
+    let read = |name: &str| read_data(&directory, name);
     let settings = services.settings.get("fps-utils")?;
     let initial_rev = settings.revision();
     let initial_cfg = settings.data_shared();
@@ -652,8 +659,8 @@ pub(crate) fn install(
             abnormal,
             spawns,
             skills: serde_json::from_slice(&read("skillString.json")?)?,
-            npcs: serde_json::from_slice(&read("npcData.json")?)?,
             index,
+            folder: directory.clone(),
         },
         runtime: runtime.clone(),
         owner: owner.clone(),

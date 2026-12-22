@@ -20,9 +20,9 @@ use std::{
     time::Duration,
 };
 use toolbox_core::{
-    codec::CompiledDefinition, Dispatch, FieldValue as F, HookFilter, HookOptions, RawHookOutcome,
+    codec::CompiledDefinition, Dispatch, FieldValue as F, HookFilter, HookOptions, Name, RawHookOutcome,
 };
-type Packet = BTreeMap<String, F>;
+type Packet = BTreeMap<Name, F>;
 trait PacketFields {
     fn field(&self,name:&str)->Option<std::borrow::Cow<'_,F>>;
 }

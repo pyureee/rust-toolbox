@@ -721,9 +721,24 @@ impl Catalog {
                     .all(|c| c.is_ascii_alphanumeric() || c == '-'),
             "Invalid meter region"
         );
+        // Three separate sets of files, read side by side: logging in waits for this.
+        std::thread::scope(|scope| {
+            let hotdots = scope.spawn(|| Self::load_hotdots(root, region));
+            let skills = scope.spawn(|| Self::load_skills(root, region));
+            let mut value = Self::load_monsters(root, region)?;
+            let joined = |_| anyhow::anyhow!("Meter data reader stopped");
+            value.hotdots = hotdots.join().map_err(joined)??;
+            let skills = skills.join().map_err(joined)??;
+            value.skills = skills.skills;
+            value.skill_atoms = skills.skill_atoms;
+            value.skill_atom_ids = skills.skill_atom_ids;
+            value.skill_by_class = skills.skill_by_class;
+            value.shrink_to_fit();
+            Ok(value)
+        })
+    }
+    fn load_monsters(root: &Path, region: &str) -> Result<Self> {
         let mut value = Self::default();
-        // Load monster XML first so its temporary roxmltree DOM is freed before
-        // hotdots and skills allocate, keeping peak heap low.
         value.monsters(
             &std::fs::read_to_string(root.join(format!("monsters/monsters-{region}.xml")))?,
             false,
@@ -737,20 +752,23 @@ impl Catalog {
         value.npcs.shrink_to_fit();
         value.zones.shrink_to_fit();
         value.load_world_data(root, region);
+        Ok(value)
+    }
+    fn load_hotdots(root: &Path, region: &str) -> Result<crate::abnormality::HotDots> {
+        let mut value = crate::abnormality::HotDots::default();
+        let mut intern = HashSet::new();
         let hotdots = root.join(format!("hotdot/hotdot-{region}.tsv"));
         if hotdots.exists() {
-            value.hotdots.load_tsv_with_intern(
-                &std::fs::read_to_string(hotdots)?,
-                &mut value.text_intern,
-            )?;
+            value.load_tsv_with_intern(&std::fs::read_to_string(hotdots)?, &mut intern)?;
         }
         let short = root.join(format!("hotdot/hotdot-short-{region}.tsv"));
         if short.exists() {
-            value.hotdots.short_names_with_intern(
-                &std::fs::read_to_string(short)?,
-                &mut value.text_intern,
-            )?;
+            value.short_names_with_intern(&std::fs::read_to_string(short)?, &mut intern)?;
         }
+        Ok(value)
+    }
+    fn load_skills(root: &Path, region: &str) -> Result<Self> {
+        let mut value = Self::default();
         let overrides = root.join(format!("skills/skills-override-{region}.tsv"));
         if overrides.exists() {
             value.skill_tsv(&std::fs::read_to_string(overrides)?)?;
@@ -784,7 +802,6 @@ impl Catalog {
                 }
             }
         }
-        value.shrink_to_fit();
         Ok(value)
     }
     pub fn skill(&self, race: &str, gender: &str, class: &str, id: u32) -> Option<&Skill> {

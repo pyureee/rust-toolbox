@@ -143,6 +143,10 @@ impl Customize {
     }
 }
 
+/// A packet field name. Every packet of one kind shares its names with the
+/// compiled definition, so taking a packet apart copies no text for them.
+pub type Name = Arc<str>;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum FieldValue {
     Bool(bool),
@@ -163,19 +167,19 @@ pub enum FieldValue {
     Customize(Customize),
     String(String),
     Bytes(Vec<u8>),
-    Object(BTreeMap<String, FieldValue>),
+    Object(BTreeMap<Name, FieldValue>),
     Array(Vec<FieldValue>),
 }
 
 impl FieldValue {
-    pub fn as_object(&self) -> Option<&BTreeMap<String, FieldValue>> {
+    pub fn as_object(&self) -> Option<&BTreeMap<Name, FieldValue>> {
         match self {
             FieldValue::Object(map) => Some(map),
             _ => None,
         }
     }
 
-    pub fn as_object_mut(&mut self) -> Option<&mut BTreeMap<String, FieldValue>> {
+    pub fn as_object_mut(&mut self) -> Option<&mut BTreeMap<Name, FieldValue>> {
         match self {
             FieldValue::Object(map) => Some(map),
             _ => None,
@@ -219,10 +223,10 @@ pub enum CompiledFieldType {
     Customize,
     String,
     Bytes,
-    Object(Vec<(String, CompiledFieldType)>),
+    Object(Vec<(Name, CompiledFieldType)>),
     Array {
         subtype: Option<Box<CompiledFieldType>>,
-        fields: Vec<(String, CompiledFieldType)>,
+        fields: Vec<(Name, CompiledFieldType)>,
         flags: Vec<String>,
     },
 }
@@ -230,7 +234,7 @@ pub enum CompiledFieldType {
 #[derive(Debug, Clone)]
 pub enum CompiledDefinition {
     Standard {
-        fields: Vec<(String, CompiledFieldType)>,
+        fields: Vec<(Name, CompiledFieldType)>,
         has_padding: bool,
         has_refs: bool,
         has_interleaved: bool,
@@ -370,7 +374,7 @@ impl FlatLayout {
         };
         Self::compile_fields(fields, *has_padding)
     }
-    fn compile_fields(fields: &[(String, CompiledFieldType)], has_padding: bool) -> Option<Self> {
+    fn compile_fields(fields: &[(Name, CompiledFieldType)], has_padding: bool) -> Option<Self> {
         let mut layout = Self {
             fields: HashMap::new(),
             arrays: Vec::new(),
@@ -381,13 +385,13 @@ impl FlatLayout {
         fn visit(
             layout: &mut FlatLayout,
             seen_array: &mut bool,
-            fields: &[(String, CompiledFieldType)],
+            fields: &[(Name, CompiledFieldType)],
             prefix: &str,
         ) -> Option<()> {
             use CompiledFieldType::*;
             for (name, ty) in fields {
                 let path = if prefix.is_empty() {
-                    name.clone()
+                    name.to_string()
                 } else {
                     format!("{prefix}{name}")
                 };
@@ -433,7 +437,7 @@ impl FlatLayout {
                                     (pod_size(sub_ty), FlatFieldKind::from_compiled(sub_ty))
                                 {
                                     layout.array_fields.insert(
-                                        (path.clone(), sub_name.clone()),
+                                        (path.clone(), sub_name.to_string()),
                                         (
                                             arr_meta,
                                             FlatField {
@@ -726,32 +730,32 @@ enum CodecStep {
         slot: u16,
     },
     String {
-        name: String,
+        name: Name,
         slot: u16,
     },
     Bytes {
-        name: String,
+        name: Name,
         slot: u16,
     },
     Object {
-        name: String,
+        name: Name,
         steps: Vec<CodecStep>,
     },
     Array {
-        name: String,
+        name: Name,
         slot: u16,
         subtype: Option<Box<CompiledFieldType>>,
         steps: Vec<CodecStep>,
     },
     Pod {
-        name: String,
+        name: Name,
         ty: CompiledFieldType,
     },
 }
 
 #[derive(Debug, Clone)]
 struct InterleavedArrayPlan {
-    name: String,
+    name: Name,
     slot: u16,
     subtype: Option<Box<CompiledFieldType>>,
     steps: Vec<EncodeStep>,
@@ -772,20 +776,20 @@ enum EncodeStep {
         slot: u16,
     },
     String {
-        name: String,
+        name: Name,
         slot: u16,
     },
     Bytes {
-        name: String,
+        name: Name,
         slot: u16,
     },
     Object {
-        name: String,
+        name: Name,
         steps: Vec<EncodeStep>,
         invalid_interleaved: bool,
     },
     Array {
-        name: String,
+        name: Name,
         slot: u16,
         subtype: Option<Box<CompiledFieldType>>,
         steps: Vec<EncodeStep>,
@@ -795,7 +799,7 @@ enum EncodeStep {
         arrays: Vec<InterleavedArrayPlan>,
     },
     Pod {
-        name: String,
+        name: Name,
         ty: CompiledFieldType,
     },
 }
@@ -815,7 +819,7 @@ fn assign_ref_slot(
 }
 
 fn build_decode_steps(
-    fields: &[(String, CompiledFieldType)],
+    fields: &[(Name, CompiledFieldType)],
     prefix: &str,
     slot_map: &mut HashMap<String, u16>,
 ) -> Result<Vec<CodecStep>> {
@@ -875,7 +879,7 @@ fn build_decode_steps(
 }
 
 fn build_encode_steps(
-    fields: &[(String, CompiledFieldType)],
+    fields: &[(Name, CompiledFieldType)],
     prefix: &str,
     slot_map: &mut HashMap<String, u16>,
 ) -> Result<(Vec<EncodeStep>, bool)> {
@@ -993,7 +997,7 @@ fn build_encode_steps(
 }
 
 fn build_codec_plan(
-    fields: &[(String, CompiledFieldType)],
+    fields: &[(Name, CompiledFieldType)],
     has_refs: bool,
     has_interleaved: bool,
 ) -> Result<CodecPlan> {
@@ -1050,7 +1054,7 @@ impl<T: Copy> RefSlots<T> {
     }
 }
 
-fn analyze_fields(fields: &[(String, CompiledFieldType)]) -> (bool, bool, usize) {
+fn analyze_fields(fields: &[(Name, CompiledFieldType)]) -> (bool, bool, usize) {
     let mut has_refs = false;
     let mut has_interleaved = false;
     let mut fixed = 0usize;
@@ -1264,31 +1268,31 @@ fn parse_scalar_type(name: &str) -> Result<CompiledFieldType> {
 fn flatten_group(
     group: &RawAstGroup,
     implicit_meta: bool,
-) -> Result<Vec<(String, CompiledFieldType)>> {
+) -> Result<Vec<(Name, CompiledFieldType)>> {
     let mut out = Vec::new();
     if implicit_meta {
         for (k, node) in &group.meta {
             if let RawAstNode::Scalar(s) = node {
-                out.push((k.clone(), parse_scalar_type(s)?));
+                out.push((k.as_str().into(), parse_scalar_type(s)?));
             }
         }
     }
     for (k, node) in &group.items {
         match node {
             RawAstNode::Scalar(s) => {
-                out.push((k.clone(), parse_scalar_type(s)?));
+                out.push((k.as_str().into(), parse_scalar_type(s)?));
             }
             RawAstNode::Group(sub) => {
                 let sub_fields = flatten_group(sub, implicit_meta)?;
                 if sub.group_type == "object" {
-                    out.push((k.clone(), CompiledFieldType::Object(sub_fields)));
+                    out.push((k.as_str().into(), CompiledFieldType::Object(sub_fields)));
                 } else if sub.group_type == "array" {
                     let subtype = match &sub.subtype {
                         Some(st) => Some(Box::new(parse_scalar_type(st)?)),
                         None => None,
                     };
                     out.push((
-                        k.clone(),
+                        k.as_str().into(),
                         CompiledFieldType::Array {
                             subtype,
                             fields: sub_fields,
@@ -1305,7 +1309,7 @@ fn flatten_group(
 }
 
 /// Parses a `.def` definition string into a `CompiledDefinition`, matching `tera-data-parser/lib/parsers/def.js`.
-fn flat_write_supported(fields:&[(String,CompiledFieldType)],has_refs:bool)->bool {
+fn flat_write_supported(fields:&[(Name,CompiledFieldType)],has_refs:bool)->bool {
     if !has_refs {return fields.iter().all(|(_,ty)|!matches!(ty,CompiledFieldType::Object(_)));}
         // Verify all ref fields are flat POD-element arrays (at most 4 ref arrays).
         let mut ref_count = 0usize;
@@ -1594,9 +1598,9 @@ fn read_utf16le_z(buf: &[u8], pos: usize) -> Result<(String, usize)> {
 
 fn decode_pod_fields(
     buf: &[u8],
-    fields: &[(String, CompiledFieldType)],
+    fields: &[(Name, CompiledFieldType)],
     pos: &mut usize,
-    target: &mut BTreeMap<String, FieldValue>,
+    target: &mut BTreeMap<Name, FieldValue>,
 ) -> Result<()> {
     for (name, ty) in fields {
         match ty {
@@ -1715,7 +1719,7 @@ fn decode_plan_steps(
     pos: &mut usize,
     counts: &mut RefSlots<u32>,
     offsets: &mut RefSlots<u32>,
-    target: &mut BTreeMap<String, FieldValue>,
+    target: &mut BTreeMap<Name, FieldValue>,
 ) -> Result<()> {
     for step in steps {
         match step {
@@ -1876,13 +1880,13 @@ fn write_f64(buf: &mut Vec<u8>, pos: usize, val: f64) {
 
 #[inline]
 fn lookup_field_path<'a>(
-    data: &'a BTreeMap<String, FieldValue>,
+    data: &'a BTreeMap<Name, FieldValue>,
     path: &[String],
 ) -> Option<&'a FieldValue> {
     let first = path.first()?;
-    let mut cur = data.get(first)?;
+    let mut cur = data.get(first.as_str())?;
     for p in &path[1..] {
-        cur = cur.as_object()?.get(p)?;
+        cur = cur.as_object()?.get(p.as_str())?;
     }
     Some(cur)
 }
@@ -2091,9 +2095,9 @@ fn write_utf16le_z(buf: &mut Vec<u8>, pos: &mut usize, s: &str) {
 
 fn encode_pod_fields(
     buf: &mut Vec<u8>,
-    fields: &[(String, CompiledFieldType)],
+    fields: &[(Name, CompiledFieldType)],
     pos: &mut usize,
-    data: Option<&BTreeMap<String, FieldValue>>,
+    data: Option<&BTreeMap<Name, FieldValue>>,
 ) -> Result<()> {
     for (name, ty) in fields {
         match ty {
@@ -2116,7 +2120,7 @@ fn encode_plan_steps(
     invalid_interleaved: bool,
     pos: &mut usize,
     offset_slots: &mut RefSlots<usize>,
-    data: Option<&BTreeMap<String, FieldValue>>,
+    data: Option<&BTreeMap<Name, FieldValue>>,
 ) -> Result<()> {
     if invalid_interleaved {
         bail!("Interleaved arrays must be consecutive fields!");
@@ -2334,7 +2338,7 @@ impl CompiledDefinition {
         }
     }
 
-    pub fn parse(&self, buf: &[u8]) -> Result<BTreeMap<String, FieldValue>> {
+    pub fn parse(&self, buf: &[u8]) -> Result<BTreeMap<Name, FieldValue>> {
         let mut pos = 4 + if self.has_padding() { 8 } else { 0 };
         match self {
             CompiledDefinition::Standard {
@@ -2375,10 +2379,10 @@ impl CompiledDefinition {
                     let dbid = read_u64(buf, offset_items + 8)?;
                     let passivity_set = read_u32(buf, offset_items + 16)?;
                     let mut m = BTreeMap::new();
-                    m.insert("slot".to_string(), FieldValue::UInt32(slot));
-                    m.insert("dbid".to_string(), FieldValue::UInt64(dbid));
+                    m.insert("slot".into(), FieldValue::UInt32(slot));
+                    m.insert("dbid".into(), FieldValue::UInt64(dbid));
                     m.insert(
-                        "passivitySet".to_string(),
+                        "passivitySet".into(),
                         FieldValue::UInt32(passivity_set),
                     );
                     items.push(FieldValue::Object(m));
@@ -2393,23 +2397,23 @@ impl CompiledDefinition {
                     let slot = read_u32(buf, offset_crystals + 4)?;
                     let id = read_u32(buf, offset_crystals + 8)?;
                     let mut m = BTreeMap::new();
-                    m.insert("slot".to_string(), FieldValue::UInt32(slot));
-                    m.insert("id".to_string(), FieldValue::UInt32(id));
+                    m.insert("slot".into(), FieldValue::UInt32(slot));
+                    m.insert("id".into(), FieldValue::UInt32(id));
                     crystals.push(FieldValue::Object(m));
                     offset_crystals = next;
                     idx_crystals += 1;
                 }
 
                 let mut out = BTreeMap::new();
-                out.insert("gameId".to_string(), FieldValue::UInt64(game_id));
-                out.insert("items".to_string(), FieldValue::Array(items));
-                out.insert("crystals".to_string(), FieldValue::Array(crystals));
+                out.insert("gameId".into(), FieldValue::UInt64(game_id));
+                out.insert("items".into(), FieldValue::Array(items));
+                out.insert("crystals".into(), FieldValue::Array(crystals));
                 Ok(out)
             }
         }
     }
 
-    pub fn write(&self, opcode: u16, data: &BTreeMap<String, FieldValue>) -> Result<Vec<u8>> {
+    pub fn write(&self, opcode: u16, data: &BTreeMap<Name, FieldValue>) -> Result<Vec<u8>> {
         let header_len = 4 + if self.has_padding() { 8 } else { 0 };
         let initial_cap = match self {
             CompiledDefinition::Standard {
@@ -2594,7 +2598,7 @@ impl CompiledDefinition {
                     let len = lookup_array(name).map(|a| a.len() as u16).unwrap_or(0);
                     write_u16(&mut buf, pos, len);
                     pos += 2;
-                    slots[slot_len] = (name.as_str(), pos);
+                    slots[slot_len] = (name, pos);
                     slot_len += 1;
                     write_u16(&mut buf, pos, 0);
                     pos += 2;
@@ -2612,7 +2616,7 @@ impl CompiledDefinition {
                     }
                     let mut last_slot = slots[..slot_len]
                         .iter()
-                        .find(|(k, _)| *k == name.as_str())
+                        .find(|(k, _)| *k == &**name)
                         .map(|(_, s)| *s)
                         .ok_or_else(|| anyhow!("Missing refArray slot for {}", name))?;
                     for elem_val in arr {
@@ -2701,7 +2705,7 @@ impl CompiledDefinition {
                     let len = array_len(name) as u16;
                     write_u16(&mut buf, pos, len);
                     pos += 2;
-                    slots[slot_len] = (name.as_str(), pos);
+                    slots[slot_len] = (name, pos);
                     slot_len += 1;
                     write_u16(&mut buf, pos, 0);
                     pos += 2;
@@ -2717,7 +2721,7 @@ impl CompiledDefinition {
                     }
                     let mut last_slot = slots[..slot_len]
                         .iter()
-                        .find(|(k, _)| *k == name.as_str())
+                        .find(|(k, _)| *k == &**name)
                         .map(|(_, s)| *s)
                         .ok_or_else(|| anyhow!("Missing refArray slot for {}", name))?;
                     for idx in 0..len {

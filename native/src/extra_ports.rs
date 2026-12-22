@@ -302,7 +302,7 @@ pub(crate) fn install(
         }
         "anti-bodyblock" => {
             let members = Arc::new(Mutex::new(IndexSet::<u64>::new()));
-            let cache = Arc::new(Mutex::new(BTreeMap::<String, FieldValue>::new()));
+            let cache = Arc::new(Mutex::new(BTreeMap::<toolbox_core::Name, FieldValue>::new()));
             let settings = services.settings.get(id)?;
             let enabled = Arc::new(AtomicBool::new(settings.enabled("enabled")));
             let interval = Arc::new(Mutex::new(None::<u64>));

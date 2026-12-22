@@ -14,7 +14,7 @@ use std::{
 use toolbox_core::{
     CowHookOutcome as C, Dispatch, FieldValue as F, HookFilter, HookOptions, RawHookOutcome as R,
 };
-type Event = BTreeMap<String, F>;
+type Event = BTreeMap<toolbox_core::Name, F>;
 fn number(event: &Event, key: &str) -> u64 {
     event.get(key).and_then(F::as_u64).unwrap_or(0)
 }

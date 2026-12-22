@@ -13,7 +13,7 @@ use std::{
         Arc, Mutex,
     },
 };
-use toolbox_core::{CompiledDefinition, CompiledFieldType, Dispatch, EventMetadata, FieldValue};
+use toolbox_core::{CompiledDefinition, CompiledFieldType, Dispatch, EventMetadata, FieldValue, Name};
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Filters {
     pub allowlist: Vec<String>,
@@ -141,7 +141,7 @@ fn field(value: &FieldValue) -> Value {
         FieldValue::Object(values) => Value::Object(
             values
                 .iter()
-                .map(|(name, value)| (name.clone(), field(value)))
+                .map(|(name, value)| (name.to_string(), field(value)))
                 .collect(),
         ),
         value => crate::game_model::value(value),
@@ -171,18 +171,18 @@ fn ordered_field(value: &FieldValue, kind: &CompiledFieldType) -> Value {
     }
 }
 fn ordered(
-    values: &std::collections::BTreeMap<String, FieldValue>,
-    schema: &[(String, CompiledFieldType)],
+    values: &std::collections::BTreeMap<Name, FieldValue>,
+    schema: &[(Name, CompiledFieldType)],
 ) -> Value {
     let mut result = serde_json::Map::new();
     for (name, kind) in schema {
         if let Some(value) = values.get(name) {
-            result.insert(name.clone(), ordered_field(value, kind));
+            result.insert(name.to_string(), ordered_field(value, kind));
         }
     }
     for (name, value) in values {
-        if !result.contains_key(name) {
-            result.insert(name.clone(), field(value));
+        if !result.contains_key(&**name) {
+            result.insert(name.to_string(), field(value));
         }
     }
     Value::Object(result)
@@ -467,7 +467,7 @@ impl Capture {
                 _ => Value::Object(
                     fields
                         .iter()
-                        .map(|(name, value)| (name.clone(), field(value)))
+                        .map(|(name, value)| (name.to_string(), field(value)))
                         .collect(),
                 ),
             },

@@ -14,8 +14,8 @@ use std::{
         Arc, Mutex,
     },
 };
-use toolbox_core::{Dispatch, FieldValue, HookFilter, HookOptions};
-pub type Packet = BTreeMap<String, FieldValue>;
+use toolbox_core::{Dispatch, FieldValue, HookFilter, HookOptions, Name};
+pub type Packet = BTreeMap<Name, FieldValue>;
 pub fn value(field: &FieldValue) -> Value {
     match field {
         FieldValue::Bool(v) => json!(v),
@@ -44,8 +44,13 @@ pub fn value(field: &FieldValue) -> Value {
 pub fn packet(fields: &Packet) -> Map<String, Value> {
     fields
         .iter()
-        .map(|(name, field)| (name.clone(), value(field)))
+        .map(|(name, field)| (name.to_string(), value(field)))
         .collect()
+}
+/// Only the named fields of a packet, for one that is too big to convert whole.
+pub fn fields(fields: &Packet, names: &[&str]) -> Value {
+    let field = |name: &&str| Some((name.to_string(), value(fields.get(*name)?)));
+    Value::Object(names.iter().filter_map(field).collect())
 }
 
 /// Converts a parsed packet to JSON at most once per `(Dispatch::current_packet_epoch, version)`

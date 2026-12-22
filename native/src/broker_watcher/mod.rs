@@ -43,7 +43,7 @@ use std::{
     },
 };
 use toolbox_core::{
-    Dispatch, FieldValue, HookFilter, HookOptions, ParsedHookOutcome, RawHookOutcome,
+    Dispatch, FieldValue, HookFilter, HookOptions, Name, ParsedHookOutcome, RawHookOutcome,
 };
 
 const SEARCH: &str = "C_TRADE_BROKER_WAITING_ITEM_LIST_NEW";
@@ -618,7 +618,7 @@ impl WatcherState {
 
     fn result(
         &mut self,
-        event: &BTreeMap<String, FieldValue>,
+        event: &BTreeMap<Name, FieldValue>,
         actions: &mut Actions,
     ) -> ParsedHookOutcome {
         let Some(scan_id) = self.current.as_ref().map(|c| c.id) else {
@@ -844,7 +844,7 @@ impl WatcherState {
     fn finish_detail(
         &mut self,
         scan_id: u64,
-        event: Option<&BTreeMap<String, FieldValue>>,
+        event: Option<&BTreeMap<Name, FieldValue>>,
         actions: &mut Actions,
     ) {
         let Some((watch, detail)) = self
@@ -911,7 +911,7 @@ impl WatcherState {
 
     fn tooltip(
         &mut self,
-        event: &BTreeMap<String, FieldValue>,
+        event: &BTreeMap<Name, FieldValue>,
         actions: &mut Actions,
     ) -> ParsedHookOutcome {
         self.prune_tooltips();
@@ -948,7 +948,7 @@ impl WatcherState {
         ParsedHookOutcome::Pass
     }
 
-    fn manual_tooltip(&mut self, event: &BTreeMap<String, FieldValue>, actions: &mut Actions) {
+    fn manual_tooltip(&mut self, event: &BTreeMap<Name, FieldValue>, actions: &mut Actions) {
         let Some(key) = tooltip_key_from_event(event) else {
             return;
         };
