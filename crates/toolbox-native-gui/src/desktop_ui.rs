@@ -1217,6 +1217,8 @@ impl Launcher {
                 | "macro-maker"
                 | "dynamic-day"
                 | "auto-boss-cards"
+                | "camera-control"
+                | "auto-pot"
         )
     }
     fn mod_settings(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -1461,6 +1463,23 @@ impl Launcher {
             }
             return;
         }
+        #[cfg(feature = "ui-verify")]
+        if matches!(page, "camera-input" | "camera-input-error") {
+            self.mod_settings("camera-control", cx);
+            if let Some(editor) = self.mod_settings_tab.as_ref().and_then(|tab| tab.editor.clone()) {
+                let text = if page == "camera-input" { "350" } else { "5000" };
+                editor.update(cx, |v, cx| v.preview_camera_input(text, cx));
+            }
+            return;
+        }
+        #[cfg(feature = "ui-verify")]
+        if page == "auto-pot-error" {
+            self.mod_settings("auto-pot", cx);
+            if let Some(editor) = self.mod_settings_tab.as_ref().and_then(|tab| tab.editor.clone()) {
+                editor.update(cx, |v, cx| v.preview_pot_input("Potion", cx));
+            }
+            return;
+        }
         if page == "dynamic-day" {
             self.mod_settings("dynamic-day", cx);
         } else if let Some(id) = page.strip_prefix("mod-settings:") {
@@ -1539,12 +1558,12 @@ mod mod_index_tests {
             "macro-maker",
             "dynamic-day",
             "auto-boss-cards",
+            "camera-control",
+            "auto-pot",
         ] {
             assert!(Launcher::mod_settings_enabled(id), "{id}");
         }
         for id in [
-            "auto-pot",
-            "camera-control",
             "ping",
             "shinra-meter-asura",
             "tera-guide",

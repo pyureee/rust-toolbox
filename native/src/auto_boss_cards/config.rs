@@ -26,13 +26,17 @@ pub fn defaults() -> Value {
         "enabled": true,
         "healerMagicResist": 0,
         "fixedCollectionEffect": 0,
-        "secondaryCollectionEffect": 0
+        "secondaryCollectionEffect": 0,
+        "changeDeck": false
     })
 }
 
 #[derive(Clone, PartialEq)]
 pub(super) struct Config {
     pub enabled: bool,
+    /// Named differently from the old `manageCards`, which saved settings may
+    /// still hold as true. Swapping the player's deck needs a fresh yes.
+    pub change_deck: bool,
     pub healer_mresist: f64,
     pub fixed_collection_effect: Option<Id>,
     pub secondary_collection_effect: Option<Id>,
@@ -64,6 +68,7 @@ impl Config {
             .filter(|&id| Some(id) != fixed_collection_effect);
         Self {
             enabled: data.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+            change_deck: data.get("changeDeck").and_then(Value::as_bool).unwrap_or(false),
             healer_mresist,
             fixed_collection_effect,
             secondary_collection_effect,

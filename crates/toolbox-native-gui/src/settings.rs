@@ -11,6 +11,7 @@ use std::{
 use toolbox_native::frontend::{block_settings, Controller};
 
 mod auto_block;
+mod auto_pot;
 
 #[derive(Clone, Copy, PartialEq)]
 struct Colors {
@@ -85,6 +86,16 @@ impl Section {
 
 // Preserve common acronyms and split snake_case, camelCase and acronym boundaries.
 fn field_label(module: &str, key: &str) -> String {
+    if module == "auto-pot" {
+        if let Some(name) = auto_pot::saved_label(key) {
+            return name.into();
+        }
+    }
+    if module == "camera-control" {
+        if let Some(name) = camera::saved_label(key) {
+            return name.into();
+        }
+    }
     if module == "macro-maker" {
         match key {
             "macro.enabled" => return "Enable Class Macros".into(),
@@ -323,6 +334,8 @@ pub struct SettingsWindow {
     color_picker_open: bool,
     boss_cards_collections: Vec<toolbox_native::auto_boss_cards::CollectionOption>,
     boss_cards_menu: Option<boss_cards::BossCardsSlot>,
+    potions: Value,
+    potions_error: Option<String>,
     boss_cards_bounds: [gpui::Bounds<gpui::Pixels>; 2],
     colors: Colors,
     focus: BTreeMap<String, FocusHandle>,
@@ -367,6 +380,16 @@ impl SettingsWindow {
                                     view.error = ninja::validate_edit(key, text)
                                         .err()
                                         .map(|error| (key.clone(), error));
+                                } else if auto_pot::is_box(&view.id, key) {
+                                    view.error = auto_pot::validate(key, text)
+                                        .err()
+                                        .filter(|_| !text.trim().is_empty())
+                                        .map(|error| (key.clone(), error));
+                                } else if camera::is_dial(&view.id, key) {
+                                    view.error = camera::validate(key, text)
+                                        .err()
+                                        .filter(|_| !text.trim().is_empty())
+                                        .map(|error| (key.clone(), error));
                                 } else if boss_cards::is_mresist_key(key) {
                                     view.error = boss_cards::validate_mresist(text)
                                         .err()
@@ -406,7 +429,7 @@ impl SettingsWindow {
                 }
             })
             .detach();
-            Self {
+            let mut view = Self {
                 id,
                 name,
                 controller,
@@ -432,6 +455,8 @@ impl SettingsWindow {
                 color_picker_open: false,
                 boss_cards_collections,
                 boss_cards_menu: None,
+                potions: Value::Null,
+                potions_error: None,
                 boss_cards_bounds: Default::default(),
                 colors: Colors {
                     ink: 0xf4f6f9,
@@ -442,7 +467,9 @@ impl SettingsWindow {
                 discard_focus: cx.focus_handle(),
                 restore_focus: None,
                 blur_registered: false,
-            }
+            };
+            view.load_potions();
+            view
         }))
     }
 
@@ -530,6 +557,26 @@ impl SettingsWindow {
             if ninja::is_ninja_key(&key) {
                 let raw = self.input.read(cx).text.clone();
                 if !self.ninja_commit_edit(&key, &raw, cx) {
+                    return false;
+                }
+                self.editing = None;
+                self.error = None;
+                cx.notify();
+                return true;
+            }
+            if auto_pot::is_box(&self.id, &key) {
+                let raw = self.input.read(cx).text.clone();
+                if !self.pot_commit(&key, &raw, cx) {
+                    return false;
+                }
+                self.editing = None;
+                self.error = None;
+                cx.notify();
+                return true;
+            }
+            if camera::is_dial(&self.id, &key) {
+                let raw = self.input.read(cx).text.clone();
+                if !self.camera_commit(&key, &raw, cx) {
                     return false;
                 }
                 self.editing = None;
@@ -645,6 +692,11 @@ impl SettingsWindow {
         };
         if data.is_object() && data != self.data {
             self.data = data;
+            cx.notify();
+        }
+        let before = (self.potions.clone(), self.potions_error.clone());
+        self.load_potions();
+        if (&self.potions, &self.potions_error) != (&before.0, &before.1) {
             cx.notify();
         }
     }
@@ -976,6 +1028,7 @@ impl SettingsWindow {
 mod actions;
 mod key_capture;
 mod boss_cards;
+mod camera;
 mod classes;
 mod ninja;
 mod scrollbar;
@@ -1009,6 +1062,16 @@ impl Render for SettingsWindow {
                 self.focus
                     .entry(key.clone())
                     .or_insert_with(|| cx.focus_handle());
+            }
+            if self.id == "auto-pot" {
+                for key in auto_pot::focus_keys(&self.potions) {
+                    self.focus.entry(key).or_insert_with(|| cx.focus_handle());
+                }
+            }
+            if self.id == "camera-control" {
+                for key in camera::focus_keys() {
+                    self.focus.entry(key).or_insert_with(|| cx.focus_handle());
+                }
             }
             if self.id == "ping-remover-legacy" {
                 if self.block_panel.is_some_and(|plugin| self.data[plugin]["enabled"] != true) {
@@ -1045,6 +1108,8 @@ impl Render for SettingsWindow {
         let is_macro = self.id == "macro-maker";
         let is_ninja = self.id == "ninja-skill-effects";
         let is_boss_cards = self.id == "auto-boss-cards";
+        let is_camera = self.id == "camera-control";
+        let is_pot = self.id == "auto-pot";
         let status = if self.error.as_ref().is_some_and(|(key, _)| key == "reload") {
             "Reload failed".into()
         } else if self.error.is_some() {
@@ -1184,7 +1249,11 @@ impl Render for SettingsWindow {
                 if is_macro {
                     "Click a key, press a new binding, then Enter to confirm or Esc to cancel. Use Save Macro for actions."
                 } else if is_boss_cards {
-                    "Changes save automatically and apply live while connected. In-game: bcards mresist <value> · bcards refresh."
+                    "Turns on your best card bonuses when you get near a boss. If you are fighting, it waits until you finish."
+                } else if is_pot {
+                    "Don't know an item number? In the Toolbox chat channel in game, type \"pot id\" and a space, Shift + left-click the potion, then press Enter."
+                } else if is_camera {
+                    "Changes show in game right away. Your settings stay on, even after you die or change area."
                 } else if Controller::mod_settings_apply_on_game_start(&self.id) {
                     "Changes save automatically. They apply the next time TERA starts, once every TERA client is closed."
                 } else {
@@ -1193,7 +1262,7 @@ impl Render for SettingsWindow {
             ));
         let mut list = div()
             .id("mod-settings-scroll")
-            .when(is_macro || is_ninja || self.id == "ping-remover-legacy", |list| {
+            .when(is_macro || is_ninja || is_pot || self.id == "ping-remover-legacy", |list| {
                 list.track_scroll(&self.scroll).min_w_0()
             })
             .when(self.picker_open, |list| {
@@ -1207,7 +1276,7 @@ impl Render for SettingsWindow {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap(px(if is_macro || is_ninja { 7. } else { 15. }));
+            .gap(px(if is_macro || is_ninja { 7. } else if is_camera || is_pot { 9. } else { 15. }));
         let mut index = 0;
         let mut class_section = 0;
         let is_pr = self.id == "ping-remover-legacy";
@@ -1217,8 +1286,14 @@ impl Render for SettingsWindow {
         } else if is_boss_cards {
             list = list.children(self.boss_cards_section(cx));
             index = 1;
+        } else if is_pot {
+            list = list.children(self.pot_section(cx));
+            index = 1;
+        } else if is_camera {
+            list = list.children(self.camera_section(cx));
+            index = 1;
         }
-        for &section in if is_ninja || is_boss_cards {
+        for &section in if is_ninja || is_boss_cards || is_camera || is_pot {
             &[][..]
         } else if is_pr {
             &Section::PR[..]
@@ -1329,11 +1404,11 @@ impl Render for SettingsWindow {
             .gap(px(17.))
             .p_5()
             .when(is_macro || is_ninja, |page| page.py_3().gap(px(8.)))
-            .when(is_boss_cards, |page| page.py_3().gap(px(14.)))
+            .when(is_boss_cards || is_camera || is_pot, |page| page.py_3().gap(px(14.)))
             .font_family("Segoe UI")
             .text_color(rgb(p.ink))
             .child(header)
-            .child(if is_macro || is_ninja || is_pr {
+            .child(if is_macro || is_ninja || is_pr || is_pot {
                 self.scrollable_macros(list, cx).into_any_element()
             } else {
                 list.into_any_element()

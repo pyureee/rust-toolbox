@@ -287,6 +287,61 @@ impl Operation {
     }
 }
 
+/// The next card to add or remove. A wanted card goes in as soon as it fits, so
+/// an interrupted swap leaves as few empty slots as possible.
+fn deck_step(
+    catalog: Option<&Catalog>,
+    level: Id,
+    current: &Selected,
+    wanted: &[Id],
+) -> Option<(Id, bool)> {
+    let fits = |id: Id| {
+        let Some((catalog, limits)) = catalog.and_then(|c| Some((c, c.levels.get(&level)?))) else {
+            return false;
+        };
+        let Some(card) = catalog.cards.get(&id) else {
+            return false;
+        };
+        let mut cost = u64::from(card.cost);
+        let mut same_property = 0;
+        for id in current {
+            let Some(other) = catalog.cards.get(id) else {
+                return false;
+            };
+            cost += u64::from(other.cost);
+            if other.property == card.property {
+                same_property += 1;
+                if other.category == card.category {
+                    return false;
+                }
+            }
+        }
+        current.len() < limits.slots
+            && same_property < limits.duplicates
+            && cost <= u64::from(limits.cost)
+    };
+    let mut missing = wanted.iter().copied().filter(|id| !current.contains(id));
+    if let Some(card) = missing.clone().find(|&id| fits(id)) {
+        return Some((card, true));
+    }
+    current
+        .iter()
+        .copied()
+        .find(|id| !wanted.contains(id))
+        .map(|card| (card, false))
+        .or_else(|| missing.next().map(|card| (card, true)))
+}
+
+/// Only a deck made of cards we know and the player has completed may be changed.
+fn deck_known(catalog: &Catalog, owned: &Owned, equipped: &Selected) -> bool {
+    equipped.iter().all(|id| {
+        catalog
+            .cards
+            .get(id)
+            .is_some_and(|card| owned.get(id) == Some(&card.activation))
+    })
+}
+
 struct Actor {
     me: Character,
     me_id: Arc<AtomicU64>,
@@ -677,19 +732,13 @@ impl Actor {
         if let Some(wanted_cards) = plan.cards.as_ref() {
             let preset = self.cards.preset;
             let cards = self.cards.presets.get(&preset)?;
-            if let Some(&card) = cards.iter().find(|id| !wanted_cards.contains(id)) {
-                return Some(Operation::Equip {
-                    preset,
-                    card,
-                    add: false,
-                });
-            }
-            if let Some(&card) = wanted_cards.iter().find(|id| !cards.contains(id)) {
-                return Some(Operation::Equip {
-                    preset,
-                    card,
-                    add: true,
-                });
+            if let Some((card, add)) = deck_step(
+                self.lookup.catalog.as_deref(),
+                self.cards.level,
+                cards,
+                wanted_cards,
+            ) {
+                return Some(Operation::Equip { preset, card, add });
             }
         }
         let wanted = plan.collections.as_ref()?;
@@ -777,6 +826,8 @@ impl Actor {
             self.cards.active.clone(),
             npc.clone(),
         );
+        let manage_cards =
+            self.cfg.change_deck && deck_known(&catalog, &owned, &equipped);
         let (send, recv) = mpsc::sync_channel(1);
         let wake = self.wake.clone();
         std::thread::Builder::new()
@@ -791,7 +842,7 @@ impl Actor {
                     mode: &mode,
                     npc: &npc,
                     species: true,
-                    manage_cards: false,
+                    manage_cards,
                     manage: true,
                     model: Some(&model),
                 });

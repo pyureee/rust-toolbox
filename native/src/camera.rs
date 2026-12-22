@@ -295,6 +295,8 @@ fn number_or(value: Option<&String>, fallback: f64) -> Result<f64> {
 
 struct LoadingState {
     deadlines: VecDeque<Instant>,
+    player: u64,
+    dead: bool,
 }
 
 pub struct CameraSession {
@@ -336,6 +338,8 @@ impl CameraSession {
     ) -> Result<Self> {
         let loading = Arc::new(Mutex::new(LoadingState {
             deadlines: VecDeque::new(),
+            player: 0,
+            dead: false,
         }));
         let mut runtime = crate::runtime::Runtime::default();
         let game_owner = runtime.load("tera-game-state", crate::runtime::Scope::Network(1))?;
@@ -349,7 +353,9 @@ impl CameraSession {
             let state = loading.clone();
             game.subscribe(Arc::new(move |event, now| {
                 if event == crate::game::Event::LeaveLoadingScreen {
-                    state.lock().unwrap().deadlines.push_back(now + APPLY_DELAY);
+                    let mut state = state.lock().unwrap();
+                    state.dead = false;
+                    state.deadlines.push_back(now + APPLY_DELAY);
                 }
             }));
             let owner = runtime.load(CAMERA, crate::runtime::Scope::Network(1))?;
@@ -357,6 +363,47 @@ impl CameraSession {
             runtime.register_command(&owner, &["camera"], move |_, _, args| {
                 commands.command(args)
             })?;
+            // The game puts its own camera back when you die or revive, and
+            // reviving nearby has no loading screen to trigger the timer above.
+            for name in ["S_SPAWN_ME", "S_CREATURE_LIFE"] {
+                if connection.dispatch.opcode_for_name(name).is_none()
+                    || connection
+                        .dispatch
+                        .get_compiled_definition(name, Some(3))
+                        .is_err()
+                {
+                    continue;
+                }
+                let state = loading.clone();
+                let time = clock.clone();
+                let mut options = HookOptions::default();
+                options.filter.silenced = None;
+                runtime.hook_parsed_readonly(
+                    &owner,
+                    &mut connection.dispatch,
+                    name,
+                    3,
+                    options,
+                    move |_, event, _, _| {
+                        let (Some(FieldValue::UInt64(id)), Some(FieldValue::Bool(alive))) =
+                            (event.get("gameId"), event.get("alive"))
+                        else {
+                            return None;
+                        };
+                        let mut state = state.lock().unwrap();
+                        if name == "S_SPAWN_ME" {
+                            state.player = *id;
+                        } else if state.player != *id {
+                            return None;
+                        }
+                        if state.dead == *alive {
+                            state.dead = !alive;
+                            state.deadlines.push_back(time() + APPLY_DELAY);
+                        }
+                        None
+                    },
+                )?;
+            }
             for (event, key) in [
                 ("S_STEER_DEBUG_COMMAND", "fovEnabled"),
                 ("S_DUNGEON_CAMERA_SET", "distanceEnabled"),
@@ -654,5 +701,91 @@ mod tests {
             .handle(vec![4, 0, 4, 0], true, true)
             .unwrap()
             .is_some());
+    }
+
+    /// Packets shaped like the real S_CREATURE_LIFE.3 and S_SPAWN_ME.3.
+    fn life(player: u64, alive: bool) -> Vec<u8> {
+        let mut body = player.to_le_bytes().to_vec();
+        body.extend([0; 12]);
+        body.push(alive.into());
+        packet(6, body)
+    }
+    fn spawn(player: u64, alive: bool) -> Vec<u8> {
+        let mut body = player.to_le_bytes().to_vec();
+        body.extend([0; 14]);
+        body.push(alive.into());
+        packet(3, body)
+    }
+    fn packet(code: u16, body: Vec<u8>) -> Vec<u8> {
+        let mut out = (body.len() as u16 + 4).to_le_bytes().to_vec();
+        out.extend(code.to_le_bytes());
+        out.extend(body);
+        out
+    }
+
+    #[test]
+    fn dying_and_reviving_puts_the_saved_camera_back() {
+        let temporary = tempfile::tempdir().unwrap();
+        let data = temporary.path().join("data");
+        drop(connection(temporary.path()));
+        fs::write(data.join("data.json"),r#"{"maps":{"1":{"S_LOGIN":1,"S_LOAD_TOPO":2,"S_SPAWN_ME":3,"S_STEER_DEBUG_COMMAND":4,"S_DUNGEON_CAMERA_SET":5,"S_CREATURE_LIFE":6}}}"#).unwrap();
+        for (name, fields) in [
+            ("S_CREATURE_LIFE", "uint64 gameId\nvec3 loc\nbool alive"),
+            ("S_SPAWN_ME", "uint64 gameId\nvec3 loc\nangle w\nbool alive"),
+        ] {
+            fs::write(data.join(format!("definitions/{name}.3.def")), fields).unwrap();
+        }
+        let connection = ProxyConnection::new(
+            Arc::new(ProtocolCatalog::load(&data, "pc", 100).unwrap()),
+            Arc::new(PaddingTable::default()),
+            1,
+            100,
+            0,
+            "pc",
+            false,
+        );
+        let store = CameraStore::load(&temporary.path().join("camera-control.json")).unwrap();
+        store.set("fovEnabled", json!(true)).unwrap();
+        store.set("fovValue", json!(90)).unwrap();
+        store.set("distanceEnabled", json!(true)).unwrap();
+        store.set("distanceValue", json!(500)).unwrap();
+        let start = Instant::now();
+        let clock = Arc::new(Mutex::new(start));
+        let time = clock.clone();
+        let mut session = CameraSession::new_with_clock(
+            connection,
+            store,
+            Arc::new(|_| Ok(())),
+            Arc::new(move || *time.lock().unwrap()),
+        )
+        .unwrap();
+        session.connection.state = 2;
+        // Receive the packets, let the delay pass, then report how many times
+        // the camera (FOV and distance together) was sent to the game.
+        let mut step = |packets: Vec<Vec<u8>>| {
+            for packet in packets {
+                session.connection.dispatch.handle(packet, true, false).unwrap();
+            }
+            let before = session.connection.dispatch.emitted_packets.len();
+            let now = *clock.lock().unwrap();
+            session.tick_at(now + Duration::from_millis(999)).unwrap();
+            assert_eq!(session.connection.dispatch.emitted_packets.len(), before);
+            session.tick_at(now + APPLY_DELAY).unwrap();
+            *clock.lock().unwrap() = now + Duration::from_secs(5);
+            assert!(session.connection.dispatch.hook_errors.is_empty());
+            (session.connection.dispatch.emitted_packets.len() - before) / 2
+        };
+        let (me, other) = (100, 200);
+        let topo = || vec![4, 0, 2, 0];
+        assert_eq!(step(vec![vec![4, 0, 1, 0], topo(), spawn(me, true)]), 1, "login");
+        // Somebody else, or a repeated spawn, changes nothing.
+        assert_eq!(step(vec![life(other, false), life(other, true)]), 0, "others");
+        assert_eq!(step(vec![spawn(me, true)]), 0, "alive spawn");
+        assert_eq!(step(vec![life(me, false)]), 1, "death");
+        assert_eq!(step(vec![life(me, true)]), 1, "revived on the spot");
+        assert_eq!(step(vec![life(me, false)]), 1, "second death");
+        assert_eq!(step(vec![spawn(me, true)]), 1, "revived nearby, no loading screen");
+        assert_eq!(step(vec![life(me, false)]), 1, "third death");
+        assert_eq!(step(vec![topo(), spawn(me, true)]), 1, "revived after loading");
     }
 }

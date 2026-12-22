@@ -20,6 +20,7 @@ pub mod kernel;
 pub mod keyboard;
 pub mod lancer_entry;
 pub mod lancer_hits;
+mod lancer_onslaught;
 pub mod lancer_prediction;
 pub mod log;
 pub mod movement;

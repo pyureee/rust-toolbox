@@ -1,4 +1,5 @@
 //! UI-independent controller. GPUI and tests use this same engine owner.
+pub use crate::auto_pot::PotionEdit;
 mod macro_settings;
 pub mod saved_features;
 pub mod block_settings;
@@ -1115,6 +1116,28 @@ impl Controller {
 
     pub fn read_boss_cards_collections(&self) -> Vec<crate::auto_boss_cards::CollectionOption> {
         crate::auto_boss_cards::read_collections(&self.root)
+    }
+
+    /// AutoPOT keeps its HP and MP potions in two files beside its options.
+    pub fn read_potions(&self) -> Result<Value> {
+        Ok(json!({
+            "hp": crate::auto_pot::read_list(&self.root, true)?,
+            "mp": crate::auto_pot::read_list(&self.root, false)?,
+        }))
+    }
+
+    pub fn edit_potion(&mut self, hp: bool, id: u32, edit: PotionEdit) -> Result<Value> {
+        let _lock = if self.engine.is_none() {
+            Some(crate::desktop::lock(&self.root)?)
+        } else {
+            None
+        };
+        crate::auto_pot::edit_list(&self.root, hp, id, edit)?;
+        if let Some(engine) = &self.engine {
+            engine.settings.bump_mod_config("auto-pot");
+        }
+        self.note("INFO", "[settings] Saved auto-pot: potion list");
+        self.read_potions()
     }
 
     pub fn read_settings(&self, id: &str) -> Result<Value> {

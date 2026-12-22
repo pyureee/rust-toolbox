@@ -4,7 +4,7 @@ use crate::{
     ports::{Port, Services},
     runtime::{Owner, Runtime},
 };
-use anyhow::{Context, Result};
+use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -69,6 +69,89 @@ fn sorted(value: Value) -> Result<Vec<(String, Value)>> {
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     Ok(values)
+}
+fn list_file(hp: bool) -> &'static str {
+    if hp {
+        "hp.json"
+    } else {
+        "mp.json"
+    }
+}
+fn list_default(hp: bool) -> Value {
+    if hp {
+        hp_default()
+    } else {
+        mp_default()
+    }
+}
+/// The potion list for the settings page. A damaged file is reported, never
+/// replaced, so nobody loses a list they wrote by hand.
+pub(crate) fn read_list(root: &Path, hp: bool) -> Result<Value> {
+    let path = root.join("modules/auto-pot").join(list_file(hp));
+    let raw = match fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(list_default(hp)),
+        Err(error) => return Err(error).context("Reading the potion list"),
+    };
+    let list: Value = serde_json::from_str(raw.trim_start_matches('\u{feff}'))
+        .with_context(|| format!("{} has a typing mistake in it", list_file(hp)))?;
+    ensure!(
+        list.as_object()
+            .is_some_and(|list| list.values().all(Value::is_object)),
+        "{} is not a potion list",
+        list_file(hp)
+    );
+    Ok(list)
+}
+/// One change made on the settings page.
+pub enum PotionEdit {
+    Add,
+    Remove,
+    Set(&'static str, Value),
+}
+pub(crate) fn edit_list(root: &Path, hp: bool, id: u32, edit: PotionEdit) -> Result<Value> {
+    let mut list = read_list(root, hp)?;
+    let potions = list.as_object_mut().unwrap();
+    let key = id.to_string();
+    match edit {
+        PotionEdit::Add => {
+            ensure!(id != 0, "Type the item number");
+            ensure!(!potions.contains_key(&key), "That potion is already in the list");
+            let mut potion = json!({"name":format!("Potion {id}"),"inBattleground":false,"inCombat":hp,"use_at":50,"cd":10});
+            if hp {
+                potion["slay_at"] = json!(30);
+            }
+            potions.insert(key, potion);
+        }
+        PotionEdit::Remove => {
+            potions.remove(&key).context("That potion is no longer in the list")?;
+        }
+        PotionEdit::Set(field, value) => {
+            let valid = match field {
+                "name" => value.as_str().is_some_and(|name| !name.trim().is_empty()),
+                "use_at" | "slay_at" => value.as_f64().is_some_and(|n| (1.0..=100.0).contains(&n)),
+                _ => false,
+            };
+            ensure!(valid, "That value does not fit this setting");
+            potions
+                .get_mut(&key)
+                .context("That potion is no longer in the list")?[field] = value;
+        }
+    }
+    crate::desktop::write_json(&root.join("modules/auto-pot").join(list_file(hp)), &list)?;
+    Ok(list)
+}
+/// The item number inside a Shift-clicked item link.
+fn linked_item(text: &str) -> Option<u32> {
+    text.match_indices('#').find_map(|(start, _)| {
+        let rest = &text[start + 1..];
+        let end = rest.find(|c: char| !c.is_ascii_digit())?;
+        rest[end..]
+            .starts_with('@')
+            .then(|| rest[..end].parse().ok())
+            .flatten()
+            .filter(|id| *id != 0)
+    })
 }
 fn yes(value: &Value, key: &str) -> bool {
     crate::settings::truthy(&value[key])
@@ -294,6 +377,8 @@ pub(crate) fn install(
             if last_rev.swap(rev, Ordering::AcqRel) != rev {
                 let config = load(&polled.root.join("config.json"), config_default())?;
                 polled.state.lock().unwrap().config = config;
+                polled.reload_list(true)?;
+                polled.reload_list(false)?;
             }
             Ok(())
         })),
@@ -348,6 +433,39 @@ pub(crate) fn install(
     })
 }
 impl AutoPot {
+    /// Read a potion list again. Potions already in use keep their cooldown,
+    /// and new ones are counted now instead of when the bag is next opened.
+    fn reload_list(&self, hp: bool) -> Result<()> {
+        let mut values = sorted(load(&self.root.join(list_file(hp)), list_default(hp))?)?;
+        let mut state = self.state.lock().unwrap();
+        let old = if hp { &mut state.hp } else { &mut state.mp };
+        for (key, potion) in &mut values {
+            let amount = self.model.inventory.total(
+                crate::game_model::Container::All,
+                &[crate::js_number::number_string(key) as u64],
+            );
+            if let Some((_, before)) = old.iter().find(|(id, _)| id == key) {
+                potion["amount"] = before["amount"].clone();
+                potion["inCd"] = before["inCd"].clone();
+            }
+            if let Ok(amount) = amount {
+                potion["amount"] = json!(amount);
+            }
+        }
+        *old = values;
+        Ok(())
+    }
+    /// Keep switches flipped in chat, so the settings page shows the same.
+    fn save_switches(&self, keys: &[&str]) -> Result<()> {
+        let path = self.root.join("config.json");
+        let mut saved = load(&path, config_default())?;
+        let state = self.state.lock().unwrap();
+        for key in keys {
+            saved[*key] = state.config[*key].clone();
+        }
+        drop(state);
+        crate::desktop::write_json(&path, &saved)
+    }
     fn message(&self, dispatch: &mut Dispatch, message: &str) -> Result<()> {
         self.chat.message(dispatch, Some(&self.prefix), message)
     }
@@ -381,7 +499,7 @@ impl AutoPot {
         if resurrect || !yes(&config, if hp { "hp" } else { "mp" }) {
             return Ok(());
         }
-        for (index, (key, potion)) in values.iter().enumerate() {
+        for (key, potion) in &values {
             let amount = crate::js_number::number(&potion["amount"]);
             let battle = if yes(potion, "inBattleground") {
                 self.model.me.in_battleground() || me["zone"] == 152
@@ -408,10 +526,13 @@ impl AutoPot {
                 {
                     let mut state = self.state.lock().unwrap();
                     let values = if hp { &mut state.hp } else { &mut state.mp };
-                    values[index].1["inCd"] = json!(true);
-                    values[index].1["amount"] = json!(amount - 1.0);
+                    if let Some((_, potion)) = values.iter_mut().find(|(id, _)| id == key) {
+                        potion["inCd"] = json!(true);
+                        potion["amount"] = json!(amount - 1.0);
+                    }
                 }
                 let weak = Arc::downgrade(self);
+                let used = key.clone();
                 self.runtime.clone().timer(
                     &self.owner,
                     crate::js_number::timeout(crate::js_number::number(&potion["cd"]) * 1000.0),
@@ -420,7 +541,7 @@ impl AutoPot {
                         if let Some(source) = weak.upgrade() {
                             let mut state = source.state.lock().unwrap();
                             let values = if hp { &mut state.hp } else { &mut state.mp };
-                            if let Some((_, potion)) = values.get_mut(index) {
+                            if let Some((_, potion)) = values.iter_mut().find(|(id, _)| *id == used) {
                                 potion["inCd"] = json!(false);
                             }
                         }
@@ -452,20 +573,10 @@ impl AutoPot {
             .unwrap_or_default();
         let message = match first.as_str() {
             "id" | "getid" | "itemid" => {
-                let id = second
-                    .char_indices()
-                    .filter(|(_, character)| *character == '#')
-                    .find_map(|(start, _)| {
-                        let rest = &second[start + 1..];
-                        let end = rest
-                            .find(|character: char| !character.is_ascii_digit())
-                            .unwrap_or(rest.len());
-                        rest[end..]
-                            .starts_with('@')
-                            .then(|| crate::js_number::number_string(&rest[..end]))
-                    })
-                    .unwrap_or(0.0);
-                format!("itemId: {}.", crate::js_number::display(id))
+                match linked_item(&second) {
+                    Some(id) => format!("Item number: {id}. Type it in the AutoPOT settings page."),
+                    None => "No item found. Type \"pot id\" and a space, then Shift + left-click the item and press Enter.".into(),
+                }
             }
             "notice" | "mp" | "mana" => {
                 let key = if first == "notice" { "notice" } else { "mp" };
@@ -475,6 +586,7 @@ impl AutoPot {
                     state.config[key] = json!(enabled);
                     enabled
                 };
+                self.save_switches(&[key])?;
                 format!(
                     "{} has {}.",
                     if key == "notice" { "Notice" } else { "MP pot" },
@@ -489,6 +601,8 @@ impl AutoPot {
                 if !hp {
                     state.config["hp"] = json!(true);
                 }
+                drop(state);
+                self.save_switches(&["slaying", "hp"])?;
                 format!(
                     "Slaying mode has {}. {}",
                     if enabled { "Enable" } else { "Disable" },
@@ -503,6 +617,8 @@ impl AutoPot {
                 if slaying {
                     state.config["slaying"] = json!(false);
                 }
+                drop(state);
+                self.save_switches(&["slaying", "hp"])?;
                 format!(
                     "HP pot has {}. {}",
                     if enabled { "Enable" } else { "Disable" },
@@ -515,13 +631,11 @@ impl AutoPot {
             }
             "re" | "load" | "reload" => match second.as_str() {
                 "hp" => {
-                    let values = sorted(load(&self.root.join("hp.json"), hp_default())?)?;
-                    self.state.lock().unwrap().hp = values;
+                    self.reload_list(true)?;
                     "HP.json has been reloaded.".into()
                 }
                 "mp" => {
-                    let values = sorted(load(&self.root.join("mp.json"), mp_default())?)?;
-                    self.state.lock().unwrap().mp = values;
+                    self.reload_list(false)?;
                     "MP.json has been reloaded.".into()
                 }
                 "config" => {
@@ -633,5 +747,52 @@ impl AutoPot {
             json!({"id":0,"title":if debug{"<font color=\"#E0B0FF\">Auto Potion - Debug</font>"}else{"<font color=\"#E0B0FF\">Auto Potion</font>"},"body":body}),
         )?;
         Ok(())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::{parse_args, strip_outer_html};
+
+    #[test]
+    fn item_links_typed_in_chat_give_the_item_number() {
+        let line = "<FONT>pot id <ChatLinkAction param=\"1#6552@123456@Me\">&lt;Prime Recovery Potable&gt;</ChatLinkAction></FONT>";
+        let args = parse_args(&strip_outer_html(line)).unwrap();
+        assert_eq!(args[..2], ["pot", "id"]);
+        assert_eq!(linked_item(&args[2].to_lowercase()), Some(6552));
+        for text in ["", "6552", "#6552", "#@", "#0@", "#99999999999@"] {
+            assert_eq!(linked_item(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn list_edits_are_checked_saved_and_never_replace_a_damaged_file() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let set = |field, value| edit_list(root, true, 77, PotionEdit::Set(field, value));
+        assert!(set("use_at", json!(5)).is_err(), "not in the list yet");
+        let list = edit_list(root, true, 77, PotionEdit::Add).unwrap();
+        assert_eq!(list["77"]["inCombat"], true);
+        assert!(list["6552"].is_object(), "the starting list stays");
+        assert!(edit_list(root, true, 77, PotionEdit::Add).is_err());
+        assert!(edit_list(root, true, 0, PotionEdit::Add).is_err());
+        set("name", json!("My Potion")).unwrap();
+        set("use_at", json!(65)).unwrap();
+        for (field, value) in [
+            ("use_at", json!(0)),
+            ("slay_at", json!(101)),
+            ("name", json!(" ")),
+            ("other", json!(1)),
+        ] {
+            assert!(set(field, value).is_err(), "{field}");
+        }
+        assert_eq!(read_list(root, true).unwrap()["77"]["use_at"], 65);
+        assert!(read_list(root, false).unwrap()["77"].is_null());
+        edit_list(root, true, 77, PotionEdit::Remove).unwrap();
+        assert!(read_list(root, true).unwrap()["77"].is_null());
+        let file = root.join("modules/auto-pot/hp.json");
+        fs::write(&file, "{\"1\":").unwrap();
+        assert!(edit_list(root, true, 5, PotionEdit::Add).is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "{\"1\":");
     }
 }

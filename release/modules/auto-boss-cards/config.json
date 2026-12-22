@@ -4,6 +4,7 @@
     "enabled": false,
     "healerMagicResist": 116821,
     "fixedCollectionEffect": 0,
-    "secondaryCollectionEffect": 0
+    "secondaryCollectionEffect": 0,
+    "changeDeck": false
   }
 }

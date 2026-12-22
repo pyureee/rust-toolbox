@@ -2642,3 +2642,69 @@ fn mod_switch_commands_save_before_disconnect() {
         }
     }
 }
+
+#[test]
+fn auto_pot_follows_list_edits_live_and_saves_chat_switches() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let bank = toolbox_native::settings::Bank::new(root);
+    let time = Arc::new(AtomicU64::new(0));
+    let Some(mut s) = session_input_settings(root, "auto-pot", time.clone(), None, Some(bank.clone()))
+    else {
+        return;
+    };
+    fn packet(session: &mut ModSession, name: &str, version: u32, value: Value) {
+        let d = &mut session.connection().dispatch;
+        let fields = toolbox_native::packet::event(d, name, version, &value).unwrap();
+        let raw = d.write_packet_bytes(name, Some(version), &fields).unwrap();
+        d.handle(raw, true, false).unwrap();
+        session.tick().unwrap();
+    }
+    // Drop to 40% HP with full MP and report which potions were used.
+    fn hurt(session: &mut ModSession) -> Vec<Value> {
+        session.connection().dispatch.emitted_packets.clear();
+        packet(session, "S_PLAYER_STAT_UPDATE", 14,
+            json!({"hp":40,"maxHp":100,"mp":100,"maxMp":100,"alive":true}));
+        let d = &mut session.connection().dispatch;
+        std::mem::take(&mut d.emitted_packets)
+            .into_iter()
+            .filter(|p| p.outgoing && d.name_for_opcode(p.opcode) == Some("C_USE_ITEM"))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|p| toolbox_native::game_model::value(
+                &d.parse_packet("C_USE_ITEM", Some(3), &p.data).unwrap()["id"]))
+            .collect()
+    }
+    let folder = root.join("modules/auto-pot");
+    let save = |name: &str, value: Value| {
+        fs::write(folder.join(name), serde_json::to_vec(&value).unwrap()).unwrap();
+        bank.bump_mod_config("auto-pot");
+    };
+    let potion = |at: u32| json!({"name":"Test","inBattleground":false,"inCombat":false,"use_at":at,"slay_at":30,"cd":10});
+    save("config.json", json!({"enabled":true,"hp":false,"mp":false,"slaying":false,"notice":false,"delayafterRes":2000}));
+    save("hp.json", json!({"6552":potion(80)}));
+    packet(&mut s, "S_LOGIN", 14, json!({"gameId":111,"name":"Hero","templateId":10101,"alive":true}));
+    packet(&mut s, "S_SPAWN_ME", 3, json!({"gameId":111,"alive":true}));
+    packet(&mut s, "S_ITEMLIST", 4, json!({"gameId":111,"container":0,"pocket":0,"size":50,"numPockets":1,"first":true,"lastInBatch":true,
+        "items":[{"id":6552,"dbid":1,"slot":0,"amount":5},{"id":77,"dbid":2,"slot":1,"amount":5}]}));
+    assert!(hurt(&mut s).is_empty(), "HP potions are off");
+    s.execute("pot hp").unwrap();
+    let saved: Value = serde_json::from_slice(&fs::read(folder.join("config.json")).unwrap()).unwrap();
+    assert_eq!(saved["hp"], true, "the chat switch is kept");
+    assert_eq!(hurt(&mut s), [json!(6552)]);
+    assert!(hurt(&mut s).is_empty(), "waiting for the cooldown");
+    // A potion added ahead of it works at once, without opening the bag, and
+    // the first one keeps its own cooldown.
+    time.store(5_000, Ordering::Release);
+    save("hp.json", json!({"6552":potion(80),"77":potion(90)}));
+    s.tick().unwrap();
+    assert_eq!(hurt(&mut s), [json!(77)]);
+    time.store(10_500, Ordering::Release);
+    s.tick().unwrap();
+    assert_eq!(hurt(&mut s), [json!(6552)]);
+    save("hp.json", json!({}));
+    time.store(60_000, Ordering::Release);
+    s.tick().unwrap();
+    assert!(hurt(&mut s).is_empty(), "removed potions are not used");
+    assert!(s.runtime_errors().is_empty(), "{:?}", s.runtime_errors());
+}

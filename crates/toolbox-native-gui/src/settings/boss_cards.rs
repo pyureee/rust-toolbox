@@ -1,9 +1,10 @@
 use super::*;
-use toolbox_native::auto_boss_cards::{flat_shred, format_mresist, parse_mresist, CollectionOption};
+use toolbox_native::auto_boss_cards::{format_mresist, parse_mresist, CollectionOption};
 
 const MRESIST_KEY: &str = "healerMagicResist";
 const MAIN_KEY: &str = "fixedCollectionEffect";
 const SECONDARY_KEY: &str = "secondaryCollectionEffect";
+const DECK_KEY: &str = "changeDeck";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum BossCardsSlot {
@@ -32,14 +33,14 @@ impl BossCardsSlot {
     }
     fn title(self) -> &'static str {
         match self {
-            Self::Main => "Main Collection Effect",
-            Self::Secondary => "Secondary Collection Effect",
+            Self::Main => "Card Bonus 1",
+            Self::Secondary => "Card Bonus 2",
         }
     }
     fn other_label(self) -> &'static str {
         match self {
-            Self::Main => "Used in Secondary",
-            Self::Secondary => "Used in Main",
+            Self::Main => "Used in Bonus 2",
+            Self::Secondary => "Used in Bonus 1",
         }
     }
 }
@@ -50,7 +51,7 @@ pub(super) fn is_mresist_key(key: &str) -> bool {
 
 pub(super) fn validate_mresist(raw: &str) -> Result<Value, String> {
     let value = parse_mresist(raw)
-        .ok_or_else(|| "Enter a non-negative number (commas allowed, e.g. 116,821).".to_string())?;
+        .ok_or_else(|| "Type a number, like 116,821.".to_string())?;
     Ok(if value.fract() == 0.0 && value <= (u64::MAX as f64) {
         serde_json::json!(value as u64)
     } else {
@@ -78,21 +79,6 @@ fn format_with_commas(value: f64) -> String {
     out
 }
 
-fn format_shred(value: f64) -> String {
-    let fixed = format!("{value:.1}");
-    let (int_part, frac) = fixed.split_once('.').unwrap_or((&fixed, "0"));
-    let mut out = String::with_capacity(int_part.len() + int_part.len() / 3 + 2);
-    for (idx, ch) in int_part.chars().enumerate() {
-        if idx > 0 && (int_part.len() - idx) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    out.push('.');
-    out.push_str(frac);
-    out
-}
-
 fn collection_id(data: &Value, key: &str) -> u32 {
     data.get(key)
         .and_then(Value::as_u64)
@@ -106,21 +92,45 @@ fn fallback_label(id: u32) -> String {
         23 => "Immense".into(),
         25 => "Nyah, Nyah!".into(),
         35 => "Lie Like a Rug".into(),
-        _ => format!("Collection #{id}"),
+        _ => format!("Card bonus {id}"),
     }
 }
 
+/// The saved list uses the game data's short names. Spell them out.
+fn friendly_label(label: &str) -> String {
+    label
+        .strip_prefix("Collection #")
+        .map_or_else(|| label.to_owned(), |id| format!("Card bonus {id}"))
+}
+
+fn friendly_detail(detail: &str) -> String {
+    detail
+        .split(" · ")
+        .map(|part| {
+            if part.starts_with("Species #") {
+                return "One boss type only".to_owned();
+            }
+            part.replace("Phys. Ignore", "Ignore Physical Resistance")
+                .replace("Mag. Ignore", "Ignore Magic Resistance")
+                .replace("Phys.", "Physical")
+                .replace("Mag.", "Magic")
+                .replace("Amp ", "Amplification ")
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+const AUTO_LABEL: &str = "Automatic (recommended)";
+const AUTO_DETAIL: &str = "Picks the best bonus for each boss";
+
 fn resolve_option(options: &[CollectionOption], id: u32) -> (String, String) {
     if id == 0 {
-        return (
-            "Auto".into(),
-            "Boss type, then best by math".into(),
-        );
+        return (AUTO_LABEL.into(), AUTO_DETAIL.into());
     }
     if let Some(opt) = options.iter().find(|o| o.id == id) {
-        return (opt.label.clone(), opt.detail.clone());
+        return (friendly_label(&opt.label), friendly_detail(&opt.detail));
     }
-    (fallback_label(id), format!("ID #{id} · cached when in-game"))
+    (fallback_label(id), "Open TERA to see what this does".into())
 }
 
 impl SettingsWindow {
@@ -156,7 +166,6 @@ impl SettingsWindow {
             .map(toolbox_native::js_number::number)
             .filter(|v| v.is_finite())
             .map_or(0., |v| v.max(0.));
-        let shred = flat_shred(current);
         let editing = self.editing.as_deref() == Some(MRESIST_KEY);
         let error = self
             .error
@@ -214,7 +223,7 @@ impl SettingsWindow {
                     div()
                         .text_xs()
                         .text_color(rgb(p.accent))
-                        .child("Edit"),
+                        .child("Change"),
                 )
                 .on_click(cx.listener(|view, _, window, cx| {
                     view.boss_cards_menu = None;
@@ -258,21 +267,14 @@ impl SettingsWindow {
             .flex_col()
             .flex_shrink_0()
             .gap(px(8.))
-            .child(
-                div()
-                    .px(px(1.))
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(p.muted))
-                    .child("HEALER SHRED"),
-            )
+            .child(self.boss_cards_heading("Step 1: Enter your healer's number"))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap_2()
                     .px(px(16.))
-                    .py(px(12.))
+                    .py(px(8.))
                     .rounded(px(11.))
                     .border_1()
                     .border_color(if editing {
@@ -302,16 +304,13 @@ impl SettingsWindow {
                                         div()
                                             .text_size(px(15.))
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .child("Healer's Magic Resist"),
+                                            .child("Healer's Magic Resistance"),
                                     )
                                     .child(
                                         div()
                                             .text_xs()
                                             .text_color(rgb(p.muted))
-                                            .child(format!(
-                                                "Flat shred applied: {} (30% of resist + 11,800 party debuff)",
-                                                format_shred(shred)
-                                            )),
+                                            .child("Healers weaken bosses, so this changes which bonus is best. Ask your healer, or use your own if you heal. Not sure? Leave it."),
                                     ),
                             )
                             .child(control),
@@ -339,7 +338,7 @@ impl SettingsWindow {
                                         .border_1()
                                         .border_color(p.edge())
                                         .cursor_pointer()
-                                        .child("Discard edit")
+                                        .child("Cancel")
                                         .on_click(cx.listener(|view, _, _, cx| view.discard(cx))),
                                 ),
                         )
@@ -349,7 +348,7 @@ impl SettingsWindow {
                             div()
                                 .text_xs()
                                 .text_color(rgb(p.muted))
-                                .child("Enter to save · Esc to discard · same as bcards mresist <value>"),
+                                .child("Press Enter to save, or Esc to cancel."),
                         )
                     }),
             );
@@ -430,16 +429,7 @@ impl SettingsWindow {
                                     .text_size(px(14.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(label),
-                            )
-                            .when(selected_id != 0, |row| {
-                                row.child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .text_xs()
-                                        .text_color(rgb(p.muted))
-                                        .child(format!("#{selected_id}")),
-                                )
-                            }),
+                            ),
                     )
                     .when(!detail.is_empty(), |col| {
                         col.child(
@@ -505,7 +495,7 @@ impl SettingsWindow {
             .justify_between()
             .gap_4()
             .px(px(16.))
-            .py(px(11.))
+            .py(px(8.))
             .rounded(px(11.))
             .border_1()
             .border_color(if open { tint(p.accent, 0x86) } else { p.edge() })
@@ -531,9 +521,10 @@ impl SettingsWindow {
                         div()
                             .text_xs()
                             .text_color(rgb(p.muted))
-                            .child(match slot {
-                                BossCardsSlot::Main => "First collection slot.",
-                                BossCardsSlot::Secondary => "Second collection slot.",
+                            .child(if selected_id == 0 {
+                                "Collection Effect. Changes to suit each boss."
+                            } else {
+                                "Collection Effect. Your pick, stays the same for every boss."
                             }),
                     ),
             )
@@ -585,15 +576,15 @@ impl SettingsWindow {
 
         let mut items: Vec<(u32, String, String, bool)> = vec![(
             0,
-            "Auto".into(),
-            "Boss type, then best by math".into(),
+            AUTO_LABEL.into(),
+            AUTO_DETAIL.into(),
             false,
         )];
         for opt in &self.boss_cards_collections {
             items.push((
                 opt.id,
-                opt.label.clone(),
-                opt.detail.clone(),
+                friendly_label(&opt.label),
+                friendly_detail(&opt.detail),
                 other_id != 0 && opt.id == other_id,
             ));
         }
@@ -637,22 +628,12 @@ impl SettingsWindow {
                                         .text_size(px(14.))
                                         .when(is_selected, |el| el.font_weight(FontWeight::BOLD))
                                         .child(label),
-                                )
-                                .when(id != 0, |el| {
-                                    el.child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .text_xs()
-                                            .text_color(rgb(p.muted))
-                                            .child(format!("#{id}")),
-                                    )
-                                }),
+                                ),
                         )
                         .when(!detail.is_empty(), |col| {
                             col.child(
                                 div()
                                     .min_w_0()
-                                    .truncate()
                                     .text_xs()
                                     .text_color(rgb(p.muted))
                                     .child(detail),
@@ -695,20 +676,72 @@ impl SettingsWindow {
                     .border_color(p.line())
                     .text_xs()
                     .text_color(rgb(p.muted))
-                    .child("Connect in-game once to load collection effects from TERA."),
+                    .child("To see more choices here, turn this mod on and log in to TERA once."),
             );
         }
 
-        let popup = match slot {
-            BossCardsSlot::Main => div().absolute().right(px(348.)).top(px(-20.)).child(menu),
-            BossCardsSlot::Secondary => div().absolute().right(px(348.)).bottom(px(-8.)).child(menu),
-        };
+        // Open upward: both rows sit near the bottom of the window.
+        let popup = div().absolute().right(px(348.)).bottom(px(-8.)).child(menu);
         gpui::deferred(popup).with_priority(2).into_any_element()
+    }
+
+    fn boss_cards_heading(&self, title: &'static str) -> gpui::Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .px(px(1.))
+            .child(
+                div()
+                    .text_size(px(15.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(self.colors.accent))
+                    .child(title),
+            )
+    }
+
+    fn boss_cards_deck_row(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let p = self.colors;
+        let on = self.data.get(DECK_KEY).and_then(Value::as_bool).unwrap_or(false);
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_4()
+            .px(px(16.))
+            .py(px(8.))
+            .rounded(px(11.))
+            .border_1()
+            .border_color(if on { tint(p.accent, 0x86) } else { p.edge() })
+            .bg(if on { tint(p.accent, 0x16) } else { tint(p.ink, 0x08) })
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .min_w_0()
+                    .flex_1()
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Also change my deck"),
+                    )
+                    .child(div().text_xs().text_color(rgb(p.muted)).child(if on {
+                        "Swaps the cards in the deck you are using for the best ones you own. It does not put your old cards back."
+                    } else {
+                        "Off: the cards in your deck stay as they are."
+                    })),
+            )
+            .when(self.focus.contains_key(DECK_KEY), |row| {
+                row.child(self.control(DECK_KEY, &Value::Bool(on), 3, false, cx))
+            })
+            .into_any_element()
     }
 
     pub(super) fn boss_cards_section(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let p = self.colors;
-        let effects_card = div()
+        let bonuses = div()
             .flex()
             .flex_col()
             .flex_shrink_0()
@@ -716,43 +749,24 @@ impl SettingsWindow {
             .child(
                 div()
                     .flex()
-                    .items_baseline()
+                    .items_center()
                     .justify_between()
-                    .px(px(1.))
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(p.muted))
-                            .child("COLLECTION EFFECTS"),
-                    )
+                    .gap_4()
+                    .child(self.boss_cards_heading("Step 2: Choose what it changes (optional)"))
                     .child(
                         div()
                             .text_xs()
                             .text_color(rgb(p.muted))
-                            .child("Auto falls back to target boss type, then best math recommendation."),
+                            .child("Not working? Type \"bcards refresh\" in the Toolbox chat channel."),
                     ),
             )
             .child(self.boss_cards_dropdown(BossCardsSlot::Main, 1, cx))
-            .child(self.boss_cards_dropdown(BossCardsSlot::Secondary, 2, cx));
-
-        let info_strip = div()
-            .px(px(16.))
-            .py(px(10.))
-            .rounded(px(10.))
-            .border_1()
-            .border_color(p.line())
-            .bg(tint(p.ink, 0x05))
-            .text_xs()
-            .text_color(rgb(p.muted))
-            .child(
-                "Damage math runs automatically for your class. Equal-damage ties break by Power > Amp > Crit Power > Piercing > Ignore.",
-            );
+            .child(self.boss_cards_dropdown(BossCardsSlot::Secondary, 2, cx))
+            .child(self.boss_cards_deck_row(cx));
 
         vec![
             self.boss_cards_mresist_card(cx),
-            effects_card.into_any_element(),
-            info_strip.into_any_element(),
+            bonuses.into_any_element(),
         ]
     }
 }
@@ -773,6 +787,16 @@ mod tests {
         assert!(validate_mresist("").is_err());
         assert_eq!(format_with_commas(116821.), "116,821");
         assert_eq!(format_with_commas(0.), "0");
-        assert_eq!(format_shred(flat_shred(116821.)), "46,846.3");
+    }
+
+    #[test]
+    fn bonus_names_have_no_ids_or_short_forms() {
+        assert_eq!(friendly_label("Collection #12"), "Card bonus 12");
+        assert_eq!(friendly_label("Immense"), "Immense");
+        assert_eq!(
+            friendly_detail("Demon · Phys. Amp +500 · Mag. Ignore +20"),
+            "Demon · Physical Amplification +500 · Ignore Magic Resistance +20"
+        );
+        assert_eq!(friendly_detail("Species #4 · Power +3"), "One boss type only · Power +3");
     }
 }

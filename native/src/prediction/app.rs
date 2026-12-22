@@ -20,7 +20,7 @@ pub struct ClassPolicies {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::prediction::{host::id, test_support::Rig};
     use serde_json::json;
@@ -29,7 +29,7 @@ mod tests {
     mod shuriken;
     mod berserker;
     mod lifecycle;
-    struct NoInput;
+    pub(in crate::prediction) struct NoInput;
     impl crate::input::Factory for NoInput {
         fn open(
             &self,
@@ -1667,6 +1667,7 @@ impl Graph {
         let abnormalities = super::abnormality::Abnormalities::install(&host, dispatch)?;
         super::abnormality::install_effects(&host, dispatch, &abnormalities)?;
         super::plugins::install_anti_desync(&host, dispatch)?;
+        super::lancer_onslaught::install(&host, dispatch)?;
         super::plugins::install_stateless(&host, dispatch)?;
         super::plugins::install_cooldown(&host, dispatch)?;
         super::plugins::install_easy_ohs(&host, dispatch, log.clone())?;

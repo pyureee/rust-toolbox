@@ -2171,3 +2171,65 @@ fn collection_only_mode_changes_collections_without_touching_equipped_deck() {
     assert!(actor.next_operation(&col_only_plan).is_none());
     assert_eq!(actor.cards.presets[&0], BTreeSet::from([1]));
 }
+
+#[test]
+fn deck_changes_are_off_until_the_player_turns_them_on() {
+    assert!(!Config::read(&defaults()).change_deck);
+    // Settings saved by v0.1.0 may still hold this.
+    assert!(!Config::read(&json!({"manageCards": true})).change_deck);
+    assert!(Config::read(&json!({"changeDeck": true})).change_deck);
+}
+
+#[test]
+fn deck_swap_keeps_the_deck_full_and_legal() {
+    let card = |property, category, cost| catalog::Card {
+        category,
+        property,
+        level: 1,
+        cost,
+        activation: 2,
+        passives: vec![],
+    };
+    let mut catalog = Catalog::default();
+    for id in 1..=12 {
+        catalog.cards.insert(id, card(id % 4, id, 3));
+    }
+    catalog.levels.insert(
+        1,
+        Limits {
+            slots: 6,
+            duplicates: 2,
+            cost: 18,
+            combinations: 2,
+        },
+    );
+    let run = |catalog: Option<&Catalog>, from: BTreeSet<u32>, wanted: &[u32]| {
+        let (mut deck, mut fewest, mut steps) = (from, usize::MAX, 0);
+        while let Some((id, add)) = deck_step(catalog, 1, &deck, wanted) {
+            assert!(if add { deck.insert(id) } else { deck.remove(&id) });
+            assert!(deck.len() <= 6, "more cards than slots");
+            fewest = fewest.min(deck.len());
+            steps += 1;
+            assert!(steps <= 12, "swap does not finish");
+        }
+        assert_eq!(deck, wanted.iter().copied().collect());
+        fewest
+    };
+    let old = BTreeSet::from([1, 2, 3, 4, 5, 6]);
+    // One card out, one card in.
+    assert_eq!(run(Some(&catalog), old.clone(), &[7, 8, 9, 10, 11, 12]), 5);
+    // An empty deck simply fills, a finished one is left alone.
+    run(Some(&catalog), BTreeSet::new(), &[7, 8, 9]);
+    assert!(deck_step(Some(&catalog), 1, &old, &[1, 2, 3, 4, 5, 6]).is_none());
+    // Without known limits everything unwanted leaves first.
+    assert_eq!(run(None, old.clone(), &[7, 8]), 0);
+    // An expensive card waits until enough points are free.
+    catalog.cards.insert(20, card(9, 20, 9));
+    assert_eq!(run(Some(&catalog), old.clone(), &[1, 2, 3, 20]), 3);
+
+    let mut owned: BTreeMap<_, _> = (1..=6).map(|id| (id, 2)).collect();
+    assert!(deck_known(&catalog, &owned, &old));
+    owned.insert(3, 1);
+    assert!(!deck_known(&catalog, &owned, &old));
+    assert!(!deck_known(&catalog, &owned, &BTreeSet::from([99])));
+}

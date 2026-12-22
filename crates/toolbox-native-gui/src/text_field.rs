@@ -46,6 +46,9 @@ impl TextField {
             scroll: px(0.),
         }
     }
+    pub fn set_placeholder(&mut self, text: &str) {
+        self.placeholder = text.into();
+    }
     pub fn set_text(&mut self, text: String, cx: &mut Context<Self>) {
         self.text = text;
         self.anchor = 0;
