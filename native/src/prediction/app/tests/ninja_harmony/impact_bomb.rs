@@ -2,10 +2,10 @@
 //! server takes both, so the second press may not get through once the first one is on cooldown.
 use super::*;
 
-/// As in a recorded fight. The cooldown starts this long after the press.
-const SPEED: f64 = 1.92;
 const BOMB: u32 = 53200;
+/// As in a recorded fight.
 const COOLDOWN: u64 = 6684;
+/// The cooldown starts this long after the press.
 const STARTS: u64 = 146;
 
 fn ninja(ping: u64) -> Option<(Rig, Arc<Graph>, TraceCounts)> {

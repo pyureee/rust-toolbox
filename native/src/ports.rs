@@ -77,6 +77,7 @@ pub fn implemented(id: &str) -> bool {
             | "ngsp_100"
             | "lotus-cycle"
             | "ninja-skill-effects"
+            | "priest-colors"
     )
 }
 pub fn revisions_shared() -> &'static Value {
@@ -375,7 +376,7 @@ impl Manager {
                 let id = name.to_lowercase();
                 if matches!(
                     id.as_str(),
-                    "command" | "tera-game-state" | "camera-control" | "ninja-skill-effects"
+                    "command" | "tera-game-state" | "camera-control" | "ninja-skill-effects" | "priest-colors"
                 ) {
                     return Ok(false);
                 }

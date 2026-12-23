@@ -44,6 +44,7 @@ mod lotus_cycle;
 pub mod logger;
 pub mod mod_windows;
 pub mod ninja_skill_effects;
+pub mod priest_colors;
 pub mod macro_maker;
 #[cfg(feature = "memory-profile")]
 pub mod memory_profile;

@@ -1127,26 +1127,27 @@ impl Controller {
             engine.settings.request_window(id);
         }
     }
-    /// Editors whose edits apply live while Toolbox is running. Ninja Skill Effects builds
-    /// its client-side package on game launch, so edits apply on the next TERA launch.
+    /// Editors whose edits apply live while Toolbox is running. The effect mods install
+    /// their client-side package on game launch, so edits apply on the next TERA launch.
     pub fn mod_settings_apply_live(id: &str) -> bool {
-        id != crate::ninja_skill_effects::ID
+        !Self::mod_settings_apply_on_game_start(id)
     }
 
     fn has_separate_mod_config(id: &str) -> bool {
-        matches!(id, "auto-pot" | "lotus-cycle" | "macro-maker" | "ninja-skill-effects" | "ping" | "ping-remover-legacy")
+        matches!(id, "auto-pot" | "lotus-cycle" | "macro-maker" | "ninja-skill-effects" | "priest-colors" | "ping" | "ping-remover-legacy")
     }
 
     /// Mods that read their own config file again each time a game starts (Ninja Skill Effects builds
-    /// its effect package from config.json then), so it can be edited while Toolbox runs.
+    /// its effect package from config.json then, Priest Colors picks one), so it can be edited while
+    /// Toolbox runs.
     pub fn mod_settings_apply_on_game_start(id: &str) -> bool {
-        id == crate::ninja_skill_effects::ID
+        matches!(id, crate::ninja_skill_effects::ID | crate::priest_colors::ID)
     }
 
     pub fn can_reload_module(&self, id: &str) -> bool {
         !matches!(
             id,
-            "command" | "tera-game-state" | "camera-control" | "ninja-skill-effects"
+            "command" | "tera-game-state" | "camera-control" | "ninja-skill-effects" | "priest-colors"
         ) && self
             .profile
             .modules
@@ -1172,7 +1173,7 @@ impl Controller {
         anyhow::ensure!(
             !matches!(
                 id,
-                "command" | "tera-game-state" | "camera-control" | "ninja-skill-effects"
+                "command" | "tera-game-state" | "camera-control" | "ninja-skill-effects" | "priest-colors"
             ),
             "{id} cannot be reloaded while Toolbox is running"
         );
@@ -1850,6 +1851,7 @@ mod tests {
         assert_eq!((&second["macro.enabled"], &second["macro.idle"]), (&json!(false), &json!(true)));
         std::fs::remove_file(&lancer).unwrap();
         assert!(!Controller::mod_settings_apply_live("ninja-skill-effects"));
+        assert!(!Controller::mod_settings_apply_live("priest-colors"));
         ui.start().unwrap();
         assert_eq!(ui.read_settings(pr).unwrap()["zerk_auto_block"]["skills"]["15-10"], false);
         let revision = ui.engine.as_ref().unwrap().settings.mod_config_revision(pr);

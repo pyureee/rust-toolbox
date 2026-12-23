@@ -126,8 +126,8 @@ pub(crate) fn install(
     if id == "tera-guide" {
         return crate::guide::install(runtime, owner, dispatch, chat, _clock, services);
     }
-    if id == crate::ninja_skill_effects::ID {
-        // A client mod: the native bridge installs its package when the game starts.
+    if matches!(id, crate::ninja_skill_effects::ID | crate::priest_colors::ID) {
+        // Client mods: the native bridge installs their packages when the game starts.
         return Ok(Port { owner:owner.clone(),settings:None,save:false,cleanup:None,poll:None,save_state:None,restore_state:None });
     }
     if id == "tera-guide-core" {

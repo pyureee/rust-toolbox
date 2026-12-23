@@ -9,8 +9,9 @@ use std::{
 
 /// Shipped data that the app only ever reads. Settings, saved lists and logs stay
 /// out: a file must not be busy here while a mod wants to save it.
-const READ_ONLY: [(&str, &[&str]); 4] = [
+const READ_ONLY: [(&str, &[&str]); 5] = [
     ("modules/ninja-skill-effects/data", &["NinjaSkillColors.gpk", "S1UI_CardComposeWindow.gpk", "extra.bin"]),
+    ("modules/priest-colors/data", &["celestial-gold.gpk", "sakura.gpk", "S1UI_CardComposeWindow.gpk"]),
     ("modules/ping-remover-legacy/skills", &[]),
     ("modules/shinra-meter-asura/resources/data", &[]),
     ("modules/fps-utils/lib/data", &["npcData.json"]),

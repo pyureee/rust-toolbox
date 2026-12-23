@@ -712,7 +712,6 @@ impl Capture {
 #[cfg(test)]
 mod backend_capture_tests {
     use super::*;
-    use std::{hint::black_box, mem::size_of, time::Instant};
 
     fn fixture(root: &Path) -> Arc<Capture> {
         Capture::new(root, Arc::new(|| 0), Store::open(root).unwrap())
@@ -746,72 +745,16 @@ mod backend_capture_tests {
     }
 
     #[test]
-    #[ignore = "Offline packet-capture backend A/B benchmark"]
-    fn rolling_capture_backend_benchmark() {
-        fn legacy_flush(packets: &mut Vec<Packet>, ids: &mut Vec<u64>, pending: &mut Vec<Packet>, max: usize, id: &mut u64) {
-            let next: Vec<_> = (*id+1..=*id+pending.len() as u64).collect();
-            *id += pending.len() as u64;
-            ids.extend(next);
-            packets.extend(std::mem::take(pending));
-            let remove = packets.len().saturating_sub(max);
-            packets.drain(..remove);
-            ids.drain(..remove);
-        }
+    fn clearing_the_log_frees_its_memory_and_keeps_counting() {
         let tmp = tempfile::tempdir().unwrap();
-        for max in [200, 10000] {
-            let mut before = Vec::new();
-            let mut after = Vec::new();
-            for _ in 0..7 {
-                let (mut packets,mut ids,mut pending,mut id) = (Vec::new(),Vec::new(),Vec::new(),0);
-                pending.extend((0..max as u64).map(row));
-                legacy_flush(&mut packets,&mut ids,&mut pending,max,&mut id);
-                let clock = Instant::now();
-                for i in 0..4000 {
-                    pending.push(row(i));
-                    legacy_flush(&mut packets,&mut ids,&mut pending,max,&mut id);
-                }
-                before.push(clock.elapsed().as_secs_f64()*1e9/4000.0);
-                let capture=fixture(tmp.path());
-                {
-                    let mut data = capture.data.lock().unwrap();
-                    data.max=max;
-                    data.pending.extend((0..max as u64).map(row));
-                }
-                capture.flush().unwrap();
-                let clock=Instant::now();
-                for i in 0..4000 {
-                    capture.data.lock().unwrap().pending.push(row(i));
-                    capture.flush().unwrap();
-                }
-                after.push(clock.elapsed().as_secs_f64()*1e9/4000.0);
-                assert_eq!(capture.packets(),packets);
-                assert_eq!(capture.snapshot().rows.iter().map(|row| row.id).collect::<Vec<_>>(),ids);
-                black_box(capture);
-            }
-            before.sort_by(f64::total_cmp); after.sort_by(f64::total_cmp);
-            println!("Capture cap {max}: {:.1} -> {:.1} ns per append+flush",before[3],after[3]);
-        }
-        let mut packets:Vec<Packet>=Vec::new();
-        let mut ids=Vec::new();
-        let mut pending=(0..120_000).map(row).collect::<Vec<_>>();
-        let mut next=0;
-        legacy_flush(&mut packets,&mut ids,&mut pending,120_000,&mut next);
-        packets.clear(); ids.clear(); pending.clear();
-        let old=packets.capacity()*size_of::<Packet>() + ids.capacity()*size_of::<u64>() + pending.capacity()*size_of::<Packet>();
-        let capture=fixture(tmp.path());
-        {
-            let mut data = capture.data.lock().unwrap();
-            data.max = 120_000;
-            data.pending.extend((0..120_000).map(row));
-        }
+        let capture = fixture(tmp.path());
+        capture.data.lock().unwrap().pending.extend((0..500).map(row));
         capture.flush().unwrap();
         let mut data = capture.data.lock().unwrap();
-        assert_eq!(data.next_id, 120_000);
+        assert_eq!(data.next_id, 500);
         data.release_history();
-        let new = (data.packets.capacity()+data.pending.capacity())*size_of::<Packet>();
-        assert_eq!(new, 0);
-        assert_eq!(data.next_id, 120_000);
-        println!("Metadata buffer capacity after clearing 120000 captured rows: {old} -> {new} bytes");
+        assert_eq!(data.packets.capacity() + data.pending.capacity(), 0);
+        assert_eq!(data.next_id, 500);
     }
 }
 

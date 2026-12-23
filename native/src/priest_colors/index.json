@@ -1,0 +1,3385 @@
+{
+  "client": "100.2",
+  "entries": [
+    {
+      "celestial-gold": {
+        "offset": 0,
+        "sha256": "c37f592992afd39ce9eab2f61bf317237fd8945640b7a950f274a2bd255f3047",
+        "size": 55244
+      },
+      "key": "ee54e3e4_e6416950_14c5d.PS.J_420100_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_420100_PS",
+      "original": {
+        "group": "ee54e3e4_176",
+        "offset": 74163195,
+        "sha256": "a31818bb8988b540cb059294f995c01313f1b03e4d22051d37bd1bfd6fc18046",
+        "size": 50439
+      },
+      "owner": "Holy Burst",
+      "package": "ee54e3e4_e6416950_14c5d",
+      "sakura": {
+        "offset": 0,
+        "sha256": "2a374ca680998952c92126994fe457ecca5bb267ae4089760cc17e2948efe096",
+        "size": 55263
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 55244,
+        "sha256": "54a7982e641472afad0b0ce9f562e0b2d284ea8b5642174732b0d0c73145dd06",
+        "size": 228367
+      },
+      "key": "ee54e3e4_5e48ff55_14c5a.PS.J_7217_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_7217_PS",
+      "original": {
+        "group": "ee54e3e4_163",
+        "offset": 57029978,
+        "sha256": "c7076333bfc68edcae72258752da0f95de9005b02e0189f37af3a5bdad3a03ee",
+        "size": 105572
+      },
+      "owner": "Holy Burst",
+      "package": "ee54e3e4_5e48ff55_14c5a",
+      "sakura": {
+        "offset": 55263,
+        "sha256": "b7437d5c663640b9a2da0aedc038e973232b9b0c7a11f743c7657d2cd89fd1b9",
+        "size": 112079
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 283611,
+        "sha256": "4e3819a5ddb8ae53a037e47191e80b2da5b40176c99823453b8f5662e8dbfd77",
+        "size": 75960
+      },
+      "key": "ee54e3e4_93b74436_14c3a.PS.J_7218_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_7218_PS",
+      "original": {
+        "group": "ee54e3e4_168",
+        "offset": 83250810,
+        "sha256": "1dfeed9458bcaf56117bd0e4891e666b9731dc322bcad5e95a521192c3b4e51a",
+        "size": 70480
+      },
+      "owner": "Holy Burst",
+      "package": "ee54e3e4_93b74436_14c3a",
+      "sakura": {
+        "offset": 167342,
+        "sha256": "366ef88d811c11c02901628306cc2e28a822a049123fd0992c959b45517bbfdd",
+        "size": 75960
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 359571,
+        "sha256": "346fc7026c27f413d693dd95448780e8b7f7a57962a2ee5c06e7f0dfc49a6d29",
+        "size": 333900
+      },
+      "key": "ee54e3e4_d691ec32_14c39.PS.J_7219_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_7219_PS",
+      "original": {
+        "group": "ee54e3e4_174",
+        "offset": 129152296,
+        "sha256": "3bd8d4901c689f4248caf5a0ab2768fe74dead8ec5660cf2e8c3bafa788da167",
+        "size": 204469
+      },
+      "owner": "Holy Burst",
+      "package": "ee54e3e4_d691ec32_14c39",
+      "sakura": {
+        "offset": 243302,
+        "sha256": "16e5b669072f609d6236ae99b52f1434291a27592acff732ec24f23b336b35ae",
+        "size": 213104
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 693471,
+        "sha256": "6c63da136670328ecf5c69a0d531dc21f545e21b87f373f1307da08976ffe410",
+        "size": 1715672
+      },
+      "key": "ee54e3e4_9e4c70d9_14c59.PS.J_7220_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_7220_PS",
+      "original": {
+        "group": "ee54e3e4_169",
+        "offset": 69166003,
+        "sha256": "081bfdbd12b2cf88cedb98a0a40d9c4d79dde1534dfb875eae2a534daf73d98a",
+        "size": 111613
+      },
+      "owner": "Holy Burst",
+      "package": "ee54e3e4_9e4c70d9_14c59",
+      "sakura": {
+        "offset": 456406,
+        "sha256": "53f5b9b748765d7653e6e37bed701118eb38796feaeb8ec0d956b4b59534ee9d",
+        "size": 1609395
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 2409143,
+        "sha256": "71a80a83a998110e743b434419b5eddbf362c8c94d15e10fc506f372b1adb97d",
+        "size": 40692
+      },
+      "key": "ee54e3e4_db6ad8dd_14c38.PS.J_7221_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_7221_PS",
+      "original": {
+        "group": "ee54e3e4_175",
+        "offset": 70318490,
+        "sha256": "629658cf6f30974e378d235179e34d7379fad13aa4b4f988256998493ceae397",
+        "size": 36486
+      },
+      "owner": "Holy Burst",
+      "package": "ee54e3e4_db6ad8dd_14c38",
+      "sakura": {
+        "offset": 2065801,
+        "sha256": "2f4ee8052f62fc34b368479088148c8f5e9e90384397f54520e84b281efa9789",
+        "size": 40567
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 2449835,
+        "sha256": "5d1d6f6927598dad12d45299f2fb20833e3a289f4b82ffef5cc52a38d0f451c6",
+        "size": 298266
+      },
+      "key": "ee54e3e4_db0624c9_14c35.PS.J_7235_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_7235_PS",
+      "original": {
+        "group": "ee54e3e4_175",
+        "offset": 61534371,
+        "sha256": "12b6200b7b7701932be4327d83131c07a288b095d5bfe50694ed74a9208ce4a3",
+        "size": 292964
+      },
+      "owner": "Holy Burst",
+      "package": "ee54e3e4_db0624c9_14c35",
+      "sakura": {
+        "offset": 2106368,
+        "sha256": "263e54d8c35d39ce137a78703cbc4005f4e37362bfba486a31cda7f102600984",
+        "size": 298242
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 2748101,
+        "sha256": "70ed5e9bc930cea5a2f37a3021ee1b92a701e6a59e9e4f47f9d727f260af9241",
+        "size": 119179
+      },
+      "key": "ee54e3e4_7b1a5bbb_14c34.PS.J_7236_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_7236_PS",
+      "original": {
+        "group": "ee54e3e4_166",
+        "offset": 41131462,
+        "sha256": "92ae8983526b5fee32c83d942acc066b30f831093e408780529e4cf2c97f1d39",
+        "size": 111030
+      },
+      "owner": "Holy Burst",
+      "package": "ee54e3e4_7b1a5bbb_14c34",
+      "sakura": {
+        "offset": 2404610,
+        "sha256": "f9a323d5c071b00ead1b5cec0568935ea216b3795ba1a53ff28756cc986d0172",
+        "size": 119166
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 2867280,
+        "sha256": "25425dca930812dd6beb2179926c2733f670ff8bef03d030704edf2e9c060b3c",
+        "size": 22852
+      },
+      "key": "ee54e3e4_cb50e1e_14c44.PS.J_430100_01_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_430100_01_PS",
+      "original": {
+        "group": "ee54e3e4_173",
+        "offset": 117339905,
+        "sha256": "0d0fea5f859606dedf6b4f4157fb2c7f3ccf322b3fb3d0ceb8561fe10b8490ef",
+        "size": 20484
+      },
+      "owner": "Edict of Judgment",
+      "package": "ee54e3e4_cb50e1e_14c44",
+      "sakura": {
+        "offset": 2523776,
+        "sha256": "aad7d1b061d6ad3d4a5a6bac4a2bc55a28b4ef6956f5904915f454acf0c703db",
+        "size": 22861
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 2890132,
+        "sha256": "f4e496ae39b8af175d01452a25125578f0452a2cf1051f7df8bd6a2f49e9f1f1",
+        "size": 161225
+      },
+      "key": "ee54e3e4_aca9716c_14c43.PS.J_430100_02_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_430100_02_PS",
+      "original": {
+        "group": "ee54e3e4_170",
+        "offset": 123874376,
+        "sha256": "1aac55a85be080aef646e002714ccb712dd1c1665f6da6f285807aafad8e483e",
+        "size": 150960
+      },
+      "owner": "Edict of Judgment",
+      "package": "ee54e3e4_aca9716c_14c43",
+      "sakura": {
+        "offset": 2546637,
+        "sha256": "9dde9b818a9842e957cf0440c6792cac158686fb2871349d40ae4343e4a7cf82",
+        "size": 161309
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 3051357,
+        "sha256": "77d9552858b8f229ebbb0ca85ff93db7d8727507ce0523a09811edcc9e64f677",
+        "size": 91828
+      },
+      "key": "ee54e3e4_e98fd968_14c42.PS.J_430100_03_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_430100_03_PS",
+      "original": {
+        "group": "ee54e3e4_176",
+        "offset": 113826401,
+        "sha256": "201dbf045ca2f7e21986c62b3656ff6c78ec8e0f4b380409b79a81893710aaa6",
+        "size": 88842
+      },
+      "owner": "Edict of Judgment",
+      "package": "ee54e3e4_e98fd968_14c42",
+      "sakura": {
+        "offset": 2707946,
+        "sha256": "018dc00041a3f5d231f6b64e7d5bb04450559d79afc2933fd6eece33658a1282",
+        "size": 91815
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 3143185,
+        "sha256": "da6c71b55864789388414afe12c1c62e8a9544ae17760cc5f8f6af74f04da267",
+        "size": 50746
+      },
+      "key": "ee54e3e4_ba5c7065_14c41.PS.J_430100_04_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_430100_04_PS",
+      "original": {
+        "group": "ee54e3e4_172",
+        "offset": 18930590,
+        "sha256": "84ac3b02c85cd159418d86c699720cbdb42e149a4f7638574be9ee0c28185dab",
+        "size": 46296
+      },
+      "owner": "Edict of Judgment",
+      "package": "ee54e3e4_ba5c7065_14c41",
+      "sakura": {
+        "offset": 2799761,
+        "sha256": "b7f3d9259f2af9419f4525226cfe086fba55d3ea801cf68efbd1d9bdef753aa1",
+        "size": 50738
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 3193931,
+        "sha256": "f4a69fb880fda24e88b4e55c520c1cb9e02769af1c517da8dc86a47944f84a07",
+        "size": 72379
+      },
+      "key": "ee54e3e4_ff7ad861_14c40.PS.J_430100_05_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_430100_05_PS",
+      "original": {
+        "group": "ee54e3e4_178",
+        "offset": 127169022,
+        "sha256": "c74c093721ca84447ae0c1fb649bae58f186a1ebc11c0bac9ee2e029f25ddaef",
+        "size": 68524
+      },
+      "owner": "Edict of Judgment",
+      "package": "ee54e3e4_ff7ad861_14c40",
+      "sakura": {
+        "offset": 2850499,
+        "sha256": "b627e7dffe31676f35bea71734f8fd970736f401d6f8155ba7c18c390b3e0b9b",
+        "size": 72368
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 3266310,
+        "sha256": "cb5a861fac6ac6cc13685835c9cbf0f541d5b13982d2e78d062055ea0e2236bc",
+        "size": 16232
+      },
+      "key": "ee54e3e4_5f66a713_14c3f.PS.J_430100_06_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_430100_06_PS",
+      "original": {
+        "group": "ee54e3e4_163",
+        "offset": 73757709,
+        "sha256": "396761572ec210787907461a4efefc42e9a08d8c9474ef279105a5603adde6d1",
+        "size": 14514
+      },
+      "owner": "Edict of Judgment",
+      "package": "ee54e3e4_5f66a713_14c3f",
+      "sakura": {
+        "offset": 2922867,
+        "sha256": "92dcbcb75bd827bf27a8473a366a4cab71250edfae471090a8957d379360c72a",
+        "size": 16232
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 3282542,
+        "sha256": "be32026b12997ba4648544831cb5421a671fcf2d8f5375dd4b8a8f4488b78ba8",
+        "size": 50300
+      },
+      "key": "ee54e3e4_d7bfb474_14c3e.PS.J_430100_08_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_430100_08_PS",
+      "original": {
+        "group": "ee54e3e4_175",
+        "offset": 13437691,
+        "sha256": "2a59de92f2b83d7ab9279606adae0a0c771a310fda6ef2df5b2c05d173bde035",
+        "size": 45786
+      },
+      "owner": "Edict of Judgment",
+      "package": "ee54e3e4_d7bfb474_14c3e",
+      "sakura": {
+        "offset": 2939099,
+        "sha256": "237b2b60811a1254bc9e550d11b951a2cdd10869ffc4fbe32707bcfa774e14c3",
+        "size": 50297
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 3332842,
+        "sha256": "0e1c14640c719850b5e505cfd0b694631be6b5056ddd0574e10f306cfdcc7dcc",
+        "size": 42034
+      },
+      "key": "ee54e3e4_92991c70_14c5c.PS.J_430100_09_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_430100_09_PS",
+      "original": {
+        "group": "ee54e3e4_168",
+        "offset": 64546835,
+        "sha256": "a56a228441f67c7ef13f0073e626efbf5fa947506f0e2f6d755d6653ed633440",
+        "size": 39701
+      },
+      "owner": "Edict of Judgment",
+      "package": "ee54e3e4_92991c70_14c5c",
+      "sakura": {
+        "offset": 2989396,
+        "sha256": "1212e8804ad2d593b1cd2343d1157455729125b348ee7f19f1580c9c45a91bcf",
+        "size": 42031
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 3374876,
+        "sha256": "cd020355061419ed02db9ad95e2a3bcacf0237050a5a63e7b0ad4cdb18994897",
+        "size": 345439
+      },
+      "key": "ee54e3e4_ba308c71_14c3d.PS.J_430100_10_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_430100_10_PS",
+      "original": {
+        "group": "ee54e3e4_172",
+        "offset": 17846989,
+        "sha256": "1fc5c1125e44b7b22e4babd140fa896f3b99fd5f829155a98b7db93b34a1fc6f",
+        "size": 335951
+      },
+      "owner": "Edict of Judgment",
+      "package": "ee54e3e4_ba308c71_14c3d",
+      "sakura": {
+        "offset": 3031427,
+        "sha256": "451de7b98e27060f503661933e4b0120577ba190734133cffba2c0c866a98630",
+        "size": 345459
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 3720315,
+        "sha256": "5dae22cf75f8ce320b944037f799a96da91281ad5c0267acc194077d101a2a34",
+        "size": 82464
+      },
+      "key": "ee54e3e4_ff162475_14c3c.PS.J_430100_11_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_430100_11_PS",
+      "original": {
+        "group": "ee54e3e4_178",
+        "offset": 123172287,
+        "sha256": "44eb87852428dc6bf3af1933cf2c865d73510193543dbb4effcc5b881d5261cc",
+        "size": 78962
+      },
+      "owner": "Edict of Judgment",
+      "package": "ee54e3e4_ff162475_14c3c",
+      "sakura": {
+        "offset": 3376886,
+        "sha256": "b9a28a5a7168e0a6dfbb080228b2bfffaeaf535b88236bf4048221506292f08e",
+        "size": 82438
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 3802779,
+        "sha256": "6b6c3ebb7beff2c9da13e4ae5a1c3aaea5f84e22d4c79effd9c6d8e21a0899db",
+        "size": 41603
+      },
+      "key": "ee54e3e4_e1589cd8_14c5b.PS.J_430150_01_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_430150_01_PS",
+      "original": {
+        "group": "ee54e3e4_176",
+        "offset": 8219912,
+        "sha256": "d7f52000e0bb3849ab9fdeb901e4873572ab84426c64fb95c3435f164c1e6a28",
+        "size": 39356
+      },
+      "owner": "Edict of Judgment",
+      "package": "ee54e3e4_e1589cd8_14c5b",
+      "sakura": {
+        "offset": 3459324,
+        "sha256": "7f72a2707dfd0888e4d9fd87562d1085ca207f155f0b61d94e40626321ad7c65",
+        "size": 41604
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 3844382,
+        "sha256": "b76c55da4a626ff36f5a89427c2174fcb4946556100e1f340a37041b12e956a5",
+        "size": 346425
+      },
+      "key": "ee54e3e4_4144e3aa_14c3b.PS.J_430150_02_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_430150_02_PS",
+      "original": {
+        "group": "ee54e3e4_160",
+        "offset": 91638869,
+        "sha256": "285bc57f06255b039a16b6bf71eb87a2348d31985399c0af76fb5e538980de85",
+        "size": 337377
+      },
+      "owner": "Edict of Judgment",
+      "package": "ee54e3e4_4144e3aa_14c3b",
+      "sakura": {
+        "offset": 3500928,
+        "sha256": "befcf0756fe5b7833ada11e85404f1a84c8a1785b6fe1058ba731ba97eab696f",
+        "size": 346455
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 4190807,
+        "sha256": "55aceb4103ebc3086c6f15d879ff2bcdbbb6ef23cad32be0c84d6d6e840498c0",
+        "size": 67342
+      },
+      "key": "ee54e3e4_52aa47ee_14c33.PS.J_User_Wing_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_User_Wing_PS",
+      "original": {
+        "group": "ee54e3e4_162",
+        "offset": 42573345,
+        "sha256": "fcb87a0fe1ed5895b4d066ff10196cf1dee82ba993f73cb17df947e7c74b5e09",
+        "size": 63810
+      },
+      "owner": "Edict of Judgment",
+      "package": "ee54e3e4_52aa47ee_14c33",
+      "sakura": {
+        "offset": 3847383,
+        "sha256": "c2207a275e64652e8a0871e73f1de67c32697ef02009b51c0bb19583f938435a",
+        "size": 67347
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 4258149,
+        "sha256": "33cdb5ab35a45a2cfb9f5fba33340f2e65f2ad765978d8391c12e5dd49b55cb9",
+        "size": 77045
+      },
+      "key": "ee54e3e4_7363367b_14c53.PS.J_161120_01_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_161120_01_PS",
+      "original": {
+        "group": "ee54e3e4_165",
+        "offset": 65592187,
+        "sha256": "a0c3d36da33eadd025eb6a3be905fb6ab9589116b217a9dda7d121aba140315f",
+        "size": 72201
+      },
+      "owner": "Shocking Implosion",
+      "package": "ee54e3e4_7363367b_14c53",
+      "sakura": {
+        "offset": 3914730,
+        "sha256": "7f31b71f509adfbc1862dbd8a092be2162698c674a427cef67f87e1963abf592",
+        "size": 77086
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 4335194,
+        "sha256": "20ed31dfff6b66fa8753c45d413d146df323da738d406ea276b9eaaf4c4b3dae",
+        "size": 86381
+      },
+      "key": "ee54e3e4_d37f4909_14c52.PS.J_161120_02_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_161120_02_PS",
+      "original": {
+        "group": "ee54e3e4_174",
+        "offset": 87757897,
+        "sha256": "73db175e4b5451c016ae78380f2cb25901547b7c068f780ad7f5019bc84b4d50",
+        "size": 82351
+      },
+      "owner": "Shocking Implosion",
+      "package": "ee54e3e4_d37f4909_14c52",
+      "sakura": {
+        "offset": 3991816,
+        "sha256": "5e572e2f38f11a00941eec88f08efef601505cedc05cdf093d7ec17f80b2e937",
+        "size": 86390
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 4421575,
+        "sha256": "04c1bc25bd79d352084cf34df42392aa4ef5645cc754ef402f89604fd5927162",
+        "size": 402938
+      },
+      "key": "ee54e3e4_9659e10d_14c51.PS.J_161120_03_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_161120_03_PS",
+      "original": {
+        "group": "ee54e3e4_168",
+        "offset": 117013231,
+        "sha256": "e975148e3812ad2c4faf3c002b94e00384d86eb053de1c9c1cf7039b26c97593",
+        "size": 91968
+      },
+      "owner": "Shocking Implosion",
+      "package": "ee54e3e4_9659e10d_14c51",
+      "sakura": {
+        "offset": 4078206,
+        "sha256": "567ae6bb6c28343554dd33b77b2d609214cc9a57e24fe91f09f8bbf857b17435",
+        "size": 99124
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 4824513,
+        "sha256": "02a256208b6ce9af1e3cdac605c1ec8545f22fe053e0714dfa9b982dfe4324f7",
+        "size": 250368
+      },
+      "key": "ee54e3e4_3c3a0f88_15352.PS.B_1143_PS_dup",
+      "name": "FX_B.PS.B_1143_PS",
+      "original": {
+        "group": "ee54e3e4_160",
+        "offset": 27438109,
+        "sha256": "2e98748851cd07a82240c589156842dc72238ce0c052de15f20057844fc9779b",
+        "size": 246406
+      },
+      "owner": "Shocking Implosion",
+      "package": "ee54e3e4_3c3a0f88_15352",
+      "sakura": {
+        "offset": 4177330,
+        "sha256": "78b23a8d7f42d85296ce4d3ca5979160d93bf3cdda519575af117ab053a3e6f5",
+        "size": 250421
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 5074881,
+        "sha256": "54417b78215b1d32afd3da98cea94154a3d09dc4ac7e3758c05fc0acd4fc2279",
+        "size": 400379
+      },
+      "key": "ee54e3e4_6fe9a685_15351.PS.B_1144_PS_dup",
+      "name": "FX_B.PS.B_1144_PS",
+      "original": {
+        "group": "ee54e3e4_165",
+        "offset": 22479259,
+        "sha256": "d0a2a5b9e7208e6121726cc56daa2836ce946037d6faf4cc22df90dde8665f13",
+        "size": 89838
+      },
+      "owner": "Shocking Implosion",
+      "package": "ee54e3e4_6fe9a685_15351",
+      "sakura": {
+        "offset": 4427751,
+        "sha256": "63414da03694b66f2f70c21090edd65123a57218b31497f4330806035aa71eb8",
+        "size": 96746
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 5475260,
+        "sha256": "bfabdf4741cbad174714565163033accfe8e1100b0f8d5fb1076b62ed343b3d9",
+        "size": 35871
+      },
+      "key": "ee54e3e4_2acf0e81_15350.PS.B_1145_PS_dup",
+      "name": "FX_B.PS.B_1145_PS",
+      "original": {
+        "group": "ee54e3e4_158",
+        "offset": 79952587,
+        "sha256": "b59db495daf97bd202bdd6b768a4ca34aa6fc194dc55075be45667509fa0885f",
+        "size": 31792
+      },
+      "owner": "Shocking Implosion",
+      "package": "ee54e3e4_2acf0e81_15350",
+      "sakura": {
+        "offset": 4524497,
+        "sha256": "ab4ec164a1a7cf512501a5eca6f3ea54f6e2e65d4a2789b12733f39c0bd7549d",
+        "size": 35911
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 5511131,
+        "sha256": "53817d514eb0551dbebe309a28f7ef505c026145469a2291a3c7d341fe8c4a14",
+        "size": 137738
+      },
+      "key": "ee54e3e4_bd897e65_14c50.PS.J_271120_01_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_271120_01_PS",
+      "original": {
+        "group": "ee54e3e4_172",
+        "offset": 65337847,
+        "sha256": "27f81cc60f0f92a3e616c7e4d13156e32098a338c639b3c535fa406d26c28bf6",
+        "size": 131418
+      },
+      "owner": "Final Reprisal",
+      "package": "ee54e3e4_bd897e65_14c50",
+      "sakura": {
+        "offset": 4560408,
+        "sha256": "af961d7ec120df159e486589cc12512c1f6e9600b0df526fd012d9a8c1e104e0",
+        "size": 137737
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 5648869,
+        "sha256": "907c916ce38627a2ad2650d1721d42668c012eb26066e42f57a4b7e3445edb31",
+        "size": 154285
+      },
+      "key": "ee54e3e4_1d950117_14c60.PS.J_271120_02_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_271120_02_PS",
+      "original": {
+        "group": "ee54e3e4_157",
+        "offset": 48512180,
+        "sha256": "97349d0b1879fdffe10d1bff3b9879b30f9e7290faf7e20101cf6f10f07f7746",
+        "size": 147232
+      },
+      "owner": "Final Reprisal",
+      "package": "ee54e3e4_1d950117_14c60",
+      "sakura": {
+        "offset": 4698145,
+        "sha256": "029119ccd0718049b4e838261161cdf72020e2a35b006ebc8a0dd9d3674aa92b",
+        "size": 154286
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 5803154,
+        "sha256": "c0c68dad4f79fc527b4564beb8ff14c92c7471270ffd846528b1b2fd965d8b0b",
+        "size": 61724
+      },
+      "key": "ee54e3e4_58b3a913_14c4f.PS.J_271120_03_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_271120_03_PS",
+      "original": {
+        "group": "ee54e3e4_162",
+        "offset": 129639327,
+        "sha256": "4040f6809ec5efc44aff7c1db95d5767fc5fcc23da51d2ced42a926aec5d0893",
+        "size": 57827
+      },
+      "owner": "Final Reprisal",
+      "package": "ee54e3e4_58b3a913_14c4f",
+      "sakura": {
+        "offset": 4852431,
+        "sha256": "1ee2c69f6dfa45927a98d777b19ec5df4aa58ebcd4f814f8fd2a66dd8a1bc4f5",
+        "size": 61719
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 5864878,
+        "sha256": "205b9d8fb9ca422fe00eb27028b99a6ffef42f3ec67ec34682365b0bc1a24800",
+        "size": 265812
+      },
+      "key": "ee54e3e4_fd3ed60d_153ec.PS.B_1216_PS_dup",
+      "name": "FX_B.PS.B_1216_PS",
+      "original": {
+        "group": "ee54e3e4_178",
+        "offset": 98503873,
+        "sha256": "303c0c5c3a87f2ecb6de9ad8ea92605e18a9b5b91ec98c818b61e7547a730f00",
+        "size": 145875
+      },
+      "owner": "Final Reprisal",
+      "package": "ee54e3e4_fd3ed60d_153ec",
+      "sakura": {
+        "offset": 4914150,
+        "sha256": "0af0c5531ae042d88ff2f32e7535c9781753a5ed91236ef52bdcea0286fb58a8",
+        "size": 265748
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 6130690,
+        "sha256": "75d162487e16f6c86975e61b5058b467cc64ec4e9aa95415c9ec57b49bf1995c",
+        "size": 34828
+      },
+      "key": "ee54e3e4_b8187e09_1530c.PS.B_1217_PS_dup",
+      "name": "FX_B.PS.B_1217_PS",
+      "original": {
+        "group": "ee54e3e4_171",
+        "offset": 130877722,
+        "sha256": "e2765201a97482c867bc0a8079e3d614dc3f5c04036ebeb43fc37d80fe2dd306",
+        "size": 32501
+      },
+      "owner": "Final Reprisal",
+      "package": "ee54e3e4_b8187e09_1530c",
+      "sakura": {
+        "offset": 5179898,
+        "sha256": "4d7ee9a74a6b867bcca504c38af5a0d697d19773cde435fa901059adfefd2e82",
+        "size": 34822
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 6165518,
+        "sha256": "83d303c3c9ec5c5b638846e3aa345d1fa8b8e5a21316d0f747cc5df7faa3d35f",
+        "size": 50190
+      },
+      "key": "ee54e3e4_cef58ffe_15304.PS.B_1225_PS_dup",
+      "name": "FX_B.PS.B_1225_PS",
+      "original": {
+        "group": "ee54e3e4_174",
+        "offset": 31177022,
+        "sha256": "d159dfc4c704f3063832758f21d2fcb901e6781c07b481141bddb4ba0b879d6d",
+        "size": 46237
+      },
+      "owner": "Final Reprisal",
+      "package": "ee54e3e4_cef58ffe_15304",
+      "sakura": {
+        "offset": 5214720,
+        "sha256": "2ee9c0fa1e14a2541d1f8e9987e2d09aa068db783db808814a5d7605e3b91b5b",
+        "size": 50177
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 6215708,
+        "sha256": "c32c5f1e79d06111ee44bb08628fd01d60c2f4c3b1705463f41b84de66e4e0b0",
+        "size": 216210
+      },
+      "key": "ee54e3e4_80b12fd5_145c7.PS.A_0234_PS_dup",
+      "name": "FX_A.PS.A_0234_PS",
+      "original": {
+        "group": "ee54e3e4_166",
+        "offset": 111395811,
+        "sha256": "4de2c8134f916cbaa221e53927ce8f6c4b260902760db055cbb1c2cf4a57e490",
+        "size": 196142
+      },
+      "owner": "Divine Radiance",
+      "package": "ee54e3e4_80b12fd5_145c7",
+      "sakura": {
+        "offset": 5264897,
+        "sha256": "bba33b1da8067ce2f9e6d748125aba3d40aa9db834002c16ddfc2f9341b15f03",
+        "size": 216214
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 6431918,
+        "sha256": "76334df52248519edba04b04bede23f5c577af7315a26597b01e933d868c2e2c",
+        "size": 782744
+      },
+      "key": "ee54e3e4_efcef9d7_145ad.PS.A_0253_PS_dup",
+      "name": "FX_A.PS.A_0253_PS",
+      "original": {
+        "group": "ee54e3e4_177",
+        "offset": 49115476,
+        "sha256": "d2505e4c2356ec29492b9767dac06a222969f39b2028fab4ef9ae9c652e84303",
+        "size": 777564
+      },
+      "owner": "Divine Radiance",
+      "package": "ee54e3e4_efcef9d7_145ad",
+      "sakura": {
+        "offset": 5481111,
+        "sha256": "499ea7ffa199076d37f02ef723c20c8e1344bcf56d2041afb750c035b5ed40eb",
+        "size": 782738
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 7214662,
+        "sha256": "e5d6ed4e23a9ed6fd837ee34e5ddc6324053a803bf1f8876581617f653728ebe",
+        "size": 88904
+      },
+      "key": "ee54e3e4_3fe47456_153d8.PS.B_1009_PS_dup",
+      "name": "FX_B.PS.B_1009_PS",
+      "original": {
+        "group": "ee54e3e4_160",
+        "offset": 76182337,
+        "sha256": "8a6dba0c6d8fc422ba7f96666ed8c7301169abebdfea25a06e96a2bd3edec896",
+        "size": 84774
+      },
+      "owner": "Divine Radiance",
+      "package": "ee54e3e4_3fe47456_153d8",
+      "sakura": {
+        "offset": 6263849,
+        "sha256": "4583e94a89535993c1557427d1df4cc00812566cdb0f3997cacd4e90aa79273c",
+        "size": 88925
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 7303566,
+        "sha256": "c146730221f5b7770529a2417cf4e0621cfd9c98432d1c4149971b7e7c94419d",
+        "size": 77526
+      },
+      "key": "ee54e3e4_174de457_153d7.PS.B_1010_PS_dup",
+      "name": "FX_B.PS.B_1010_PS",
+      "original": {
+        "group": "ee54e3e4_156",
+        "offset": 99006280,
+        "sha256": "4693c399580652fd9a4291143a5d6ba80c53bab6f2ccc2c1d1065c71517ea91e",
+        "size": 73095
+      },
+      "owner": "Shared/Radiance Shot",
+      "package": "ee54e3e4_174de457_153d7",
+      "sakura": {
+        "offset": 6352774,
+        "sha256": "c89be601696e73bd598077979525c08354edd1ba05ca461608d04eec51481523",
+        "size": 77535
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 7381092,
+        "sha256": "575efcb9f26e18beb8db30a2be6fb226268c212096ac7c2bb1c21b71bf0e1217",
+        "size": 39236
+      },
+      "key": "ee54e3e4_f0eb2132_15394.PS.B_1079_PS_dup",
+      "name": "FX_B.PS.B_1079_PS",
+      "original": {
+        "group": "ee54e3e4_177",
+        "offset": 70320897,
+        "sha256": "8b8d747b9ad9521f5d7360fdfec1a6339367a79053aa5b8f443821863df2e606",
+        "size": 36581
+      },
+      "owner": "Divine Radiance",
+      "package": "ee54e3e4_f0eb2132_15394",
+      "sakura": {
+        "offset": 6430309,
+        "sha256": "a2499d91f059a9c2f32011d08c6db5db140fea31d918906b7f6522ea3f502181",
+        "size": 39228
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 7420328,
+        "sha256": "e7db86ddbf0beb4af81b128157fa8c1f07dd4817c2c601d06baab35398051cc7",
+        "size": 300381
+      },
+      "key": "ee54e3e4_26094a81_168be.PS.001_dup",
+      "name": "FX_F_3M_hotfix_0311.PS.001",
+      "original": {
+        "group": "ee54e3e4_158",
+        "offset": 20958007,
+        "sha256": "972df5d74c13ed118bf83fa8cdd8c55a079ca5f7a94e8283f65c0bb81c9bb2d4",
+        "size": 132152
+      },
+      "owner": "Energy Stars",
+      "package": "ee54e3e4_26094a81_168be",
+      "sakura": {
+        "offset": 6469537,
+        "sha256": "8ee9e7f92eb1ec3a7897e72816ce286c0d918615255e4a7e904131525d05050d",
+        "size": 299533
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 7720709,
+        "sha256": "7888dd71fd36d84f6b2360cfd9709c898bc36fbee9e10a7de0b7186501c2301a",
+        "size": 302197
+      },
+      "key": "ee54e3e4_1556b241_168bd.PS.002_dup",
+      "name": "FX_F_3M_hotfix_0311.PS.002",
+      "original": {
+        "group": "ee54e3e4_156",
+        "offset": 65809679,
+        "sha256": "40924b663ce0ba39cb92418e312691363f47c27b13d39cb2c383feccd7d88de4",
+        "size": 133954
+      },
+      "owner": "Energy Stars",
+      "package": "ee54e3e4_1556b241_168bd",
+      "sakura": {
+        "offset": 6769070,
+        "sha256": "511f73bca93f7995daf9036815fae48f0337c315427e63e7ad798fb90573b0b9",
+        "size": 301373
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 8022906,
+        "sha256": "994a68cde81eef473d5d4c430796fb3831300b9b35615829c10131ba16e6be43",
+        "size": 814794
+      },
+      "key": "ee54e3e4_b62bae27_168bc.PS.003_dup",
+      "name": "FX_F_3M_hotfix_0311.PS.003",
+      "original": {
+        "group": "ee54e3e4_171",
+        "offset": 105036899,
+        "sha256": "50a2f1c0aefab85c70a9d7a93e3464ba86e5194db64cd453ac3ffbd60a0b6f60",
+        "size": 809295
+      },
+      "owner": "Energy Stars",
+      "package": "ee54e3e4_b62bae27_168bc",
+      "sakura": {
+        "offset": 7070443,
+        "sha256": "574b90e4eebdafb7ece6d60e7c5b698b7ba089594e32b8a72b3bdf74d6b4043f",
+        "size": 814774
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 8837700,
+        "sha256": "d3dc3225d5a45597f1811a356e904904e15a026bc2b1b38be06569bbf39a17f0",
+        "size": 127932
+      },
+      "key": "ee54e3e4_44f2b14e_153de.PS.B_1003_PS_dup",
+      "name": "FX_B.PS.B_1003_PS",
+      "original": {
+        "group": "ee54e3e4_161",
+        "offset": 12863485,
+        "sha256": "050ddceb260401d4979bae9f25b0a8354d1302689103a82b0fd759e0d61746d5",
+        "size": 120502
+      },
+      "owner": "Blessing of Shakan",
+      "package": "ee54e3e4_44f2b14e_153de",
+      "sakura": {
+        "offset": 7885217,
+        "sha256": "feb43f26c391c11cb6e0571eda45c0fd2464cf0d04910cd76e0a276e7d637b3b",
+        "size": 127916
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 8965632,
+        "sha256": "c2db578f40c3c76176a1d4f2100ca77152e6ad0880ba57eeb06b2440b25d2d16",
+        "size": 249862
+      },
+      "key": "ee54e3e4_78323255_153f1.PS.B_1077_PS_dup",
+      "name": "FX_B.PS.B_1077_PS",
+      "original": {
+        "group": "ee54e3e4_166",
+        "offset": 2132405,
+        "sha256": "a227b9c4e903c5d3e28d4204d30c111c1026e867fc895aeb5e6a2c8ba5de911c",
+        "size": 72973
+      },
+      "owner": "Blessing of Shakan",
+      "package": "ee54e3e4_78323255_153f1",
+      "sakura": {
+        "offset": 8013133,
+        "sha256": "3e3962dda0f8d46c4fca1a3f70727975b360cb97911ba2c8efb7505f7eed8515",
+        "size": 249662
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 9215494,
+        "sha256": "bf5234d92159dd46fbe713a9dbc1b56555e95355e8e19dc9b08dd1d7e085e594",
+        "size": 130379
+      },
+      "key": "ee54e3e4_1fc89410_15909.PS.D_3253_PS_dup",
+      "name": "FX_D.PS.D_3253_PS",
+      "original": {
+        "group": "ee54e3e4_157",
+        "offset": 71045591,
+        "sha256": "7601778e8af0da00f0cec73299ae1f836850ee91bc8e544ac40f9432619508a8",
+        "size": 124473
+      },
+      "owner": "Blessing of Shakan",
+      "package": "ee54e3e4_1fc89410_15909",
+      "sakura": {
+        "offset": 8262795,
+        "sha256": "a8598c3dffb67985c3200d93f4fb6aa8f4517a6fa748d662dffca3c0ec858b84",
+        "size": 130376
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 9345873,
+        "sha256": "6a81e312b63d01d405088d7c713d3bff89c14384913ec3ef1a4c013676de4dd2",
+        "size": 158630
+      },
+      "key": "ee54e3e4_d74183d9_14c55.PS.B_1074_PS_dup",
+      "name": "FX_Awaken_Priest.PS.B_1074_PS",
+      "original": {
+        "group": "ee54e3e4_175",
+        "offset": 7455486,
+        "sha256": "ba6c455820f87707161606da6d2165b6115d66b644e0c431400e6a592945d04a",
+        "size": 153332
+      },
+      "owner": "Metamorphic Blast",
+      "package": "ee54e3e4_d74183d9_14c55",
+      "sakura": {
+        "offset": 8393171,
+        "sha256": "29fda6af01132e7c0437f66aaab25e5c3c476262db32f671f526afda0420484a",
+        "size": 158640
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 9504503,
+        "sha256": "4cf563f06bc45603bbec838015f20dbf6110d34ab158cb2186611c4d0d99d359",
+        "size": 158466
+      },
+      "key": "ee54e3e4_995faf48_14c54.PS.J_111102_01_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_111102_01_PS",
+      "original": {
+        "group": "ee54e3e4_169",
+        "offset": 15190879,
+        "sha256": "f5bc2717bc403dceb2a37290ea1d7a905e79e570fe8973cdd546b9a441f1f847",
+        "size": 152840
+      },
+      "owner": "Metamorphic Blast",
+      "package": "ee54e3e4_995faf48_14c54",
+      "sakura": {
+        "offset": 8551811,
+        "sha256": "92425d44f56adfbad16e162ad956b09dabcb2cd4431d6d3599614723abd92972",
+        "size": 158470
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 9662969,
+        "sha256": "b1df3e34eb777761e62d253290a5b750227e8369f267642d5ad6810b591b3177",
+        "size": 37714
+      },
+      "key": "ee54e3e4_3943d03a_14c61.PS.J_111102_02_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_111102_02_PS",
+      "original": {
+        "group": "ee54e3e4_159",
+        "offset": 126735879,
+        "sha256": "052440ad4603168a3873f877dd2de7dbd3d794d145a2d46f0def800ae516fd91",
+        "size": 34873
+      },
+      "owner": "Metamorphic Blast",
+      "package": "ee54e3e4_3943d03a_14c61",
+      "sakura": {
+        "offset": 8710281,
+        "sha256": "a2a3cad1e0331f45693ea192b8ea65f5848a9751e2f06bfe70cb9440b5e4866b",
+        "size": 37716
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 9700683,
+        "sha256": "4945239608c4a70cc4a701d0646ca47f713068402026f68b46e7c27483faf02e",
+        "size": 12363
+      },
+      "key": "ee54e3e4_3d149a51_15396.PS.B_1076_PS_dup",
+      "name": "FX_B.PS.B_1076_PS",
+      "original": {
+        "group": "ee54e3e4_160",
+        "offset": 36162077,
+        "sha256": "bd90190cd18035e7b0d894ad0eb57817a08c2c3d571bf6b0620de4cddcd1d6d9",
+        "size": 11109
+      },
+      "owner": "Metamorphic Blast",
+      "package": "ee54e3e4_3d149a51_15396",
+      "sakura": {
+        "offset": 8747997,
+        "sha256": "af21af249863ca541a032d1c89f5e4da19baa28c9e7d4a5b0800931186fba5f6",
+        "size": 12363
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 9713046,
+        "sha256": "4d191f83060c20730c6b64720d08abcb8ec727477b8fcb45cc047266a5ed3ad5",
+        "size": 281013
+      },
+      "key": "ee54e3e4_f01b8e21_15392.PS.B_1081_PS_dup",
+      "name": "FX_B.PS.B_1081_PS",
+      "original": {
+        "group": "ee54e3e4_177",
+        "offset": 52923850,
+        "sha256": "b14e25d6e534b0904616c1e3f0a8e2a51dc8762131bec923da74483ede1ac822",
+        "size": 247332
+      },
+      "owner": "Metamorphic Blast",
+      "package": "ee54e3e4_f01b8e21_15392",
+      "sakura": {
+        "offset": 8760360,
+        "sha256": "fc6c91a446a930a1477fa0a9dae139a540cf25787416641fd5204ba540aa938b",
+        "size": 281010
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 9994059,
+        "sha256": "88019d74285ddb8e7ca696afc0e344d8bd1848af47b3c6ba855791cebf7a3498",
+        "size": 139337
+      },
+      "key": "ee54e3e4_4fbbdd25_14fb7.PS.A_14053020_PS_dup",
+      "name": "FX_A_HotFix_140530.PS.A_14053020_PS",
+      "original": {
+        "group": "ee54e3e4_162",
+        "offset": 5605780,
+        "sha256": "277f036dbadf5a15ab3ea4c7a5f64c9c03fdf8b1750d1fe37498720d5fe7a59a",
+        "size": 128289
+      },
+      "owner": "Zenobia's Vortex",
+      "package": "ee54e3e4_4fbbdd25_14fb7",
+      "sakura": {
+        "offset": 9041370,
+        "sha256": "875981e2c6bbba78115f6ba016fb0f0369db448e459fc08da9f9e3a2894b55ae",
+        "size": 139324
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 10133396,
+        "sha256": "a71c73cab0b4bd547c72e9e5933b80ea61ccbc5a1568219de7a0c13a444c3338",
+        "size": 25367
+      },
+      "key": "ee54e3e4_594edc2c_14fb3.PS.A_14053026_PS_dup",
+      "name": "FX_A_HotFix_140530.PS.A_14053026_PS",
+      "original": {
+        "group": "ee54e3e4_163",
+        "offset": 3132627,
+        "sha256": "4162d3261d773908d47fc8998cde59a94c8712d6b9e22e126fb677d41e943bc6",
+        "size": 22561
+      },
+      "owner": "Zenobia's Vortex",
+      "package": "ee54e3e4_594edc2c_14fb3",
+      "sakura": {
+        "offset": 9180694,
+        "sha256": "e349ef6d641faed7da56474eb8f7f9ff40239f4240d7348ae5c5f19fd7424c70",
+        "size": 25367
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 10158763,
+        "sha256": "44591733a663a1a4f7309e9f3ce7e364d7676a59422b46b4448dfdb2177a1326",
+        "size": 907353
+      },
+      "key": "ee54e3e4_c555794f_14c62.PS.A_14053012_PS_dup",
+      "name": "FX_Awaken_Priest.PS.A_14053012_PS",
+      "original": {
+        "group": "ee54e3e4_173",
+        "offset": 36788926,
+        "sha256": "e57cac07cfd4fc9ea5c4888644b239c09668fc3ec987ff291fcec2cbaa13d70b",
+        "size": 901130
+      },
+      "owner": "Zenobia's Vortex",
+      "package": "ee54e3e4_c555794f_14c62",
+      "sakura": {
+        "offset": 9206061,
+        "sha256": "90aa6eedaa764ae9cf5f7880e774368f7f370585109655a46a9ca44f9d2f206a",
+        "size": 907317
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 11066116,
+        "sha256": "69d0368b5ecc66ec262372af8ce8baa0e328e9a058094ba4d8822f0a4ed0acb2",
+        "size": 139694
+      },
+      "key": "ee54e3e4_e80a0db1_14c45.PS.J_401020_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_401020_PS",
+      "original": {
+        "group": "ee54e3e4_176",
+        "offset": 96310534,
+        "sha256": "d793f7cd253ea9b6787e96f0c97c4a0b4ef122ed2ea322c0ee65af86c0202430",
+        "size": 128912
+      },
+      "owner": "Zenobia's Vortex",
+      "package": "ee54e3e4_e80a0db1_14c45",
+      "sakura": {
+        "offset": 10113378,
+        "sha256": "d115d90cadd5c9c27265648bb2880d182c0147e6b809fd5467493a8befc388a1",
+        "size": 139694
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 11205810,
+        "sha256": "1546e7100fa936e585110d5dfbad5935286e50f7177cb23a2fe31ab290a91eff",
+        "size": 907553
+      },
+      "key": "ee54e3e4_6d83a6a6_14c58.PS.J_7224_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_7224_PS",
+      "original": {
+        "group": "ee54e3e4_164",
+        "offset": 118819102,
+        "sha256": "4b7427c5b04a43c3b95fbf7d99f0a879d3c431132414c75f92389511065aa1e7",
+        "size": 901399
+      },
+      "owner": "Zenobia's Vortex",
+      "package": "ee54e3e4_6d83a6a6_14c58",
+      "sakura": {
+        "offset": 10253072,
+        "sha256": "26d1c42acef3893fc6d38959a3a4138e6393a99c9a6ce0fdb01c8e3b5f784709",
+        "size": 907643
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 12113363,
+        "sha256": "aa998be917aaf421014564ff4b6f3d8aa8c5787c3786c4d710affba93ae3f940",
+        "size": 110716
+      },
+      "key": "ee54e3e4_dee19f59_160f9.PS.E_4274_ps_dup",
+      "name": "FX_E.PS.E_4274_ps",
+      "original": {
+        "group": "ee54e3e4_175",
+        "offset": 115135284,
+        "sha256": "6ef6a90e77125275e2a1671be6e0709063d8965b31d71fe87715d3bfda093d2d",
+        "size": 103273
+      },
+      "owner": "Zenobia's Vortex",
+      "package": "ee54e3e4_dee19f59_160f9",
+      "sakura": {
+        "offset": 11160715,
+        "sha256": "4b2757a882b0903d29e631354affb60c7ea738592a6562af8e56700b5b047979",
+        "size": 110692
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 12224079,
+        "sha256": "9f19d29ed5200f79095f80dc22004d07c5d2fde6401d46a1af7a31347af5916b",
+        "size": 27505
+      },
+      "key": "ee54e3e4_da6f5b10_14c46.PS.J_290102_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_290102_PS",
+      "original": {
+        "group": "ee54e3e4_175",
+        "offset": 51637163,
+        "sha256": "bc1cd7097397392a8e9a4a220419180828869149767b205f0d6540522f6eac5b",
+        "size": 24163
+      },
+      "owner": "Triple Nemesis",
+      "package": "ee54e3e4_da6f5b10_14c46",
+      "sakura": {
+        "offset": 11271407,
+        "sha256": "848e1d8700c046aaa771ac7217bc0ede6547a240d01ae7a2f9cae87bafdf68c0",
+        "size": 27471
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 12251584,
+        "sha256": "edb957147ad1b63cec22606f0eef04c92e5153a0b8d3cf34a585d4bc665c7d4c",
+        "size": 87155
+      },
+      "key": "ee54e3e4_781cf185_15309.PS.B_1220_PS_dup",
+      "name": "FX_B.PS.B_1220_PS",
+      "original": {
+        "group": "ee54e3e4_166",
+        "offset": 1695748,
+        "sha256": "f435946dde52804d77f6c47f168886c8327a1b93a8438e9bebafdf36452204ae",
+        "size": 83653
+      },
+      "owner": "Triple Nemesis",
+      "package": "ee54e3e4_781cf185_15309",
+      "sakura": {
+        "offset": 11298878,
+        "sha256": "01e98e8b01325f28441e92775b9f58e75049690ca22d473dada66690416fc7e4",
+        "size": 87148
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 12338739,
+        "sha256": "1cc36e867ded6bf8b90d82ea976177c2476365dd418179fa7f4cd089a2658026",
+        "size": 88169
+      },
+      "key": "ee54e3e4_3d3a5981_15308.PS.B_1221_PS_dup",
+      "name": "FX_B.PS.B_1221_PS",
+      "original": {
+        "group": "ee54e3e4_160",
+        "offset": 39059023,
+        "sha256": "b76a228cea81fa156812a802bd0297a06e4137a8c7d009d636e1fb95b13aef14",
+        "size": 84801
+      },
+      "owner": "Triple Nemesis",
+      "package": "ee54e3e4_3d3a5981_15308",
+      "sakura": {
+        "offset": 11386026,
+        "sha256": "5ac5f5db048fec4af8b6256de6d983f1b9c7dc5051550924a16311d66ef0e07f",
+        "size": 88157
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 12426908,
+        "sha256": "b888c7547ba89deb81e61bc1ce209a041c69ee19cbba19beee8f7646c50ef815",
+        "size": 89416
+      },
+      "key": "ee54e3e4_9d2626f3_15307.PS.B_1222_PS_dup",
+      "name": "FX_B.PS.B_1222_PS",
+      "original": {
+        "group": "ee54e3e4_169",
+        "offset": 55260912,
+        "sha256": "ca9519c19e9caac6e309f9a4d6a3b3a06d879db052b939301c4042cac1b1e1c8",
+        "size": 85826
+      },
+      "owner": "Triple Nemesis",
+      "package": "ee54e3e4_9d2626f3_15307",
+      "sakura": {
+        "offset": 11474183,
+        "sha256": "e834ae7ec9faf367ff6a5f97e8bdcc92624b8de3ad56bf9afda1bc9fc24cafe3",
+        "size": 89427
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 12516324,
+        "sha256": "c674e9b38bba98619a812e2b7c18198c6aae51d800a0112bdc1e3ad8d343dfb2",
+        "size": 51079
+      },
+      "key": "ee54e3e4_6ee9f08c_15303.PS.B_1226_PS_dup",
+      "name": "FX_B.PS.B_1226_PS",
+      "original": {
+        "group": "ee54e3e4_165",
+        "offset": 10609933,
+        "sha256": "f04b6c32883b80c33838c6b2037004e9a0a74f7ecb4227d51215f301e19abea1",
+        "size": 47196
+      },
+      "owner": "Triple Nemesis",
+      "package": "ee54e3e4_6ee9f08c_15303",
+      "sakura": {
+        "offset": 11563610,
+        "sha256": "0a238d2952495ebb7030b42c863520523432e74fe06b29472cf55d5b0f2360d3",
+        "size": 51069
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 12567403,
+        "sha256": "0e96d07e8977f86531f309626de96aa0cbe929a5fe70486bf1c7604047d9cdad",
+        "size": 56292
+      },
+      "key": "ee54e3e4_2bcf5888_15302.PS.B_1227_PS_dup",
+      "name": "FX_B.PS.B_1227_PS",
+      "original": {
+        "group": "ee54e3e4_158",
+        "offset": 87356991,
+        "sha256": "c83207247351ac296b145cdd0a093224f697d0bb387ee27221e07b77d1ca902e",
+        "size": 51866
+      },
+      "owner": "Triple Nemesis",
+      "package": "ee54e3e4_2bcf5888_15302",
+      "sakura": {
+        "offset": 11614679,
+        "sha256": "dd7fca12d5166a5c7762613093ae65dae952a2a081cc40289352b22db0eb82f3",
+        "size": 56315
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 12623695,
+        "sha256": "7af7fd047e48b44aafa22b8ed36d0195e354bf817fc03f40d23b3c2b877126bd",
+        "size": 131788
+      },
+      "key": "ee54e3e4_e630e3eb_15301.PS.B_1228_PS_dup",
+      "name": "FX_B.PS.B_1228_PS",
+      "original": {
+        "group": "ee54e3e4_176",
+        "offset": 73752507,
+        "sha256": "35495a015fc88651f2d96ed5fea8b8778238a9f64c0f2c3719673527d8431e6e",
+        "size": 125350
+      },
+      "owner": "Triple Nemesis",
+      "package": "ee54e3e4_e630e3eb_15301",
+      "sakura": {
+        "offset": 11670994,
+        "sha256": "d08abc93895f7acbb4812b5011bd57de8480a0766d85f12dd81343eecd5073a0",
+        "size": 131832
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 12755483,
+        "sha256": "629c4b617da6d0a2c9ac9bd71b6104101b792a5302749121202e2e327f3a22d4",
+        "size": 97110
+      },
+      "key": "ee54e3e4_594b7e1f_14c5f.PS.J_280200_Charge01_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_280200_Charge01_PS",
+      "original": {
+        "group": "ee54e3e4_163",
+        "offset": 3042305,
+        "sha256": "6388a9002e7057457f872e80bbbad09e45ec54b658206568b4eba1136469b24d",
+        "size": 90322
+      },
+      "owner": "Divine Charge",
+      "package": "ee54e3e4_594b7e1f_14c5f",
+      "sakura": {
+        "offset": 11802826,
+        "sha256": "020074a7f23cfbbcbf9f18cc89283ffcc7d65fea7ad4a98e7db5ac4e9b40db83",
+        "size": 97108
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 12852593,
+        "sha256": "5a4b0bef651366c7a88f157799f3d6739045880a24300b97c490ba4aa19beb3d",
+        "size": 73053
+      },
+      "key": "ee54e3e4_f957016d_14c4e.PS.J_280200_Charge02_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_280200_Charge02_PS",
+      "original": {
+        "group": "ee54e3e4_178",
+        "offset": 45990756,
+        "sha256": "c37388b75c4b0d086758eb9dc6cf9b60acce0a81d6cbfc35c382b84a4f229cb1",
+        "size": 69471
+      },
+      "owner": "Divine Charge",
+      "package": "ee54e3e4_f957016d_14c4e",
+      "sakura": {
+        "offset": 11899934,
+        "sha256": "ade8044bdfd43911c3dddafe40a2c62bd170469aba84b6035e00d4fe440373fb",
+        "size": 73061
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 12925646,
+        "sha256": "afc03f58a69075cb3fe11907ea92189f7bc89057fcf29cbfd2d192488fcf437c",
+        "size": 73055
+      },
+      "key": "ee54e3e4_bc71a969_14c4d.PS.J_280200_Charge03_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_280200_Charge03_PS",
+      "original": {
+        "group": "ee54e3e4_172",
+        "offset": 52450562,
+        "sha256": "3890ecce659e47acbe87fc610102d613612b31b83ae06b0738b82e7c97078d4b",
+        "size": 69488
+      },
+      "owner": "Divine Charge",
+      "package": "ee54e3e4_bc71a969_14c4d",
+      "sakura": {
+        "offset": 11972995,
+        "sha256": "168cbb8f8d700b5432b7b68bafe03d48c3d337c97c66e5fe79aa96b3385cfe35",
+        "size": 73089
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 12998701,
+        "sha256": "ebec39740791d1db0a8c2ea4dd97caf49a6dc413de4641770a9715d5beee1a50",
+        "size": 179456
+      },
+      "key": "ee54e3e4_e5158e0_14c4c.PS.J_280200_LOOP_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_280200_LOOP_PS",
+      "original": {
+        "group": "ee54e3e4_176",
+        "offset": 54846663,
+        "sha256": "cd7baaf68d0a392e653f64fa5ec82f928c2c31444397235d79ce241959174a46",
+        "size": 169783
+      },
+      "owner": "Divine Charge",
+      "package": "ee54e3e4_e5158e0_14c4c",
+      "sakura": {
+        "offset": 12046084,
+        "sha256": "c00ca73dc6b2efdce575e17070806edafe9fb45bc71db4eaca97ec7c60b44294",
+        "size": 179483
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 13178157,
+        "sha256": "0d16d2ad6095f3c95d115a6ea9bd04fbb78436b12f417d3c229b089bf74151b3",
+        "size": 45850
+      },
+      "key": "ee54e3e4_d2952e57_14c4b.PS.J_280210_01_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_280210_01_PS",
+      "original": {
+        "group": "ee54e3e4_174",
+        "offset": 76896118,
+        "sha256": "e107003609c4a454ac57fe3254f6a46aefc0b88eca783d1cf58ab0c207619f9d",
+        "size": 42439
+      },
+      "owner": "Divine Charge",
+      "package": "ee54e3e4_d2952e57_14c4b",
+      "sakura": {
+        "offset": 12225567,
+        "sha256": "b6c26d10d71c85510beee7b58e388fb2af795d48b051fb77e31390f5aaa8e064",
+        "size": 45849
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 13224007,
+        "sha256": "7c9dade681d4448a9142ac0a497c376dd1305929fef0cbe988bc83072f9952be",
+        "size": 45034
+      },
+      "key": "ee54e3e4_72895125_14c4a.PS.J_280210_02_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_280210_02_PS",
+      "original": {
+        "group": "ee54e3e4_165",
+        "offset": 54480966,
+        "sha256": "fac9b57ba8e536e218538a7cc0f16eb0d120b60f084a53da2b18a8777e9710c0",
+        "size": 40958
+      },
+      "owner": "Divine Charge",
+      "package": "ee54e3e4_72895125_14c4a",
+      "sakura": {
+        "offset": 12271416,
+        "sha256": "8670fb8806658b82860d2b39359f6dbbea867d5ca74b6df1bbcc41e66989bbe4",
+        "size": 45053
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 13269041,
+        "sha256": "fd70750a2851f99743a5ba64a8a30d7f983556e5d266af02b4454747c7ecb528",
+        "size": 38313
+      },
+      "key": "ee54e3e4_37aff921_14c49.PS.J_280210_03_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_280210_03_PS",
+      "original": {
+        "group": "ee54e3e4_159",
+        "offset": 108248083,
+        "sha256": "8a06ffb95f5ddc9e7556d80aac5acf8d05292459cfaae8014e881746b569a9e7",
+        "size": 35527
+      },
+      "owner": "Divine Charge",
+      "package": "ee54e3e4_37aff921_14c49",
+      "sakura": {
+        "offset": 12316469,
+        "sha256": "4428b806bf9ded82f4709e4572d80b8486d3ebc9f657814f71b3689137c52178",
+        "size": 38326
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 13307354,
+        "sha256": "f17a9b8c06b1d5bcc5f803881158a9e7ceefaa060923f11d28d4dc4f347ac01b",
+        "size": 40779
+      },
+      "key": "ee54e3e4_647c502c_14c48.PS.J_280210_04_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_280210_04_PS",
+      "original": {
+        "group": "ee54e3e4_164",
+        "offset": 2101106,
+        "sha256": "fbfd47f296cca291370b792de19d8504d7ea08888decfb3315db7b020f86c29c",
+        "size": 36732
+      },
+      "owner": "Divine Charge",
+      "package": "ee54e3e4_647c502c_14c48",
+      "sakura": {
+        "offset": 12354795,
+        "sha256": "13e70dc5ad38474c88667c9ecf61493c26ba4e30eb8e366cf09d52d57be7e240",
+        "size": 40783
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 13348133,
+        "sha256": "c81108618337041f0e4f16d1c3de49632fc44d9bd0d46e32769662fd25a25317",
+        "size": 35542
+      },
+      "key": "ee54e3e4_215af828_14c47.PS.J_280210_05_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_280210_05_PS",
+      "original": {
+        "group": "ee54e3e4_157",
+        "offset": 88644529,
+        "sha256": "932c6b06c8fdbfb2281b6f03468b931bcadbfb59dc1e4b537f1ae7dc3c511805",
+        "size": 32968
+      },
+      "owner": "Divine Charge",
+      "package": "ee54e3e4_215af828_14c47",
+      "sakura": {
+        "offset": 12395578,
+        "sha256": "3571056e840a946a28bbdf822391652d1f48aa38b73f6b9f6da085eec3d13dae",
+        "size": 35547
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 13383675,
+        "sha256": "a060b6f251236ea88a0f188640606bd65bbefc21107b67445cd101aca14af8fd",
+        "size": 186848
+      },
+      "key": "ee54e3e4_8146875a_14c5e.PS.J_280210_06_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_280210_06_PS",
+      "original": {
+        "group": "ee54e3e4_166",
+        "offset": 118358736,
+        "sha256": "e97b0b303eb35da03a06bccd72f22320d32dee5f512f8d4b785862bd4677c7d5",
+        "size": 175514
+      },
+      "owner": "Divine Charge",
+      "package": "ee54e3e4_8146875a_14c5e",
+      "sakura": {
+        "offset": 12431125,
+        "sha256": "71a2454229a8a73e226c9848becba18f8ebbd28661df3ad5dd44b18fc4a84122",
+        "size": 186862
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 13570523,
+        "sha256": "25f9aa7d511cf762f6437502c0e27210382b124c50457ab1dd8700462d5f0538",
+        "size": 84839
+      },
+      "key": "ee54e3e4_cd9fd9d4_14c56.PS.J_7227_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_7227_PS",
+      "original": {
+        "group": "ee54e3e4_174",
+        "offset": 15266989,
+        "sha256": "8ea2d4669c30c799678039fe3c3306db88567972bb17025070d2291b08d85846",
+        "size": 80901
+      },
+      "owner": "Divine Charge",
+      "package": "ee54e3e4_cd9fd9d4_14c56",
+      "sakura": {
+        "offset": 12617987,
+        "sha256": "04ab24a3fb320aaf3261b9ad12ec9bfb8342e6d9500d81359bfd5771ef49a970",
+        "size": 84853
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 13655362,
+        "sha256": "028be1517b2837fece5a7308335732dce056ffa02e1194ee060d1f5342bbf0c8",
+        "size": 28331
+      },
+      "key": "ee54e3e4_fc084e78_146ba.PS.A_00283_PS_dup",
+      "name": "FX_A.PS.A_00283_PS",
+      "original": {
+        "group": "ee54e3e4_178",
+        "offset": 83046099,
+        "sha256": "ec92ac6f6b1e7cf8d8981b6f3f21afa4a84430a9fba86a998e3060f6af07bc87",
+        "size": 25502
+      },
+      "owner": "Regeneration Circle",
+      "package": "ee54e3e4_fc084e78_146ba",
+      "sakura": {
+        "offset": 12702840,
+        "sha256": "2d40e2dc926e53d02ebe24ea7c489dcc0fd8190fa245ca4ac1570023a729400a",
+        "size": 28360
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 13683693,
+        "sha256": "2365ccd062c7b9300c27b4eaaac0f1f3fb96be0f01b87b8cd5117570b1144901",
+        "size": 76049
+      },
+      "key": "ee54e3e4_e4c00dec_152e7.PS.B_1257_PS_dup",
+      "name": "FX_B.PS.B_1257_PS",
+      "original": {
+        "group": "ee54e3e4_176",
+        "offset": 52143424,
+        "sha256": "e84825e97befbbefcc4148234a14c00e63828b656d357c669243064612caa0ac",
+        "size": 72358
+      },
+      "owner": "Regeneration Circle",
+      "package": "ee54e3e4_e4c00dec_152e7",
+      "sakura": {
+        "offset": 12731200,
+        "sha256": "e81e1446d3044eb6581a587d4c34d3bad7b1beca3630629c34426666049556c6",
+        "size": 76037
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 13759742,
+        "sha256": "627cad275d8d3bdb1c37e380c5c201e2776357fc3c02b28cc69ebca147477e7b",
+        "size": 306977
+      },
+      "key": "ee54e3e4_293fb68f_152e6.PS.B_1258_PS_dup",
+      "name": "FX_B.PS.B_1258_PS",
+      "original": {
+        "group": "ee54e3e4_158",
+        "offset": 59761771,
+        "sha256": "adfd6b2156347cbc59dd13a05a2f9ef0764f1b9a799354b007c1af2d30eb07f9",
+        "size": 299952
+      },
+      "owner": "Regeneration Circle",
+      "package": "ee54e3e4_293fb68f_152e6",
+      "sakura": {
+        "offset": 12807237,
+        "sha256": "ade24d89f3a197b5057dbe6e54c7dceb6c2efb3e03f9fca5f86b79e335b747a8",
+        "size": 306952
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 14066719,
+        "sha256": "c04b820c58301fb7fcf92d941ceb3dd32429d7f8765904e2a68708ca0f8dfb31",
+        "size": 255855
+      },
+      "key": "ee54e3e4_990dcbf0_14725.PS.A_0036_PS_dup",
+      "name": "FX_A.PS.A_0036_PS",
+      "original": {
+        "group": "ee54e3e4_169",
+        "offset": 10595874,
+        "sha256": "a983c406503b6aa5d679d9bcf31af0c1572bf021dd461639c2b352eea143dc66",
+        "size": 78468
+      },
+      "owner": "Shared/Healing and Resurrection",
+      "package": "ee54e3e4_990dcbf0_14725",
+      "sakura": {
+        "offset": 13114189,
+        "sha256": "94752fb564b34272ca52cd6eb14489443786f381f69a0e2fd5c872e754e68a50",
+        "size": 255786
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 14322574,
+        "sha256": "becdee9de4b33d98024d3597dd91e16ebc68a07804dbe37681f010d42214c9cf",
+        "size": 257983
+      },
+      "key": "ee54e3e4_20c1acb3_14703.PS.A_0223_PS_dup",
+      "name": "FX_A.PS.A_0223_PS",
+      "original": {
+        "group": "ee54e3e4_157",
+        "offset": 81103850,
+        "sha256": "abe65e882c1aa9300ca3b16e6c10e85d6cb34e3dd59efcda9213a771ec6d4d73",
+        "size": 242357
+      },
+      "owner": "Shared/Circle Runes",
+      "package": "ee54e3e4_20c1acb3_14703",
+      "sakura": {
+        "offset": 13369975,
+        "sha256": "c74632a937c1ad7a9895d2bba6b52766ca56f18a45b8d156bb2b18ae4b6b4834",
+        "size": 258942
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 14580557,
+        "sha256": "22b937930b7f71c1668ac0485673a80f95417e057342ce9e0148e444f4554836",
+        "size": 255224
+      },
+      "key": "ee54e3e4_6c191e8b_153e8.PS.B_1259_PS_dup",
+      "name": "FX_B.PS.B_1259_PS",
+      "original": {
+        "group": "ee54e3e4_164",
+        "offset": 103467967,
+        "sha256": "90d59c81ecbfb53cd1d4876ab7795df126c65afb71c96d49bbdacf288a50e2af",
+        "size": 78279
+      },
+      "owner": "Shared/Regeneration and Immersion",
+      "package": "ee54e3e4_6c191e8b_153e8",
+      "sakura": {
+        "offset": 13628917,
+        "sha256": "9a5491cd333c24ff679585e44c3122487c7dd920f9d761ff06e401b0e3191bbe",
+        "size": 255572
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 14835781,
+        "sha256": "e7f47bb73fcb1f8f7cf6ee60a09a1c69f4c37a031c2e90f4d348ac5b3d2489c1",
+        "size": 17537
+      },
+      "key": "ee54e3e4_44dc729e_152e9.PS.B_1254_PS_dup",
+      "name": "FX_B.PS.B_1254_PS",
+      "original": {
+        "group": "ee54e3e4_161",
+        "offset": 12540131,
+        "sha256": "7a1e3b48fec7a276812623294c62f0689b51a64c7fdf32dca87c3029a91f6851",
+        "size": 15505
+      },
+      "owner": "Purifying Circle",
+      "package": "ee54e3e4_44dc729e_152e9",
+      "sakura": {
+        "offset": 13884489,
+        "sha256": "06fc2276f54781d43f69d11fbf6335485ea21bb82c5e24aab9c3c6466bcf06a7",
+        "size": 17528
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 14853318,
+        "sha256": "3c9a989501ab42fd9db851b4d1771a29365cca924abbcd9e145c357f5356b530",
+        "size": 256442
+      },
+      "key": "ee54e3e4_1fada9a_153e9.PS.B_1255_PS_dup",
+      "name": "FX_B.PS.B_1255_PS",
+      "original": {
+        "group": "ee54e3e4_157",
+        "offset": 70545303,
+        "sha256": "a2f22134de335484d10db6b8af2e795197a56836d73976b63b140f0172c9da22",
+        "size": 78426
+      },
+      "owner": "Purifying Circle",
+      "package": "ee54e3e4_1fada9a_153e9",
+      "sakura": {
+        "offset": 13902017,
+        "sha256": "f6a9b2e222ad16b5c6555b4807b607be30a22515ae0c78e58bfc5f069fa71225",
+        "size": 256031
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 15109760,
+        "sha256": "8416577f09ef5631ceff7aabd676e449ac474bfffe17e091221864a33f1aa29a",
+        "size": 115611
+      },
+      "key": "ee54e3e4_a1e6a5e8_152e8.PS.B_1256_PS_dup",
+      "name": "FX_B.PS.B_1256_PS",
+      "original": {
+        "group": "ee54e3e4_169",
+        "offset": 112356778,
+        "sha256": "f6f68196bf991adedebce3ebc88f3ed629ad4ae859ab81ff329b36f959dc8250",
+        "size": 108154
+      },
+      "owner": "Purifying Circle",
+      "package": "ee54e3e4_a1e6a5e8_152e8",
+      "sakura": {
+        "offset": 14158048,
+        "sha256": "3df0d026d03c8575892f9f2a143028e6fd256ab7b4e112326d6df1b37f56e936",
+        "size": 115587
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 15225371,
+        "sha256": "4799ea09d7f896ea3a13048a4ec1b674bd65ac2742a070b8cc4724ce7bc5122a",
+        "size": 75866
+      },
+      "key": "ee54e3e4_1c43106c_146d7.PS.A_0014_PS_dup",
+      "name": "FX_A.PS.A_0014_PS",
+      "original": {
+        "group": "ee54e3e4_157",
+        "offset": 34304624,
+        "sha256": "494362f49a4d8e70f1ae00b97b44794156b852867abbeb33c54ccac09a37b0f3",
+        "size": 72340
+      },
+      "owner": "Resurrect",
+      "package": "ee54e3e4_1c43106c_146d7",
+      "sakura": {
+        "offset": 14273635,
+        "sha256": "d6261c07ece7075be07506787dc6a89f932b53dd4b5a1e47dec301c919e6dc27",
+        "size": 75852
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 15301237,
+        "sha256": "cb427d56236968659ebd70d2005026d6b673d9751d23ea56d167774cf35ae634",
+        "size": 156140
+      },
+      "key": "ee54e3e4_4ed2d0ac_1464c.PS.A_0132_PS_dup",
+      "name": "FX_A.PS.A_0132_PS",
+      "original": {
+        "group": "ee54e3e4_161",
+        "offset": 129449651,
+        "sha256": "4a6bcf17435703e54ce3d3fc93936aba6e8c95a232814b70269ef9e9652eb243",
+        "size": 150069
+      },
+      "owner": "Resurrect",
+      "package": "ee54e3e4_4ed2d0ac_1464c",
+      "sakura": {
+        "offset": 14349487,
+        "sha256": "a5cd409996c7d6896adb4d328ab040ab05479bf3d223f03c7d57a7c992e17358",
+        "size": 156140
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 15457377,
+        "sha256": "3d9a50c57821923e962298c22504a81c5bb5762c7f1128a56a609adcb8457259",
+        "size": 106393
+      },
+      "key": "ee54e3e4_7e9c374c_1467e.PS.A_00882_PS_dup",
+      "name": "FX_A.PS.A_00882_PS",
+      "original": {
+        "group": "ee54e3e4_166",
+        "offset": 89361653,
+        "sha256": "362f3aefc16d7aad9fbeaba44860f99e13fbac39a6a924aa7e11a8277575bf36",
+        "size": 98472
+      },
+      "owner": "Focus Heal",
+      "package": "ee54e3e4_7e9c374c_1467e",
+      "sakura": {
+        "offset": 14505627,
+        "sha256": "d3973d56788c976364bc5b040af8123b7a4679b1bd4f224e63d3f51a0421b9e7",
+        "size": 106393
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 15563770,
+        "sha256": "6cc60dee5e685b7b0a9fe3e713cc65a6a04a05995d057c1f7a7374c7d185c3ba",
+        "size": 148570
+      },
+      "key": "ee54e3e4_dfcc1b9c_158fe.PS.D_3264_PS_dup",
+      "name": "FX_D.PS.D_3264_PS",
+      "original": {
+        "group": "ee54e3e4_175",
+        "offset": 123606856,
+        "sha256": "01876b0d377ba7d299e66e54ac2b8985ad30be1aa38295164cfbc3cef0861097",
+        "size": 141464
+      },
+      "owner": "Focus Heal",
+      "package": "ee54e3e4_dfcc1b9c_158fe",
+      "sakura": {
+        "offset": 14612020,
+        "sha256": "9878b053603008aeb2d6227842e537b37860bdf9536d79eda19c9834859bf4b0",
+        "size": 148552
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 15712340,
+        "sha256": "67a56927f2024d3b44668030bc98be4c1ec8a733641c3125e35f4a076e22861f",
+        "size": 299568
+      },
+      "key": "ee54e3e4_c153f0f_167ce.PS.F_5206_PS_dup",
+      "name": "FX_F.PS.F_5206_PS",
+      "original": {
+        "group": "ee54e3e4_172",
+        "offset": 116089002,
+        "sha256": "e8eb33c32d6739054a7f31aea4dfa12cbb5cf20594a3afa0be4158faa6425657",
+        "size": 131875
+      },
+      "owner": "Focus Heal",
+      "package": "ee54e3e4_c153f0f_167ce",
+      "sakura": {
+        "offset": 14760572,
+        "sha256": "2614ab6de7a56993c85177af41a9b931c52e957a6a642f3253b76258578f5b74",
+        "size": 297024
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 16011908,
+        "sha256": "016a8a9bbb3a0c87f76f76f41a59d5e8a40eaaffd51c83aba96e76c0ebf8ab9b",
+        "size": 141664
+      },
+      "key": "ee54e3e4_44b08e8a_152f5.PS.B_1240_PS_dup",
+      "name": "FX_B.PS.B_1240_PS",
+      "original": {
+        "group": "ee54e3e4_161",
+        "offset": 11289105,
+        "sha256": "08a6c12acd03405b293123acb939c49c4471f051fd666287cc5b0c0029cb28b6",
+        "size": 134511
+      },
+      "owner": "Kaia's Shield",
+      "package": "ee54e3e4_44b08e8a_152f5",
+      "sakura": {
+        "offset": 15057596,
+        "sha256": "cfbb4c1f1028ed2e941933a3ea283e0d237e6f78729b0440e7916226fa0cb9be",
+        "size": 141683
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 16153572,
+        "sha256": "93364c272a85468e9335865e4661f700c7938b0ba6b5780a102f010802b9dd70",
+        "size": 85477
+      },
+      "key": "ee54e3e4_196268e_152f4.PS.B_1241_PS_dup",
+      "name": "FX_B.PS.B_1241_PS",
+      "original": {
+        "group": "ee54e3e4_156",
+        "offset": 121549960,
+        "sha256": "e3a487537c260ce15ea5113e209094246147d6ed81df96d81acaec36346857a6",
+        "size": 80950
+      },
+      "owner": "Kaia's Shield",
+      "package": "ee54e3e4_196268e_152f4",
+      "sakura": {
+        "offset": 15199279,
+        "sha256": "9037389c94c3ab8f16a30ea0c90875def2b0208fb79a334255db00724e46a567",
+        "size": 85487
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 16239049,
+        "sha256": "74a6f771e55e13a59e80bc1b5abf3894165afeb129c623efe71b676e8f55a80a",
+        "size": 131037
+      },
+      "key": "ee54e3e4_a18a59fc_152f3.PS.B_1242_PS_dup",
+      "name": "FX_B.PS.B_1242_PS",
+      "original": {
+        "group": "ee54e3e4_169",
+        "offset": 106711903,
+        "sha256": "768b447d598ec6f3b09f47cde26e19cb9d2c43e69fae88b2d810de06043c091b",
+        "size": 123580
+      },
+      "owner": "Kaia's Shield",
+      "package": "ee54e3e4_a18a59fc_152f3",
+      "sakura": {
+        "offset": 15284766,
+        "sha256": "15d5eaaae6583c6a59783f3ec5ff61d8aae11593e091638d6b73c01e17038bce",
+        "size": 131037
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 16370086,
+        "sha256": "defdebc2a8939db1122005e1055cd493e2cee9350d8ce5349768055fca187411",
+        "size": 265185
+      },
+      "key": "ee54e3e4_f058b254_16a54.PS.H_8053_ps_dup",
+      "name": "FX_H.PS.H_8053_ps",
+      "original": {
+        "group": "ee54e3e4_177",
+        "offset": 59887421,
+        "sha256": "6453c990027d4add5c09f0093720e0603b6bb681d1b5d74218f4c521ca6dacdb",
+        "size": 128022
+      },
+      "owner": "Healing Immersion",
+      "package": "ee54e3e4_f058b254_16a54",
+      "sakura": {
+        "offset": 15415803,
+        "sha256": "014d6c134be87c0b4e4e6dff4dd6d087456109db31c8bcea76b43d96d28492fa",
+        "size": 262238
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 16635271,
+        "sha256": "df412747281665add2bf574575598351b4507352fb372ad731d390bb1fc15986",
+        "size": 901158
+      },
+      "key": "ee54e3e4_a38b1b59_16a53.PS.H_8054_ps_dup",
+      "name": "FX_H.PS.H_8054_ps",
+      "original": {
+        "group": "ee54e3e4_170",
+        "offset": 8702049,
+        "sha256": "181967bae77149d5ff0ec7c68bd6c9941271d3af2977dc49b48d6edd6e847e52",
+        "size": 807983
+      },
+      "owner": "Healing Immersion",
+      "package": "ee54e3e4_a38b1b59_16a53",
+      "sakura": {
+        "offset": 15678041,
+        "sha256": "8bf12a9521870568da12457c9b6c74189dafbd220434697bf96fcea1f5af7e2e",
+        "size": 814090
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 17536429,
+        "sha256": "1fc8bb83b8dbecb6b269eb38981e0c2c2e46f801761dc0f4122e22e088b76633",
+        "size": 114409
+      },
+      "key": "ee54e3e4_e6adb35d_16a52.PS.H_8055_ps_dup",
+      "name": "FX_H.PS.H_8055_ps",
+      "original": {
+        "group": "ee54e3e4_176",
+        "offset": 77066574,
+        "sha256": "c9bae0b5cfbc7ea9e52495fbc1275d6181dfeebdc476b4ee82cc6ca61b8afab4",
+        "size": 107035
+      },
+      "owner": "Healing Immersion",
+      "package": "ee54e3e4_e6adb35d_16a52",
+      "sakura": {
+        "offset": 16492131,
+        "sha256": "93f353ded13216dfc2a257558af642d1fe865bce75732b12bb55e29cf0a84a59",
+        "size": 114393
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 17650838,
+        "sha256": "f526a4b35b61054e990ecfbff5ac43c3a59da830751c794d08df95ec2978966f",
+        "size": 305324
+      },
+      "key": "ee54e3e4_f979c71a_146d0.PS.A_0016_PS_dup",
+      "name": "FX_A.PS.A_0016_PS",
+      "original": {
+        "group": "ee54e3e4_178",
+        "offset": 46704039,
+        "sha256": "5bfbe7f8aef20cea61d337c5c8011b0d0e0e8e9e89a6004d4bd89311a9d1110e",
+        "size": 298238
+      },
+      "owner": "Shared/Heal Wings",
+      "package": "ee54e3e4_f979c71a_146d0",
+      "sakura": {
+        "offset": 16606524,
+        "sha256": "9581cd840c09ce402a2c659111dc544f62c22c5b551485e93640071fa90824b7",
+        "size": 305325
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 17956162,
+        "sha256": "469936eb4e5630a5ca7b79ec70ee4cf079075809e515b4e9e998bac23b2e0396",
+        "size": 75812
+      },
+      "key": "ee54e3e4_ccaffc82_146dc.PS.A_00141_PS_dup",
+      "name": "FX_A.PS.A_00141_PS",
+      "original": {
+        "group": "ee54e3e4_174",
+        "offset": 1595116,
+        "sha256": "2513496d4377429e5d87c9255b88242669d1944d91a278eac706a2301e779304",
+        "size": 72342
+      },
+      "owner": "Shared/Heal Cast",
+      "package": "ee54e3e4_ccaffc82_146dc",
+      "sakura": {
+        "offset": 16911849,
+        "sha256": "ab4052fa95e14ed34177e09c07ceba56d763be4ee24c79051145189d655e6ca8",
+        "size": 75812
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 18031974,
+        "sha256": "ce9f51cf18298c1eca6f268dbc759b9507e33375f7e94077b98e700a29d4b7fc",
+        "size": 75817
+      },
+      "key": "ee54e3e4_6cb383f0_146db.PS.A_00142_PS_dup",
+      "name": "FX_A.PS.A_00142_PS",
+      "original": {
+        "group": "ee54e3e4_164",
+        "offset": 110074478,
+        "sha256": "54970a1356aea1ffaf10ae69a15d526b035aa3431d16e0bc116c79c181e93f9b",
+        "size": 72395
+      },
+      "owner": "Shared/Resurrection Aura",
+      "package": "ee54e3e4_6cb383f0_146db",
+      "sakura": {
+        "offset": 16987661,
+        "sha256": "dd20833323f91d44c9ada1d439dc0b06e4d0fac97d0709b9a3c539f35fbd6dfa",
+        "size": 75802
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 18107791,
+        "sha256": "f0acbfba1a68cffcc85c316e952817c55a90d0b2dd49b93173a24a6469a703fc",
+        "size": 383908
+      },
+      "key": "ee54e3e4_5965b868_146d2.PS.A_0015_PS_dup",
+      "name": "FX_A.PS.A_0015_PS",
+      "original": {
+        "group": "ee54e3e4_163",
+        "offset": 5458298,
+        "sha256": "695bdc263c77414a338147e25ffbc0ed2d51486e66ba19ea88d291803370c1fa",
+        "size": 278833
+      },
+      "owner": "Shared/Restoration Buff",
+      "package": "ee54e3e4_5965b868_146d2",
+      "sakura": {
+        "offset": 17063463,
+        "sha256": "369bde099dfcb19eae168bfbc1a61aaf3b368c71254b7982e7005e7613c451a5",
+        "size": 383939
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 18491699,
+        "sha256": "0649d5123fa9de488a733c66da98e6ad1c88ce816a58b683449e9d58bc345a54",
+        "size": 99249
+      },
+      "key": "ee54e3e4_dc479fe0_146c8.PS.A_0023_PS_dup",
+      "name": "FX_A.PS.A_0023_PS",
+      "original": {
+        "group": "ee54e3e4_175",
+        "offset": 81248653,
+        "sha256": "4536ee59b3f6b943de241169fb4dc26af8d570b473a872a4bdac9325abc1dfcb",
+        "size": 92344
+      },
+      "owner": "Mana Infusion",
+      "package": "ee54e3e4_dc479fe0_146c8",
+      "sakura": {
+        "offset": 17447402,
+        "sha256": "db0c81f71600d8546743fa56e8c9da356a9f918bb061ee9c39a410a0652705e8",
+        "size": 99228
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 18590948,
+        "sha256": "d65f63d17754b575e8b5b97a38db430e4fa671c23d3a45758ea0c46f6de6c3ff",
+        "size": 100056
+      },
+      "key": "ee54e3e4_8f9436ed_146c7.PS.A_0024_PS_dup",
+      "name": "FX_A.PS.A_0024_PS",
+      "original": {
+        "group": "ee54e3e4_168",
+        "offset": 25127977,
+        "sha256": "e9db145157fad1dd26811887072307f5ce0abcc03558c1652b20b4ab25bbee18",
+        "size": 94291
+      },
+      "owner": "Mana Infusion",
+      "package": "ee54e3e4_8f9436ed_146c7",
+      "sakura": {
+        "offset": 17546630,
+        "sha256": "48206f98c300e6215dfcda3ff61df356ce8f7a6cb6117319ffba4dd8afaa3b1e",
+        "size": 100030
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 18691004,
+        "sha256": "841d3b3eabe9ba00973e61d9f8b42f7c9799e51f5af117fa2e451313d7e156f8",
+        "size": 28250
+      },
+      "key": "ee54e3e4_b92ee67c_146bb.PS.A_00282_PS_dup",
+      "name": "FX_A.PS.A_00282_PS",
+      "original": {
+        "group": "ee54e3e4_172",
+        "offset": 6983512,
+        "sha256": "1c36c588d2e6f067813226961a427f42317fd5d96ee260ea7b4c6e8e1f83ac17",
+        "size": 25477
+      },
+      "owner": "Shared/Heal Trail",
+      "package": "ee54e3e4_b92ee67c_146bb",
+      "sakura": {
+        "offset": 17646660,
+        "sha256": "47567ca5bf78efff4ff83c8edd5053fb81ba9af99c553fc22579f6926451cdc7",
+        "size": 28268
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 18719254,
+        "sha256": "f05d37909beef1467998ca645c0f39ca23e00f51af2a548a92eb0c00c2ef34b6",
+        "size": 28468
+      },
+      "key": "ee54e3e4_e277f2fc_146b9.PS.A_0028_PS_dup",
+      "name": "FX_A.PS.A_0028_PS",
+      "original": {
+        "group": "ee54e3e4_176",
+        "offset": 22298185,
+        "sha256": "f27be29dfab0552c651b5b41d99c58265b494bd3325401f3074ec4a14b4d90fc",
+        "size": 25601
+      },
+      "owner": "Shared/Cast Trails",
+      "package": "ee54e3e4_e277f2fc_146b9",
+      "sakura": {
+        "offset": 17674928,
+        "sha256": "2668446a6c1e25bfc3a00cbbf4f6dd86446aae2e09c1153f363f94d82679bf45",
+        "size": 28467
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 18747722,
+        "sha256": "342940c4c5df9b671edf81316d8b519bb6af8ecdf167afe201c72a523eea46e2",
+        "size": 17257
+      },
+      "key": "ee54e3e4_5b090568_14680.PS.A_0086_PS_dup",
+      "name": "FX_A.PS.A_0086_PS",
+      "original": {
+        "group": "ee54e3e4_163",
+        "offset": 21919852,
+        "sha256": "748bf1545760aa829ae628c0b21c7d58079c475c8b5d62ba06a5141a4c8bdfae",
+        "size": 15294
+      },
+      "owner": "Arise",
+      "package": "ee54e3e4_5b090568_14680",
+      "sakura": {
+        "offset": 17703395,
+        "sha256": "f0242c973ee4899a7591a46e68d6ae6c1fb6a8282ffd27fff9b8a7f8f3a6bae0",
+        "size": 17266
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 18764979,
+        "sha256": "1dd8741e94d8fd55b2b8bfb7e23bc4efe07056219d53a014a42b0122b9bd85c2",
+        "size": 106171
+      },
+      "key": "ee54e3e4_d3d0160f_1467c.PS.A_0088_PS_dup",
+      "name": "FX_A.PS.A_0088_PS",
+      "original": {
+        "group": "ee54e3e4_174",
+        "offset": 90364117,
+        "sha256": "8d9f08444e342b780a5ad7d5502feb8c0885b323145ce69e7f58957682637bc4",
+        "size": 98226
+      },
+      "owner": "Arise",
+      "package": "ee54e3e4_d3d0160f_1467c",
+      "sakura": {
+        "offset": 17720661,
+        "sha256": "46310899ead92239c312b84c928250c7f71fe5ca1db708a0be672d4c0c8c77cc",
+        "size": 106185
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 18871150,
+        "sha256": "bcaf41ce49884d52180b3a87572d650f5358acbc543aeb358848cb10ce29c485",
+        "size": 81449
+      },
+      "key": "ee54e3e4_8d3f1d27_1467a.PS.A_00892_PS_dup",
+      "name": "FX_A.PS.A_00892_PS",
+      "original": {
+        "group": "ee54e3e4_168",
+        "offset": 693218,
+        "sha256": "e3b95c855e67a6cb7fc706a4f4950fb1cd07b870f03ecd9219994441ef9b5129",
+        "size": 78211
+      },
+      "owner": "Shared/Cleanse Impact",
+      "package": "ee54e3e4_8d3f1d27_1467a",
+      "sakura": {
+        "offset": 17826846,
+        "sha256": "1465a66e0e2e0ce6eb831dda1ab05bac85183e95ccde2b3ab15ae9fd615c086b",
+        "size": 81449
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 18952599,
+        "sha256": "e4c99941881ae83819585fbcdfdcd052da54bc3c7759ff7046e6a08447da9cc3",
+        "size": 210123
+      },
+      "key": "ee54e3e4_383f215b_1466e.PS.A_0100_PS_dup",
+      "name": "FX_A.PS.A_0100_PS",
+      "original": {
+        "group": "ee54e3e4_159",
+        "offset": 112485772,
+        "sha256": "9d900ef85745395d905365bdec9765cc07a3637fbad7cb473095a0d0c775311a",
+        "size": 82539
+      },
+      "owner": "Fiery Escape",
+      "package": "ee54e3e4_383f215b_1466e",
+      "sakura": {
+        "offset": 17908295,
+        "sha256": "719e6f31fa5b9f6c6d791432cb01a23b8fc90d05b8d09a4935d6d42f131cf850",
+        "size": 209489
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 19162722,
+        "sha256": "83ad23c117229c9bd7316dfa6b206045d5b2237b95ce66adf23d520918e46cf8",
+        "size": 136026
+      },
+      "key": "ee54e3e4_daedd3c_14541.PS.A_03352_ps_dup",
+      "name": "FX_A.PS.A_03352_ps",
+      "original": {
+        "group": "ee54e3e4_175",
+        "offset": 61373498,
+        "sha256": "e0e8f01f1f2e437e722f137d231f87e44bfea5f84dea4c78954b2558f14a78ec",
+        "size": 129232
+      },
+      "owner": "Summon: Group",
+      "package": "ee54e3e4_daedd3c_14541",
+      "sakura": {
+        "offset": 18117784,
+        "sha256": "aabdf0c95f1e17971fb0c1dba9147cdedc46cc41e1e71385a5a67b571df17720",
+        "size": 136042
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 19298748,
+        "sha256": "62d4cfea061aa8da236256136b1bb3631ef5e14a0fc65677083b97f9776f1ad7",
+        "size": 152453
+      },
+      "key": "ee54e3e4_eeaebb_14eb1.PS.A_13070800_PS_dup",
+      "name": "FX_A_HotFix_130708.PS.A_13070800_PS",
+      "original": {
+        "group": "ee54e3e4_177",
+        "offset": 29080188,
+        "sha256": "e4d60705645d6445c261206a3225aabf6454b0bcc9554a6b1d9fb878903477b7",
+        "size": 145447
+      },
+      "owner": "Mana Charge",
+      "package": "ee54e3e4_eeaebb_14eb1",
+      "sakura": {
+        "offset": 18253826,
+        "sha256": "3f6f2838aa030c1404156427731bcfd072731b718f1cd51772d8fa8312cd783c",
+        "size": 152447
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 19451201,
+        "sha256": "00a8022b7d8fc976016735085261a3191cb0997209157054210a1d956b2a37c2",
+        "size": 230177
+      },
+      "key": "ee54e3e4_1c687428_14fb2.PS.A_14053027_PS_dup",
+      "name": "FX_A_HotFix_140530.PS.A_14053027_PS",
+      "original": {
+        "group": "ee54e3e4_157",
+        "offset": 35166295,
+        "sha256": "3257b02461f93d83819eb1a8768d3d555d7288de4141536d43e2d0058233242c",
+        "size": 128910
+      },
+      "owner": "Divine Intervention",
+      "package": "ee54e3e4_1c687428_14fb2",
+      "sakura": {
+        "offset": 18406273,
+        "sha256": "51b1c3d358de35f43d4f618b1bca1be05576633116f59297d542f38ddd14ce15",
+        "size": 228315
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 19681378,
+        "sha256": "bfb106d5868658660c4a3274444c6f934d4d1c15bb7e1ecbbf6f681954ff22c5",
+        "size": 901519
+      },
+      "key": "ee54e3e4_d197cf4b_14fb1.PS.A_14053028_PS_dup",
+      "name": "FX_A_HotFix_140530.PS.A_14053028_PS",
+      "original": {
+        "group": "ee54e3e4_174",
+        "offset": 62443688,
+        "sha256": "b9651d32e7d7054d6e4bdf52767949db11833525155deea19e3cec76caf37b91",
+        "size": 808336
+      },
+      "owner": "Divine Intervention",
+      "package": "ee54e3e4_d197cf4b_14fb1",
+      "sakura": {
+        "offset": 18634588,
+        "sha256": "15988455d002d0b0ebade97f2f940d59c91029a8ec3c1ee9c8fdceee5f03574a",
+        "size": 814508
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 20582897,
+        "sha256": "b894f4fe7d7b8f039f8ea8dbf6f56eafe2796a390117d1d9ad5c8d020941b5ef",
+        "size": 113792
+      },
+      "key": "ee54e3e4_94b1674f_14fb0.PS.A_14053029_PS_dup",
+      "name": "FX_A_HotFix_140530.PS.A_14053029_PS",
+      "original": {
+        "group": "ee54e3e4_168",
+        "offset": 93446791,
+        "sha256": "12795cbe0a7ab4245df54bc839fc8897a3c507e67aebd0967dbee81e630a8b12",
+        "size": 106482
+      },
+      "owner": "Divine Intervention",
+      "package": "ee54e3e4_94b1674f_14fb0",
+      "sakura": {
+        "offset": 19449096,
+        "sha256": "7d186c1fdc14b646152bf2b1d1c10f59a8182f23167209474f04c3602e88c173",
+        "size": 113782
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 20696689,
+        "sha256": "c0001ce69c1be308335a8dbee57fd50930586b78f61df542942cc59a87603fc8",
+        "size": 395397
+      },
+      "key": "ee54e3e4_5b66a6cb_14b17.PS.L_TargetHeal01_PS_dup",
+      "name": "FX_Awaken_Elementalist.PS.L_TargetHeal01_PS",
+      "original": {
+        "group": "ee54e3e4_163",
+        "offset": 25072611,
+        "sha256": "ec56089089084803be74711ba70966e6c72264c0f2b7ece77608bbd153271f0e",
+        "size": 257427
+      },
+      "owner": "Shared/Target Heal",
+      "package": "ee54e3e4_5b66a6cb_14b17",
+      "sakura": {
+        "offset": 19562878,
+        "sha256": "986a84c0b48fb5eb1e9914bd7dc9d32504bfd30a67df8745ac569967cf1a9cbc",
+        "size": 395411
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 21092086,
+        "sha256": "057a81a0e44cbd8c58495c396820c3b5b2116cea509c74c5d67f312cc7ee0aad",
+        "size": 112034
+      },
+      "key": "ee54e3e4_3e500fab_14c37.PS.J_7223_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_7223_PS",
+      "original": {
+        "group": "ee54e3e4_160",
+        "offset": 59112177,
+        "sha256": "1d0996819f0fe2c3684f69aa458b839edc711fd9ee775c9bd5c777d8bc3cdc0b",
+        "size": 104441
+      },
+      "owner": "Shared/Vortex Cast",
+      "package": "ee54e3e4_3e500fab_14c37",
+      "sakura": {
+        "offset": 19958289,
+        "sha256": "00fd57fc1159ab91b8e646713d88bde425ae137a789e1b544378ffb968d9f8c5",
+        "size": 112034
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 21204120,
+        "sha256": "653d2f675f3acf50aea638e92e249f4b223e7d8d017a9957054272be84dc099b",
+        "size": 176428
+      },
+      "key": "ee54e3e4_28a50ea2_14c36.PS.J_7225_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_7225_PS",
+      "original": {
+        "group": "ee54e3e4_158",
+        "offset": 52128867,
+        "sha256": "4d2c1db1c7986c947b0334d30a0bcede8f96e0d1ebbde85ed6b1d323699b6b70",
+        "size": 87810
+      },
+      "owner": "Holy Burst",
+      "package": "ee54e3e4_28a50ea2_14c36",
+      "sakura": {
+        "offset": 20070323,
+        "sha256": "f0c53f582d2872169cc5eaf51bf584d9dd5b811fe966618333a1e41949f64b85",
+        "size": 91426
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 21380548,
+        "sha256": "cefb1513eaec1aee04cf785a3e56ae21aa6eb9958bdfc512d40a4a497f973044",
+        "size": 84703
+      },
+      "key": "ee54e3e4_88b971d0_14c57.PS.J_7226_PS_dup",
+      "name": "FX_Awaken_Priest.PS.J_7226_PS",
+      "original": {
+        "group": "ee54e3e4_167",
+        "offset": 78795925,
+        "sha256": "974eb56870f818178f48cb697acdc22f198cad01e113fc5a997cdcbc89609794",
+        "size": 80838
+      },
+      "owner": "Shared/Heal Field",
+      "package": "ee54e3e4_88b971d0_14c57",
+      "sakura": {
+        "offset": 20161749,
+        "sha256": "86e01221e44974e0bd59806aafbcc1a6931f4a3b1cd363e6071f0b12e18ad8a9",
+        "size": 84693
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 21465251,
+        "sha256": "38068c83fee33967aaf799642ae775df7c305378e47c7f118782104d0a70c317",
+        "size": 294029
+      },
+      "key": "ee54e3e4_7ee5f1d_14c32.PS.L_TargetHeal02_PS_dup",
+      "name": "FX_Awaken_Priest.PS.L_TargetHeal02_PS",
+      "original": {
+        "group": "ee54e3e4_166",
+        "offset": 92201789,
+        "sha256": "b947175032440f81d0bc58bf11e3a77c7045b5945ea06f4503183c217279865b",
+        "size": 288212
+      },
+      "owner": "Shared/Burst Heal",
+      "package": "ee54e3e4_7ee5f1d_14c32",
+      "sakura": {
+        "offset": 20246442,
+        "sha256": "005f482e7062a95ebd5d2920fb6821aa7f3bc4d1285a3ef38e3c9103c1eff7ef",
+        "size": 294032
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 21759280,
+        "sha256": "1f710b028a931afac50253c6ca559398c3fc076bd7b0711915684cb790d0848c",
+        "size": 45044
+      },
+      "key": "ee54e3e4_f21bcf35_153db.PS.B_1006_PS_dup",
+      "name": "FX_B.PS.B_1006_PS",
+      "original": {
+        "group": "ee54e3e4_177",
+        "offset": 86985474,
+        "sha256": "7abf8938dd4bd8681b9d61213a12b0ac08da4f670cd1def2962d22e122407afd",
+        "size": 41423
+      },
+      "owner": "Ishara's Lullaby",
+      "package": "ee54e3e4_f21bcf35_153db",
+      "sakura": {
+        "offset": 20540474,
+        "sha256": "8425a3b40e5db409da18fe300ce54bd2c325abcd2b466fdced4e5be157eb9f67",
+        "size": 45047
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 21804324,
+        "sha256": "dfc626110c7ba4a9209409416f28580e827a457080197a7b85080e1ac87f88df",
+        "size": 40700
+      },
+      "key": "ee54e3e4_af81d51d_1533b.PS.B_1167_PS_dup",
+      "name": "FX_B.PS.B_1167_PS",
+      "original": {
+        "group": "ee54e3e4_171",
+        "offset": 23737377,
+        "sha256": "5b9e521f7a66b7086e4ddfa4dbe2acf85cb34ca722ea1600d05f7d60d8627eec",
+        "size": 37044
+      },
+      "owner": "MP Refresher",
+      "package": "ee54e3e4_af81d51d_1533b",
+      "sakura": {
+        "offset": 20585521,
+        "sha256": "a72a0386090a36e7c084b6b96da007b76bf1a1cb787f2e69aacef9d5153b65ae",
+        "size": 40698
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 21845024,
+        "sha256": "9052640184e8f74b017f64a469d321e89416b5390a44adf0bbdf9fa04e145d51",
+        "size": 160451
+      },
+      "key": "ee54e3e4_1804017b_1530e.PS.B_1214_PS_dup",
+      "name": "FX_B.PS.B_1214_PS",
+      "original": {
+        "group": "ee54e3e4_156",
+        "offset": 109099075,
+        "sha256": "7511e9ea322d4b881ea1319c1fc5ec2e377820cd8472a6022550058376aba63a",
+        "size": 150210
+      },
+      "owner": "Fiery Escape",
+      "package": "ee54e3e4_1804017b_1530e",
+      "sakura": {
+        "offset": 20626219,
+        "sha256": "e544c444b14e705d28e7589484aaccced4b1ebcb4aa0abe580e4da2e1964f7ef",
+        "size": 160467
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 22005475,
+        "sha256": "8e65b4aa2ade848de8aa572db2ae8a0b47906e459dda4b712ea3235de9c3cf8e",
+        "size": 46489
+      },
+      "key": "ee54e3e4_5d22a97f_1530d.PS.B_1215_PS_dup",
+      "name": "FX_B.PS.B_1215_PS",
+      "original": {
+        "group": "ee54e3e4_163",
+        "offset": 47306433,
+        "sha256": "955a046825788cde2134f6d4464ac2e167a38717303e8285ebb9fc52ab187cb1",
+        "size": 43264
+      },
+      "owner": "Fiery Escape",
+      "package": "ee54e3e4_5d22a97f_1530d",
+      "sakura": {
+        "offset": 20786686,
+        "sha256": "98835b33550e26a19a7d42994c36ee3694d4b03615ea013ca9711521e199fd22",
+        "size": 46485
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 22051964,
+        "sha256": "45c12f6bf7e39f7136362aeb24cb9cf0d6abf35760742543af161a49333b3166",
+        "size": 104007
+      },
+      "key": "ee54e3e4_75e7c56a_1530b.PS.B_1218_PS_dup",
+      "name": "FX_B.PS.B_1218_PS",
+      "original": {
+        "group": "ee54e3e4_165",
+        "offset": 99395331,
+        "sha256": "f231fbff037eee20af119fba521559f6e5454ef71d2cf00e844de173b72d61e4",
+        "size": 96171
+      },
+      "owner": "Mana Charge",
+      "package": "ee54e3e4_75e7c56a_1530b",
+      "sakura": {
+        "offset": 20833171,
+        "sha256": "79638ce22c322c9518d9fbffc23174449086c4635d25ae797802c2f2be420c65",
+        "size": 103988
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 22155971,
+        "sha256": "eefe131910ece71dcc231e626f2c172ff901317997c307f82586c2861917efcf",
+        "size": 66577
+      },
+      "key": "ee54e3e4_30c16d6e_1530a.PS.B_1219_PS_dup",
+      "name": "FX_B.PS.B_1219_PS",
+      "original": {
+        "group": "ee54e3e4_159",
+        "offset": 22930110,
+        "sha256": "94018439b6e6b9b9b1e29ee9ec16a11f95779895391d590e8fb527175f1f698c",
+        "size": 63154
+      },
+      "owner": "Mana Charge",
+      "package": "ee54e3e4_30c16d6e_1530a",
+      "sakura": {
+        "offset": 20937159,
+        "sha256": "385840932a14965b4abaec890e6f35d06980cf1b2aacb6dabdf6278d809b50ec",
+        "size": 66569
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 22222548,
+        "sha256": "0cd7253fe6b7d777accfbe5acf3135ba661126b04df75aa13060aa27ddc3018d",
+        "size": 121993
+      },
+      "key": "ee54e3e4_d8008ef7_15306.PS.B_1223_PS_dup",
+      "name": "FX_B.PS.B_1223_PS",
+      "original": {
+        "group": "ee54e3e4_175",
+        "offset": 16866114,
+        "sha256": "f37e865b2f5653e46d67a68ebf4ec83de422cda1bef5ac266e89967fcf4d7a29",
+        "size": 114358
+      },
+      "owner": "Shared/Burst Impact",
+      "package": "ee54e3e4_d8008ef7_15306",
+      "sakura": {
+        "offset": 21003728,
+        "sha256": "c23155e6b4274efb4a0ac636170a116bd752b11051eb2cda7383723d323f0f4e",
+        "size": 121994
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 22344541,
+        "sha256": "e71471ea454c24cb558b236448a7485cfa5e41cad258f54c5c3b01b0dde5bac7",
+        "size": 186881
+      },
+      "key": "ee54e3e4_f7f9d89a_158e7.PS.D_3291_PS_dup",
+      "name": "FX_D.PS.D_3291_PS",
+      "original": {
+        "group": "ee54e3e4_178",
+        "offset": 28310713,
+        "sha256": "28327c1321410dc6f1025a481497d46ee06b4ee45ac7bbd7d649a92cd878db17",
+        "size": 97839
+      },
+      "owner": "Plague of Exhaustion",
+      "package": "ee54e3e4_f7f9d89a_158e7",
+      "sakura": {
+        "offset": 21125722,
+        "sha256": "85f77396ec0fae7704b4058821b054b4b7a10d9e2c5e9723590269778e249628",
+        "size": 105076
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 22531422,
+        "sha256": "e8053c9d48ecb7725d9a9d52a72a49e070fd41f58cbfe20c6ee96e86bfb21f98",
+        "size": 102208
+      },
+      "key": "ee54e3e4_9ffdf25a_1620b.PS.E_40141_PS_dup",
+      "name": "FX_E.PS.E_40141_PS",
+      "original": {
+        "group": "ee54e3e4_169",
+        "offset": 86423629,
+        "sha256": "601c2982f4c866de77a0427d7ad055a0193f7ce5b79fa1e84bc4fbdd11d859cf",
+        "size": 97510
+      },
+      "owner": "Fiery Escape",
+      "package": "ee54e3e4_9ffdf25a_1620b",
+      "sakura": {
+        "offset": 21230798,
+        "sha256": "afe3180e23b5b8f7b8f14c451aeef280b9ee18771a072c02307a1fe9e40ab9b3",
+        "size": 102214
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 22633630,
+        "sha256": "e486866705faf4fe8f8c24726d083ef473141e886903f71c214dfbe052c3e8ab",
+        "size": 194689
+      },
+      "key": "ee54e3e4_947e7d62_161bb.PS.E_4089_ps_dup",
+      "name": "FX_E.PS.E_4089_ps",
+      "original": {
+        "group": "ee54e3e4_168",
+        "offset": 92040245,
+        "sha256": "4a3d4a624bcba1c4f87db46d125cf91b22bc61615dc3767e2629b22842c91c64",
+        "size": 67165
+      },
+      "owner": "Backstep",
+      "package": "ee54e3e4_947e7d62_161bb",
+      "sakura": {
+        "offset": 21333012,
+        "sha256": "d5ab2b490e3d23d2235cc1fbc2a11a8491f131c7772d420fd23c5ba5c7f5e808",
+        "size": 194197
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 22828319,
+        "sha256": "77dea7313b0722c15d9d9cefe41ec5dcd711ee3b3b11f366ac55e01c267205f5",
+        "size": 46617
+      },
+      "key": "ee54e3e4_bcd7ed63_161ba.PS.E_4090_ps_dup",
+      "name": "FX_E.PS.E_4090_ps",
+      "original": {
+        "group": "ee54e3e4_172",
+        "offset": 56189445,
+        "sha256": "d63f81faf1b40001b6d87ddf11bec83e3838da35ba409d7916e19151e13da17f",
+        "size": 43135
+      },
+      "owner": "Backstep",
+      "package": "ee54e3e4_bcd7ed63_161ba",
+      "sakura": {
+        "offset": 21527209,
+        "sha256": "7ecd55984986e16e3fa1d424390061cbd401b00fc4746d8a7efb36b5788fb069",
+        "size": 46633
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 22874936,
+        "sha256": "549b7395a65d33cb39a54b2f97c895aca4e2b1a84c0ba4f06f4f30691524f930",
+        "size": 195329
+      },
+      "key": "ee54e3e4_cb14894d_1614d.PS.E_4197_ps_dup",
+      "name": "FX_E.PS.E_4197_ps",
+      "original": {
+        "group": "ee54e3e4_173",
+        "offset": 114225439,
+        "sha256": "0e006e0564bc0e890569ff815cfcd4c807efffc816c3c701df98a667077f3457",
+        "size": 189514
+      },
+      "owner": "Retaliate",
+      "package": "ee54e3e4_cb14894d_1614d",
+      "sakura": {
+        "offset": 21573842,
+        "sha256": "90ae3ab61543e4fe7e7d911b6520f715c1ca7edf070e67d3868b23455762c851",
+        "size": 195316
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 23070265,
+        "sha256": "451500b35ac0564e9659875956abe52e5f508b782faa9bd5c4b59406a189ecae",
+        "size": 170761
+      },
+      "key": "ee54e3e4_423d6330_16241.PS.E_4203_ps_dup",
+      "name": "FX_E.PS.E_4203_ps",
+      "original": {
+        "group": "ee54e3e4_160",
+        "offset": 103908870,
+        "sha256": "8f6aebcb4ed4d1e3615ae54fc160bb9394617ebdbb8a14417396505ae702fd45",
+        "size": 164961
+      },
+      "owner": "Retaliate",
+      "package": "ee54e3e4_423d6330_16241",
+      "sakura": {
+        "offset": 21769158,
+        "sha256": "b782aaf3a374e56f212e35a74536e24f8043a62dca3506a8b53d4d0953bd4882",
+        "size": 170746
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 23241026,
+        "sha256": "42a517e52eca7672c79cd4ff3b99e893742229525b949e6bb9047eda6a79429a",
+        "size": 228156
+      },
+      "key": "ee54e3e4_11eeca3d_16145.PS.E_4204_PS_dup",
+      "name": "FX_E.PS.E_4204_PS",
+      "original": {
+        "group": "ee54e3e4_156",
+        "offset": 25642225,
+        "sha256": "6d4be199fdda122847a27215aae39a5bea7b69aa77be4bd4a829b495f893c60e",
+        "size": 135667
+      },
+      "owner": "Retaliate",
+      "package": "ee54e3e4_11eeca3d_16145",
+      "sakura": {
+        "offset": 21939904,
+        "sha256": "69b58d1874797fa8215cea1bd1ea1921af681e7ab3f2449394922032f45abb3f",
+        "size": 141278
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 23469182,
+        "sha256": "37e195592cb70b0a1c0819da3b8b9b255a5c6f150b7038d4569d88c5bd265b52",
+        "size": 147492
+      },
+      "key": "ee54e3e4_59735e1b_160a7.PS.E_43541_PS_dup",
+      "name": "FX_E.PS.E_43541_PS",
+      "original": {
+        "group": "ee54e3e4_163",
+        "offset": 5875206,
+        "sha256": "8e016d897f9f5f350953a1e221f6bd9581931e736738341d9b25e5fa69d78f78",
+        "size": 142418
+      },
+      "owner": "Ishara's Lullaby",
+      "package": "ee54e3e4_59735e1b_160a7",
+      "sakura": {
+        "offset": 22081182,
+        "sha256": "2847c37d06b6fad6dc3ca81eb75ddcece2f06a65c1b9b65c18ae191335980091",
+        "size": 147515
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 23616674,
+        "sha256": "add31f3f340e43b38fb5c7a817ba27a6f760350cee67de6b28933b82d06ab525",
+        "size": 142842
+      },
+      "key": "ee54e3e4_aad07470_160a5.PS.E_43551_PS_dup",
+      "name": "FX_E.PS.E_43551_PS",
+      "original": {
+        "group": "ee54e3e4_170",
+        "offset": 98165204,
+        "sha256": "5780ac5f7c22ed2c45789eb5458882f240addd3ff24814995bdcabf259955d77",
+        "size": 137833
+      },
+      "owner": "Fiery Escape",
+      "package": "ee54e3e4_aad07470_160a5",
+      "sakura": {
+        "offset": 22228697,
+        "sha256": "dacdbd09303a14e0e6ae471a3bce3651773140aeb4d72dddcbabaf203e779b0b",
+        "size": 142878
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 23759516,
+        "sha256": "da1b7c25f49c7d3fedef5887a0efff6d5b1901d96bd70734cbca8033d7af21aa",
+        "size": 280774
+      },
+      "key": "ee54e3e4_48af9205_167de.PS.F_5189_PS_dup",
+      "name": "FX_F.PS.F_5189_PS",
+      "original": {
+        "group": "ee54e3e4_161",
+        "offset": 59250944,
+        "sha256": "89457a3e5e77951dcedd8febf183a49cc22f042644f28804424e528b3e7af7c1",
+        "size": 132185
+      },
+      "owner": "Plague of Exhaustion",
+      "package": "ee54e3e4_48af9205_167de",
+      "sakura": {
+        "offset": 22371575,
+        "sha256": "3be6fe71ce8935e5c5051dacbfd3239f63170b67bc16979369f914c37b2e93b9",
+        "size": 299587
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 24040290,
+        "sha256": "cd874884eaee4ed985cadf892f2355f0b982be0f00bcaba66d184ba46ba06b34",
+        "size": 282610
+      },
+      "key": "ee54e3e4_60060204_167dd.PS.F_5190_PS_dup",
+      "name": "FX_F.PS.F_5190_PS",
+      "original": {
+        "group": "ee54e3e4_163",
+        "offset": 85172150,
+        "sha256": "40191400db0be16f07305f237c3f131378f1a87b9a2dfbb9cb22a1dc05456217",
+        "size": 134250
+      },
+      "owner": "Plague of Exhaustion",
+      "package": "ee54e3e4_60060204_167dd",
+      "sakura": {
+        "offset": 22671162,
+        "sha256": "81254ed4db6212aa5bc65c58cff0c8b4cac1a9cd545d924fff5d3531801ad42c",
+        "size": 301438
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 24322900,
+        "sha256": "9719174d16698c8017396f2ddf542982991166768f3ce9c9dd16d295b5c5aaa0",
+        "size": 300697
+      },
+      "key": "ee54e3e4_2520aa00_167dc.PS.F_5191_PS_dup",
+      "name": "FX_F.PS.F_5191_PS",
+      "original": {
+        "group": "ee54e3e4_158",
+        "offset": 1446932,
+        "sha256": "018b2110a73aa157dc5aa9b30aa82c7c8ad1567dabc20e3721327528ee99b406",
+        "size": 132579
+      },
+      "owner": "Ishara's Lullaby",
+      "package": "ee54e3e4_2520aa00_167dc",
+      "sakura": {
+        "offset": 22972600,
+        "sha256": "d943b0dbe39d49cc94d17de872f5013be9ab3dd07e62a210a53600ca17e3f64f",
+        "size": 298523
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 24623597,
+        "sha256": "07e9c63fe4a3ecb023aa968f72679ff3a2661aa35119290c672f478c5571940c",
+        "size": 302729
+      },
+      "key": "ee54e3e4_853cd572_167db.PS.F_5192_PS_dup",
+      "name": "FX_F.PS.F_5192_PS",
+      "original": {
+        "group": "ee54e3e4_167",
+        "offset": 30490945,
+        "sha256": "d09211f907e43574c95f15957a7f0423dff675b5e22f0c51ce3d1d9573574c7f",
+        "size": 134302
+      },
+      "owner": "Ishara's Lullaby",
+      "package": "ee54e3e4_853cd572_167db",
+      "sakura": {
+        "offset": 23271123,
+        "sha256": "cb4c8a2754e340c0fcee35ab89e84fc61676a800bc2278531ab803b9750c13c8",
+        "size": 300473
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 24926326,
+        "sha256": "a0a1d561214fcab4edd4a27c7ba6f2385b7d8314fd524f1568a5e00965d16a28",
+        "size": 63487
+      },
+      "key": "ee54e3e4_c01a7d76_167da.PS.F_5193_PS_dup",
+      "name": "FX_F.PS.F_5193_PS",
+      "original": {
+        "group": "ee54e3e4_172",
+        "offset": 99821925,
+        "sha256": "ea85a91a7e3927b7d362b5980c0a83e266167573418e06a7905c306f74ed0fe6",
+        "size": 59272
+      },
+      "owner": "Divine Prayer",
+      "package": "ee54e3e4_c01a7d76_167da",
+      "sakura": {
+        "offset": 23571596,
+        "sha256": "03d6f6e6201f42d2e7231bca2e0e3d2ea5cf5d5921aeb67654fe62625488bec2",
+        "size": 63487
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 24989813,
+        "sha256": "e4966d80e17a951fa788aec88e4caaa616b4d037ec2f49385231c1fe00074a0c",
+        "size": 88886
+      },
+      "key": "ee54e3e4_93c9d47b_167d9.PS.F_5194_PS_dup",
+      "name": "FX_F.PS.F_5194_PS",
+      "original": {
+        "group": "ee54e3e4_168",
+        "offset": 85076694,
+        "sha256": "b5382c4e0e28c15856d6adeec9bceb7e993fe298a321800f46f3d4369a36b63a",
+        "size": 84921
+      },
+      "owner": "Shared/Prayer",
+      "package": "ee54e3e4_93c9d47b_167d9",
+      "sakura": {
+        "offset": 23635083,
+        "sha256": "ebf13d95ce3c7066e796e0d8f444f87148ebb3be07585d73fa57ab544269c13a",
+        "size": 88886
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 25078699,
+        "sha256": "24ce12b7c10bd4483c9f209ce92f8f7c1374587d6f81d4ae563951129ddbd4d4",
+        "size": 296560
+      },
+      "key": "ee54e3e4_d6ef7c7f_167d8.PS.F_5195_PS_dup",
+      "name": "FX_F.PS.F_5195_PS",
+      "original": {
+        "group": "ee54e3e4_175",
+        "offset": 2942598,
+        "sha256": "d1ac8bc3e52a20cad5983b5df7585b8918050252869462801d864e1b49186b79",
+        "size": 290165
+      },
+      "owner": "Guardian Sanctuary",
+      "package": "ee54e3e4_d6ef7c7f_167d8",
+      "sakura": {
+        "offset": 23723969,
+        "sha256": "4cc5fb192400e4eebd2677053e329c4ba660254990771f3eb26fd8b54b3ee246",
+        "size": 296561
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 25375259,
+        "sha256": "c91bb4ecc7a0d59825720e12462e6598ffbbb759605faa95e59c17cb5ba8f7eb",
+        "size": 124583
+      },
+      "key": "ee54e3e4_ba90bd60_167c5.PS.F_5217_PS_dup",
+      "name": "FX_F.PS.F_5217_PS",
+      "original": {
+        "group": "ee54e3e4_172",
+        "offset": 20878899,
+        "sha256": "e4baf1dcb591fd4c0bfaf41270097e2d6592af3fe45bd69b870e2a712d7d6791",
+        "size": 118345
+      },
+      "owner": "Guardian Sanctuary",
+      "package": "ee54e3e4_ba90bd60_167c5",
+      "sakura": {
+        "offset": 24020530,
+        "sha256": "8ed88a570268443207da2b13740a1b27edfa17411b0ddc69a7efd5efb947a723",
+        "size": 124592
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 25499842,
+        "sha256": "1509b8b31e47b486a633e01da95336711e77885813391fa45182e2b6382456b4",
+        "size": 359382
+      },
+      "key": "ee54e3e4_31d266ba_168bf.PS.006_dup",
+      "name": "FX_F_3M_hotfix_0311.PS.006",
+      "original": {
+        "group": "ee54e3e4_159",
+        "offset": 34056710,
+        "sha256": "f99547108eb21027155098a9498f2a1e4bf4df31a0bde2c1eeb4a3368ed96097",
+        "size": 174784
+      },
+      "owner": "Restorative Burst",
+      "package": "ee54e3e4_31d266ba_168bf",
+      "sakura": {
+        "offset": 24145122,
+        "sha256": "43bc638b0c1a1ca67784840dcdbb2231bc7c6c1989c1a58ca65b610a1aacdb57",
+        "size": 358854
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 25859224,
+        "sha256": "33483659757957af436b375436cd7418b3c5959fd7951b595929cb870b36b912",
+        "size": 57275
+      },
+      "key": "ee54e3e4_92af7adc_168bb.PS.007_dup",
+      "name": "FX_F_3M_hotfix_0311.PS.007",
+      "original": {
+        "group": "ee54e3e4_168",
+        "offset": 64853496,
+        "sha256": "c682039ef904ef2aef0bcd72992dc249f76339b83354b3570aae7e7dcc184ad3",
+        "size": 53605
+      },
+      "owner": "Restorative Burst",
+      "package": "ee54e3e4_92af7adc_168bb",
+      "sakura": {
+        "offset": 24503976,
+        "sha256": "d4be03de90da0f8a760098b9849b4ca2ab491990e07072312d9e9e56eebc2047",
+        "size": 57272
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 25916499,
+        "sha256": "7defd61497e022d2999f9e9dd120129f0da8a25639050d1e5d7d63ed35178b44",
+        "size": 305287
+      },
+      "key": "ee54e3e4_1e643ecc_168ba.PS.008_dup",
+      "name": "FX_F_3M_hotfix_0311.PS.008",
+      "original": {
+        "group": "ee54e3e4_157",
+        "offset": 55364790,
+        "sha256": "9de35055e70ebd04e8578b3422b3a2d4db2a9856766b2c1c935393fda5bb3e3e",
+        "size": 298196
+      },
+      "owner": "Restorative Burst",
+      "package": "ee54e3e4_1e643ecc_168ba",
+      "sakura": {
+        "offset": 24561248,
+        "sha256": "68a58b1f98775fe60254adf8b5ab59b21183f26c82ab46816c126d0f19346fe3",
+        "size": 305303
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 26221786,
+        "sha256": "b1f0331b9210bfcb85f6eff79120652bb46b056beaa46c466f76c8b8c6b1c955",
+        "size": 885935
+      },
+      "key": "ee54e3e4_4bd9d84_1453d.PS.A_0337_PS_dup",
+      "name": "FX_A.PS.A_0337_PS",
+      "original": {
+        "group": "ee54e3e4_161",
+        "offset": 95147660,
+        "sha256": "6c68a0af1c65feae577256dd84da904ff1d5ce81abd2be2651305755a0769e73",
+        "size": 794180
+      },
+      "owner": "Plague of Exhaustion",
+      "package": "ee54e3e4_4bd9d84_1453d",
+      "sakura": {
+        "offset": 24866551,
+        "sha256": "302743909323d3aa06d9a754cc5a8d55fe9a3244be06d818d6905504d9f24592",
+        "size": 799604
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 27107721,
+        "sha256": "22bb17dab26429deb74b822078798587fef8b7fc18e5250faa95103320682116",
+        "size": 799560
+      },
+      "key": "ee54e3e4_c94226e7_1453c.PS.A_0338_PS_dup",
+      "name": "FX_A.PS.A_0338_PS",
+      "original": {
+        "group": "ee54e3e4_173",
+        "offset": 87495791,
+        "sha256": "e29a7811df758736efa83c81cc6a045aaf271ac2b7ccee98a34a69c7ff545506",
+        "size": 794346
+      },
+      "owner": "Plague of Exhaustion",
+      "package": "ee54e3e4_c94226e7_1453c",
+      "sakura": {
+        "offset": 25666155,
+        "sha256": "ae0956268cd222ee4e408c2c38ce9375e4f6cf204a875a944264f26cab8969b9",
+        "size": 799558
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 27907281,
+        "sha256": "8780eea6b7c53eba36765d384690db0143fca7425182ddfc123cb2981df8f5c5",
+        "size": 81469
+      },
+      "key": "ee54e3e4_1d4194a_153df.PS.B_1002_PS_dup",
+      "name": "FX_B.PS.B_1002_PS",
+      "original": {
+        "group": "ee54e3e4_157",
+        "offset": 45333969,
+        "sha256": "3cc36fd2dc8c5e666fcea61c4537dd7fef5bcdfb7712fd8ee25fbffdeb4f6915",
+        "size": 77900
+      },
+      "owner": "Ishara's Lullaby",
+      "package": "ee54e3e4_1d4194a_153df",
+      "sakura": {
+        "offset": 26465713,
+        "sha256": "0ade13b7bb39a45987be2dcf1bbc9016e00842d75dd482f9f24a13d4bdf9b249",
+        "size": 81468
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 27988750,
+        "sha256": "37afd72fe3d7b31a1a283716f993ff16c79825bb8cb86bf4e2f095699a0efed8",
+        "size": 25381
+      },
+      "key": "ee54e3e4_fbf2156f_1597d.PS.D_3133_PS_dup",
+      "name": "FX_D.PS.D_3133_PS",
+      "original": {
+        "group": "ee54e3e4_178",
+        "offset": 82089881,
+        "sha256": "89adbe6cb7b7d085928683fded7a4e10b28247f2a1d433289eeebdaf7ed312a5",
+        "size": 22657
+      },
+      "owner": "Shared/Target Sigil",
+      "package": "ee54e3e4_fbf2156f_1597d",
+      "sakura": {
+        "offset": 26547181,
+        "sha256": "b9e194c7cb3a8f435193901202704efa7935198d549c952fc3f2b1a08d91f412",
+        "size": 25385
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 28014131,
+        "sha256": "8e74357b3d18d48c17b6b8c3de7accd3c9e97b43463e9ab2ae81ae0b748a1694",
+        "size": 183336
+      },
+      "key": "ee54e3e4_3af6ccea_158fc.PS.D_3266_PS_dup",
+      "name": "FX_D.PS.D_3266_PS",
+      "original": {
+        "group": "ee54e3e4_160",
+        "offset": 16290950,
+        "sha256": "927f1ce3e0070ca0cace3169af3aa0b62542affdadc72c4fc09bb19eecc21199",
+        "size": 178864
+      },
+      "owner": "Shared/Blessing Aura",
+      "package": "ee54e3e4_3af6ccea_158fc",
+      "sakura": {
+        "offset": 26572566,
+        "sha256": "be2fc5a389015e2877ed4d6d6aa56364e0f09bd759ca68b104ee6288d5f9b5c5",
+        "size": 183318
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 28197467,
+        "sha256": "6a75d957cfa990f2c3f39532cdef3daf1cd21b8ee5e85c64ecfd85b2bfbe0e95",
+        "size": 63075
+      },
+      "key": "ee54e3e4_f7097789_158fa.PS.D_3269_PS_dup",
+      "name": "FX_D.PS.D_3269_PS",
+      "original": {
+        "group": "ee54e3e4_178",
+        "offset": 17023112,
+        "sha256": "40d4dcc81e20acd2a583c5f4aa8725c7932218aa7fa203d69c7e227d007d4f27",
+        "size": 59832
+      },
+      "owner": "Shared/Blessing Aura",
+      "package": "ee54e3e4_f7097789_158fa",
+      "sakura": {
+        "offset": 26755884,
+        "sha256": "4bab5cb3c5b67d378deaef74f53ac98eca85bdab3350dfac893908be8a7b59ca",
+        "size": 63070
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 28260542,
+        "sha256": "3b3a24446e697c3c8568f19fa413dd98474eba19c4dfdf468ed74f36b39b75df",
+        "size": 142790
+      },
+      "key": "ee54e3e4_6c4ff035_1684e.PS.F_5071_ps_dup",
+      "name": "FX_F.PS.F_5071_ps",
+      "original": {
+        "group": "ee54e3e4_164",
+        "offset": 105509725,
+        "sha256": "37018cd92a05aa639692eff6bf4c0d70faf116db053647b7d0760792d1584f53",
+        "size": 136490
+      },
+      "owner": "Epiphany of the Goddess",
+      "package": "ee54e3e4_6c4ff035_1684e",
+      "sakura": {
+        "offset": 26818954,
+        "sha256": "8084516c7bc7996af0ec759b1dda78f611cabc0c45b6772127705dd8ee81d60d",
+        "size": 142772
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 28403332,
+        "sha256": "f188238a3a31992cbe16825bfd9d62cb46960eb9c8e41fa7ba92ed8c45b37b56",
+        "size": 147595
+      },
+      "key": "ee54e3e4_3eb4bd3_16b7d.PS.H_001_ps_dup",
+      "name": "FX_H_Hotfix_130125.PS.H_001_ps",
+      "original": {
+        "group": "ee54e3e4_160",
+        "offset": 65592898,
+        "sha256": "6402cab90a0eea4efb0984ce91baf053e8b89f6f2a9a925143dbd210dd14f67e",
+        "size": 141203
+      },
+      "owner": "Energy Stars",
+      "package": "ee54e3e4_3eb4bd3_16b7d",
+      "sakura": {
+        "offset": 26961726,
+        "sha256": "272fd9a74d0d24200f5bc657ca74b94e0aa7c37e521c1584cb8883235474b607",
+        "size": 147576
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 28550927,
+        "sha256": "3d5d3fed207322be73e6b668433371bb115de27eb9a351e990d034d25cc5678b",
+        "size": 66179
+      },
+      "key": "ee54e3e4_2d41a42e_158ba.PS.D_3341_PS_dup",
+      "name": "FX_D.PS.D_3341_PS",
+      "original": {
+        "group": "ee54e3e4_158",
+        "offset": 109679721,
+        "sha256": "9a189d8c4b53dece2ed70727d798d7da4aa94ad6990885f7411f286755399b4f",
+        "size": 63080
+      },
+      "owner": "Focus Heal",
+      "package": "ee54e3e4_2d41a42e_158ba",
+      "sakura": {
+        "offset": 27109302,
+        "sha256": "a9175017ffe07e1bde8a5c876571f6777dad69476c8396d6d6319c5817221e2b",
+        "size": 66191
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 28617106,
+        "sha256": "2cb695e031f643c5045d34da79cf269d0b61f6c179098566da781aed45d47f24",
+        "size": 66657
+      },
+      "key": "ee54e3e4_3bb4a527_158b4.PS.D_3347_PS_dup",
+      "name": "FX_D.PS.D_3347_PS",
+      "original": {
+        "group": "ee54e3e4_160",
+        "offset": 25670297,
+        "sha256": "fb037ee9c64fc1546a2996fc6d2f275a8155201f0fb707863231e9b4bc5e2f81",
+        "size": 63465
+      },
+      "owner": "Plague of Exhaustion",
+      "package": "ee54e3e4_3bb4a527_158b4",
+      "sakura": {
+        "offset": 27175493,
+        "sha256": "6832747500d69cbb0285c7784d93950b9e9d568dd060963a3200029baed5c109",
+        "size": 66641
+      }
+    },
+    {
+      "celestial-gold": {
+        "offset": 28683763,
+        "sha256": "b4ac0d5f95d176211f5cc6e3d9b2c2de80675c8580026a9e9d425f40fac9b81f",
+        "size": 66301
+      },
+      "key": "ee54e3e4_f64b1e44_158b3.PS.D_3348_PS_dup",
+      "name": "FX_D.PS.D_3348_PS",
+      "original": {
+        "group": "ee54e3e4_178",
+        "offset": 6861278,
+        "sha256": "95a0a6297d77ae2aaf02b566550183e78b226f452b726c103fd392bc6b4fba18",
+        "size": 62908
+      },
+      "owner": "Ishara's Lullaby",
+      "package": "ee54e3e4_f64b1e44_158b3",
+      "sakura": {
+        "offset": 27242134,
+        "sha256": "2917d8d67054cc3e4c801dec2804ee3b7f22a99cd99def0f72b464bfba0d86b0",
+        "size": 66311
+      }
+    }
+  ],
+  "palettes": {
+    "celestial-gold": {
+      "recipeSha256": "8995bb476324021901608f5fc93159e92747d8505db327e9c9a77150e9bb0e43",
+      "sha256": "fefc14be4160607c4208acd237b5bb2f4d1b0d82852d3a08a450136e3c787fd2",
+      "size": 28750064
+    },
+    "sakura": {
+      "recipeSha256": "8d50f87ac2bb350fc805757b9f7f52e6e85f415801684b1dd2e2e50a1254efaa",
+      "sha256": "0f91d5e7b41fe0d28eba2bda10f8565a5b9f96f0199cbc6d3e8b468dc6a42693",
+      "size": 27308445
+    }
+  },
+  "protocol": 376012,
+  "version": 1
+}

@@ -272,7 +272,9 @@ pub fn metric_text(
         Metric::FloortimePerc => percent(player.death_ticks.into(), summary.interval().into()),
         Metric::AggroPerc => percent(player.aggro_ticks.into(), summary.interval().into()),
         Metric::EnduDebuffUptime => {
-            if summary.interval() == 0 {
+            if crate::aggregate::endurance_debuffs(player.class).is_empty() {
+                String::new()
+            } else if summary.interval() == 0 {
                 percent(i128::from(player.endurance_ticks) * 100, 0)
             } else {
                 percent(player.endurance_ticks.into(), summary.interval().into())

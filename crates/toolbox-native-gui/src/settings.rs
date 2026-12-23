@@ -101,6 +101,7 @@ fn field_label(module: &str, key: &str) -> String {
         "camera-control" => camera::saved_label(key),
         "translate-chat" => translate::saved_label(key),
         "true-everful-nostrum" if key == nostrum::CHOICE => Some(nostrum::CHOICE_TITLE),
+        "priest-colors" if key == priest::CHOICE => Some(priest::CHOICE_TITLE),
         _ => switch.map(|(_, title, _)| *title),
     }
     .or_else(|| camera::dial(module, key).map(|dial| dial.label))
@@ -1064,6 +1065,7 @@ mod guide;
 mod ngsp;
 mod ninja;
 mod nostrum;
+mod priest;
 #[cfg(all(test, feature = "ui-verify"))]
 mod page_test;
 mod scrollbar;
@@ -1286,6 +1288,7 @@ impl Render for SettingsWindow {
                 "ngsp_100" => "Shows your skills right away instead of waiting for the server, so the game feels smoother with a high ping.",
                 "translate-chat" => "Translates chat while you play, using Google Translate. The messages are sent to Google for this.",
                 "achievement-tracker" => "Tells you each time you get closer to finishing an achievement.",
+                "priest-colors" => "Gives the Priest's skills new colors. Only you see them.",
                 "emulator-swapper" => "Turns on Ping Remover or NGSP for you, depending on the class you log in to.",
                 "camera-control" => "Changes show in game right away. Your settings stay on, even after you die or change area.",
                 id if Controller::mod_settings_apply_on_game_start(id) => {
@@ -1314,6 +1317,7 @@ impl Render for SettingsWindow {
                 Some(self.swapper_section(on, installed, cx))
             }
             "camera-control" => Some(self.camera_section(cx)),
+            "priest-colors" => Some(self.priest_section(loaded(&self.id), cx)),
             _ => None,
         };
         let is_plain = own_page.is_none();

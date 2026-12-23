@@ -9,7 +9,8 @@ The version comes from [workspace.package] in Cargo.toml, which is also what
 the built programs report; tag the GitHub release v<that version>.
 The package holds the launcher ("Rust Toolbox.exe") and the app
 (bin\electron.exe). -ReleaseInputs copies and verifies the 5 base
-modules\ninja-skill-effects\data\* files (never config.json or selected.gpk).
+modules\ninja-skill-effects\data\* files (never config.json or selected.gpk)
+and the 3 modules\priest-colors\data\* files.
 -ExtraFrom adds every file in a folder laid out like the install folder (for
 example data\data.json); settings files are refused.
 #>
@@ -78,6 +79,10 @@ try {
             $null = New-Item -ItemType Directory -Path (Split-Path -Parent $dstFile) -Force
             Copy-Item -LiteralPath $srcFile -Destination $dstFile -Force
         }
+    }
+    if ($ReleaseInputs) {
+        . (Join-Path $PSScriptRoot 'priest-colors-data.ps1')
+        Copy-PriestColorsData -From $inputs -To $stage
     }
     Copy-Item -LiteralPath $launcher -Destination (Join-Path $stage 'Rust Toolbox.exe') -Force
     Copy-Item -LiteralPath $app -Destination (Join-Path $stage 'bin\electron.exe') -Force

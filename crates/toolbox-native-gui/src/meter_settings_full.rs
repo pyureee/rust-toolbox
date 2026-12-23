@@ -1705,6 +1705,7 @@ impl MeterSettings {
                 bar = bar.child(
                     div()
                         .id(gpui::SharedString::from(format!("layout:{role}:{index}")))
+                        .debug_selector(move || format!("layout:{role}:{index}"))
                         .w(px(Self::layout_metric_width(metric)))
                         .h_full()
                         .flex_shrink_0()
@@ -1774,7 +1775,8 @@ impl MeterSettings {
             let mut picker = div()
                 .id("layout-metric-menu")
                 .w(px(170.))
-                .max_h(px(230.))
+                // Tall enough for every line: nothing shows that there is more below.
+                .max_h(px(options.len() as f32 * 20. + 10.))
                 .p_1()
                 .rounded(px(8.))
                 .bg(rgb(0x1d2228))
@@ -1794,12 +1796,11 @@ impl MeterSettings {
                 _ => self.draft.appearance.healer_metrics[index],
             };
             for (opt, label) in options {
-                if opt == Metric::EnduDebuffUptime && role != "Healer" && current != opt {
-                    continue;
-                }
+
                 picker = picker.child(
                     div()
                         .id(gpui::SharedString::from(format!("pick:{label}")))
+                        .debug_selector(move || format!("pick:{label}"))
                         .px_2()
                         .min_h(px(20.))
                         .flex()
@@ -2525,6 +2526,14 @@ pub(super) fn exercise_settings(
         };
         handle.update(cx, |view, _, cx| view.tell(message, cx))?;
     }
+    if std::env::var_os("SHINRA_VERIFY_MENU").is_some() {
+        handle.update(cx, |view, _, cx| {
+            view.page = 3;
+            view.metric_picker = Some(("Healer", 2));
+            view.metric_picker_at = Some(point(px(480.), px(215.)));
+            cx.notify();
+        })?;
+    }
     if std::env::var_os("SHINRA_VERIFY_LAYOUT").is_some() {
         let original = handle.update(cx, |view, _, cx| {
             view.page = 3;
@@ -2679,6 +2688,17 @@ mod tests {
         assert_ne!(page.used("advanced.graph.mode"), mode);
         if page.used("advanced.graph.mode") != "CMA" {
             page.click("graph-mode");
+        }
+        // The last line of each role's menu can be seen and picked.
+        page.go(3);
+        for (role, saved) in [
+            ("DPS", "dps_metrics"),
+            ("Tank", "tank_metrics"),
+            ("Healer", "healer_metrics"),
+        ] {
+            page.click(&format!("layout:{role}:0"));
+            page.click("pick:Endu uptime");
+            assert_eq!(page.used(&format!("appearance.{saved}.0")), "EnduDebuffUptime", "{role}");
         }
         let (mut switches, mut sliders, mut keys) = (0, 0, 0);
         for at in 0..PAGES.len() {

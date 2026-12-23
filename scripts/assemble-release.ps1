@@ -136,6 +136,10 @@ if ($ninjaPresent.Count -gt 0) {
     }
 }
 
+# Priest Colors packages (never the user's config.json)
+. (Join-Path $PSScriptRoot 'priest-colors-data.ps1')
+Copy-PriestColorsData -From $inputs -To $out
+
 # 5. Layout check via Rust Toolbox.exe --check-layout
 $layout = Start-Process -FilePath (Join-Path $out 'Rust Toolbox.exe') -ArgumentList '--check-layout' -WindowStyle Hidden -PassThru -Wait
 if ($layout.ExitCode -ne 0) { throw "Launcher --check-layout failed (exit $($layout.ExitCode))." }
@@ -148,10 +152,13 @@ if ($inspect.ready_to_start -ne $true -or $inspect.native_game_bridge -ne $true 
     throw "Profile inspection failed: $inspectRaw"
 }
 
-# 7. Reject disallowed extensions inside the assembled folder (only verified Ninja base GPKs are allowlisted)
+# 7. Reject disallowed extensions inside the assembled folder (only the verified GPKs of Ninja Skill Effects and Priest Colors are allowlisted)
 $allowedGpks = @(
     'modules/ninja-skill-effects/data/ninjaskillcolors.gpk',
-    'modules/ninja-skill-effects/data/s1ui_cardcomposewindow.gpk'
+    'modules/ninja-skill-effects/data/s1ui_cardcomposewindow.gpk',
+    'modules/priest-colors/data/celestial-gold.gpk',
+    'modules/priest-colors/data/sakura.gpk',
+    'modules/priest-colors/data/s1ui_cardcomposewindow.gpk'
 )
 $badExts = @('.pdb', '.js', '.cjs', '.mjs', '.node', '.ahk', '.key', '.gpk')
 $badFiles = @(Get-ChildItem -LiteralPath $out -Recurse -File | Where-Object {

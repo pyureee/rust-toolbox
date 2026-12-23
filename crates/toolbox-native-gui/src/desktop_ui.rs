@@ -1340,6 +1340,7 @@ impl Launcher {
                 | "achievement-tracker"
                 | "emulator-swapper"
                 | "tcc"
+                | "priest-colors"
         )
     }
     fn mod_settings(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -1437,7 +1438,7 @@ impl Launcher {
     }
     fn mod_loaded(&self, module: &Module) -> bool {
         if self.state.engine.is_some() && !matches!(module.id.as_str(),
-            "command" | "tera-game-state" | "camera-control" | "ninja-skill-effects") {
+            "command" | "tera-game-state" | "camera-control" | "ninja-skill-effects" | "priest-colors") {
             if let Some(live) = &self.live_modules {
                 return live.contains(&module.id);
             }
@@ -1716,6 +1717,7 @@ mod mod_index_tests {
             "achievement-tracker",
             "emulator-swapper",
             "tcc",
+            "priest-colors",
         ] {
             assert!(Launcher::mod_settings_enabled(id), "{id}");
         }

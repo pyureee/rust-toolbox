@@ -2,7 +2,7 @@ use crate::{
     aggregate::{self, Selection, Summary},
     entity::{Entities, Entity, EntityId, Kind, PlayerKey},
     geometry,
-    intervals::Timeline,
+    intervals::{self, Timeline},
     TICKS_PER_SECOND,
 };
 use serde::{Deserialize, Serialize};
@@ -666,18 +666,14 @@ impl Meter {
                 }
             }
             for player in &mut value.players {
-                let debuff = match player.class {
-                    7 => Some(28090),
-                    8 => Some(27160),
-                    _ => None,
-                };
-                if let (Some(debuff), Selection::Target(boss) | Selection::TimedTarget(boss)) =
-                    (debuff, selection)
-                {
-                    player.endurance_ticks = self
-                        .buffs
-                        .get(&(boss, debuff))
-                        .map_or(0, |timeline| timeline.duration(begin, end, 0));
+                if let Some(boss) = boss {
+                    player.endurance_ticks = intervals::covered(
+                        aggregate::endurance_debuffs(player.class)
+                            .iter()
+                            .filter_map(|id| self.buffs.get(&(boss, *id))),
+                        begin,
+                        end,
+                    );
                 }
             }
         }

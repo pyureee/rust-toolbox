@@ -898,6 +898,22 @@
                         "reason":  "Exact executable source revision recognized; native fixture coverage, gameplay qualification pending",
                         "commandPrefix":  "ninja-skill-effects",
                         "reloadable":  false
+                    },
+                    {
+                        "id":  "priest-colors",
+                        "enabled":  false,
+                        "implementation":  "native-fixture",
+                        "sourceHash":  "0e327e0e87cf9dc5a05fc03057cf147a641838f289de1a1d9faa8ff7edb3602b",
+                        "settingsHash":  "8ec0ee9ed7b408a9d4b8db4f943dcf88a8d71b4ba710e127c383b432e8a06afd",
+                        "dependencies":  [
+
+                                         ],
+                        "conflicts":  [
+
+                                      ],
+                        "reason":  "Priest Colors 0.1.5 in Rust",
+                        "commandPrefix":  "Priest Colors",
+                        "reloadable":  false
                     }
                 ]
 }

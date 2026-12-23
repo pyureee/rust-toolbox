@@ -146,6 +146,28 @@ impl Timeline {
     }
 }
 
+/// How long at least one of these was there. Time they share counts once.
+pub fn covered<'a>(
+    timelines: impl IntoIterator<Item = &'a Timeline>,
+    begin: i64,
+    end: i64,
+) -> i64 {
+    let mut spans: Vec<_> = timelines
+        .into_iter()
+        .flat_map(|timeline| &timeline.intervals)
+        .map(|x| (x.begin.max(begin), x.end.min(end)))
+        .filter(|(from, to)| from < to)
+        .collect();
+    spans.sort_unstable();
+    let mut done = begin;
+    let mut total = 0;
+    for (from, to) in spans {
+        total += (to - from.max(done)).max(0);
+        done = done.max(to);
+    }
+    total
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

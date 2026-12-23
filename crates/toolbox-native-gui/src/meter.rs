@@ -1518,7 +1518,7 @@ impl Render for MeterWindow {
                         .items_center()
                         .px(px(2. * s))
                         .text_color(color(presentation::metric_color(*metric), 1.));
-                    if let Some(glyph) = presentation::metric_icon(*metric) {
+                    if let Some(glyph) = presentation::metric_icon(*metric).filter(|_| !text.is_empty()) {
                         metric_view = metric_view
                             .h(px(24. * s))
                             .child(icon(glyph, 12. * s, 0x77ffffff))

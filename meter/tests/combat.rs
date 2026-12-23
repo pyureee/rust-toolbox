@@ -350,3 +350,50 @@ fn missing_direct_actor_on_boss_uses_reserved_unknown_player_and_respects_party_
         Err(Rejected::UnknownEntity)
     );
 }
+#[test]
+fn endurance_uptime_counts_every_version_of_the_debuff_of_each_class() {
+    use toolbox_meter::presentation::{metric_text, Metric};
+    let cases: [(u8, &[u32]); 5] = [
+        (1, &[101200, 101210, 101220, 100020502]),
+        (2, &[200300, 200301, 200302, 3012020]),
+        (7, &[28090, 3012021]),
+        (8, &[27160]),
+        (11, &[10153140, 10153142, 100020302]),
+    ];
+    let fight = |class: u8, buffs: &[(u32, i64, i64)], selection| {
+        let mut meter = setup();
+        if let Kind::Player { class: own, .. } = &mut meter.entities.get_mut(1).unwrap().kind {
+            *own = class;
+        }
+        for (id, from, to) in buffs {
+            meter.buff(10, *id, 1, 1, None, *from);
+            meter.end_buff(10, *id, *to);
+        }
+        meter.skill_hit(hit(1, 10, 1, 100)).unwrap();
+        meter.skill_hit(hit(1, 10, 1, 200)).unwrap();
+        let summary = meter.summary(selection);
+        let row = &summary.players[0];
+        (row.endurance_ticks, metric_text(Metric::EnduDebuffUptime, row, &summary, false))
+    };
+    let boss = Selection::Target(10);
+    for (class, ids) in cases {
+        for id in ids {
+            // It starts before the fight, and only the part inside counts.
+            assert_eq!(fight(class, &[(*id, 50, 140)], boss), (40, "40%".into()), "{class} {id}");
+        }
+        // Two versions at once are not counted twice.
+        let (first, last) = (ids[0], ids[ids.len() - 1]);
+        let expected = if first == last { 20 } else { 50 };
+        let buffs: &[_] = if first == last { &[(first, 110, 130)] } else { &[(first, 110, 140), (last, 130, 160)] };
+        assert_eq!(fight(class, buffs, boss).0, expected, "{class}");
+        assert_eq!(fight(class, &[], boss), (0, "0%".into()), "{class}");
+        // Someone else's debuff is not theirs.
+        for (other, others) in cases {
+            if other != class {
+                assert_eq!(fight(class, &[(others[0], 100, 200)], boss).0, 0, "{class} {other}");
+            }
+        }
+    }
+    // Classes without such a skill show nothing.
+    assert_eq!(fight(4, &[(200300, 100, 200)], boss), (0, String::new()));
+}

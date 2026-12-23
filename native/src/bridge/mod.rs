@@ -62,7 +62,7 @@ impl Config {
             sha256: manifest.sha256,
         };
         config.verify()?;
-        // The GPKs a native port installs itself (Ninja Skill Effects) are allowed.
+        // The GPKs a native port installs itself (Ninja Skill Effects, Priest Colors) are allowed.
         fn packages(modules: &Path, directory: &Path) -> Result<()> {
             if !directory.exists() {
                 return Ok(());
@@ -78,6 +78,7 @@ impl Config {
                             path == crate::ninja_skill_effects::PROFILE_PACKAGE
                                 || path == crate::ninja_skill_effects::PROFILE_SELECTED
                                 || path == crate::ninja_skill_effects::PROFILE_ANCHOR
+                                || crate::priest_colors::PROFILE_PACKAGES.contains(&path.as_str())
                         });
                     anyhow::ensure!(
                         own || !entry
@@ -533,7 +534,7 @@ impl Drop for Bridge {
 mod tests {
     use super::*;
     #[test]
-    fn profile_may_hold_only_the_ninja_skill_effects_package() {
+    fn profile_may_hold_only_the_packages_of_the_effect_mods() {
         let Some(dll) = crate::test_env::reference_path(
             "node_modules/tera-client-interface/tera-client-interface-64.dll",
         ) else {
@@ -554,8 +555,15 @@ mod tests {
             std::fs::create_dir_all(own.parent().unwrap()).unwrap();
             std::fs::write(&own, b"package").unwrap();
         }
+        for own in crate::priest_colors::PROFILE_PACKAGES {
+            let own = root.join("modules").join(own);
+            std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+            std::fs::write(&own, b"package").unwrap();
+        }
         assert!(Config::load(root).unwrap().is_some());
         for other in [
+            "modules/priest-colors/sakura.gpk",
+            "modules/priest-colors/data/Other.gpk",
             "modules/ninja-skill-effects/Other.gpk",
             "modules/ninja-skill-effects/selected.gpk",
             "modules/other/data/NinjaSkillColors.gpk",

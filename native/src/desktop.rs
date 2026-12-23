@@ -30,7 +30,7 @@ pub fn details(info: &toolbox_core::ModInfo) -> ModDetails {
 }
 /// Mods that came after the first release, and the settings each one starts with. The release profile
 /// has every mod off, for new installations. In an existing one these are loaded, and their settings
-/// decide whether they are on. TCC takes over the game's own windows, so it waits to be turned on.
+/// decide whether they are on. The ones in `STARTS_OFF` wait to be turned on.
 const NEW_MODS: &[(&str, &str)] = &[
     (
         "true-everful-nostrum",
@@ -43,7 +43,10 @@ const NEW_MODS: &[(&str, &str)] = &[
     (crate::party_deaths::ID, crate::party_deaths::SETTINGS),
     (crate::emulator_swapper::ID, crate::emulator_swapper::SETTINGS),
     (crate::tcc::ID, crate::tcc::SETTINGS),
+    (crate::priest_colors::ID, crate::priest_colors::SETTINGS),
 ];
+/// These change how the game itself looks, and have no switch in their settings.
+const STARTS_OFF: [&str; 2] = [crate::tcc::ID, crate::priest_colors::ID];
 fn has(profile: &Profile, id: &str) -> bool {
     profile.modules.iter().any(|module| module.id == id)
 }
@@ -70,7 +73,7 @@ pub(crate) fn add_new_mods(root: &Path) -> Result<Vec<&'static str>> {
             .context("New mod is missing from the release profile")?
             .clone();
         // Never keep Toolbox from starting because of a mod nobody asked for.
-        module.enabled = *id != crate::tcc::ID && module.dependencies.iter().all(|need| {
+        module.enabled = !STARTS_OFF.contains(id) && module.dependencies.iter().all(|need| {
             profile.modules.iter().any(|module| module.id == *need && module.enabled)
         });
         let file = settings_path(root, id)?;
@@ -416,16 +419,18 @@ mod tests {
         let view = ui.snapshot();
         for (id, settings) in NEW_MODS {
             // Same settings and name as a fresh install, which is also what decides whether it starts on.
-            // TCC takes over the game's own windows, so it waits for someone to turn it on.
-            assert!(view.modules.iter().any(|module| module.id == *id && module.enabled == (*id != crate::tcc::ID)), "{id}");
+            assert!(view.modules.iter().any(|module| module.id == *id && module.enabled != STARTS_OFF.contains(id)), "{id}");
             assert_eq!(fs::read_to_string(settings_path(root, id).unwrap()).unwrap(), *settings);
-            assert_eq!(crate::frontend::saved_features::setting(&root.join("modules"), id), Some(![crate::party_deaths::ID, crate::emulator_swapper::ID, crate::tcc::ID].contains(id)), "{id}");
+            let on = (*id != crate::priest_colors::ID)
+                .then(|| ![crate::party_deaths::ID, crate::emulator_swapper::ID, crate::tcc::ID].contains(id));
+            assert_eq!(crate::frontend::saved_features::setting(&root.join("modules"), id), on, "{id}");
         }
         assert_eq!(view.details["true-everful-nostrum"].name, "True Everful Nostrum");
         assert_eq!(view.details["achievement-tracker"].author, "Memenymous");
         assert_eq!(view.details["party-deaths-notifier"].name, "Party Deaths Notifier");
         assert_eq!(view.details["emulator-swapper"].name, "Emulator Swapper");
         assert_eq!(view.details["tcc"].name, "TCC");
+        assert_eq!(view.details["priest-colors"].name, "Priest Colors");
 
         // Turned off in My Mods, they stay off. Removed, they stay removed.
         for id in &ids {
@@ -435,7 +440,8 @@ mod tests {
         assert!(add_new_mods(root).unwrap().is_empty());
         assert_eq!(Profile::load(root).unwrap(), off);
         for id in &ids {
-            assert_eq!(crate::frontend::saved_features::setting(&root.join("modules"), id), Some(false));
+            let off = (*id != crate::priest_colors::ID).then_some(false);
+            assert_eq!(crate::frontend::saved_features::setting(&root.join("modules"), id), off);
         }
         let mut left = off;
         remove(root, &mut left, ids[1]).unwrap();
@@ -455,7 +461,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&kept).unwrap(), "{\"mine\":1}");
         let now = Profile::load(root).unwrap();
         for module in now.modules.iter().filter(|module| ids.contains(&module.id.as_str())) {
-            assert_eq!(module.enabled, !module.dependencies.iter().any(|need| need == "tera-game-state"));
+            assert_eq!(module.enabled, !STARTS_OFF.contains(&module.id.as_str()) && !module.dependencies.iter().any(|need| need == "tera-game-state"));
         }
     }
     #[test]

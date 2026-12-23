@@ -16,6 +16,7 @@
 //! One deliberate difference: the Inner Harmony screen border is recolored from the game's own values
 //! (`colors::border`), keeping its original look. The original used Toolbox's `_Toolbox` folder; the
 //! native interface handshake uses `_RustTB`, so the package's cpm group is `_RustTB\NinjaSkillColors`.
+use crate::priest_colors::{Look, PriestColors};
 use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
@@ -47,7 +48,7 @@ pub const PROFILE_SELECTED: &str = "ninja-skill-effects/data/selected.gpk";
 pub const PROFILE_ANCHOR: &str = "ninja-skill-effects/data/S1UI_CardComposeWindow.gpk";
 /// The selected package, next to the base package in `data`.
 const SELECTED: &str = "selected.gpk";
-const GPK_MAGIC: u32 = 0x9e2a_83c1;
+pub(crate) const GPK_MAGIC: u32 = 0x9e2a_83c1;
 const VERSION: &str = "17.0.0";
 
 // ---------------------------------------------------------------------------------------------
@@ -149,7 +150,7 @@ pub struct Spec {
     pub effects: Vec<Effect>,
 }
 
-fn sha256(bytes: &[u8]) -> String {
+pub(crate) fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
@@ -361,10 +362,22 @@ fn game_maps(cooked_pc: &Path) -> Result<(Vec<u8>, Vec<u8>)> {
     ))
 }
 
-/// Rewrites cpm and pm in `CookedPC\<folder>`. Returns true if the screen border was rerouted too.
-/// It is skipped when the client's screen package differs from the one the border was built from,
-/// or when something else already maps that path.
-pub fn apply(cooked_pc: &Path, spec: &Spec, folder: &str) -> Result<bool> {
+/// What became of each mod's effects. One that cannot be rerouted keeps the game's own effects and
+/// does not stop the other.
+struct Applied {
+    /// True if the screen border was rerouted too. It is skipped when the client's screen package
+    /// differs from the one the border was built from, or when something else already maps that path.
+    ninja: Option<Result<bool>>,
+    priest: Option<Result<()>>,
+}
+
+/// Rewrites cpm and pm in `CookedPC\<folder>`.
+fn apply(
+    cooked_pc: &Path,
+    ninja: Option<&Spec>,
+    priest: Option<(&PriestColors, Look)>,
+    folder: &str,
+) -> Result<Applied> {
     let session = cooked_pc.join(folder);
     let read = |name: &str| fs::read(session.join(name));
     for name in ["cpm", "pm"] {
@@ -376,7 +389,6 @@ pub fn apply(cooked_pc: &Path, spec: &Spec, folder: &str) -> Result<bool> {
 
     let old_cpm = read("cpm")?;
     let old_pm = read("pm")?;
-    let pkg = read(&spec.package.file)?;
 
     // The session maps must be the game's own plus the anchor redirect and those of TCC's window
     // packages, and nothing else. TCC's redirects stay; only the anchor's is undone.
@@ -398,17 +410,24 @@ pub fn apply(cooked_pc: &Path, spec: &Spec, folder: &str) -> Result<bool> {
         "Unexpected session composite map",
     )?;
 
-    let with_screen = match &spec.screen {
-        Some(screen) => {
-            let screen_file = relative(cooked_pc, &screen.original.file);
-            screen_file.exists()
-                && sha256(&fs::read(&screen_file)?) == screen.original.sha256
-                && !game_pm_text.contains(&format!("{},", screen.logical))
-        }
-        None => false,
-    };
-
-    let (cpm, pm) = reroute(&game_cpm, &game_pm, &pkg, spec, folder, with_screen)?;
+    let (mut cpm, mut pm) = (game_cpm, game_pm);
+    let ninja = ninja.map(|spec| -> Result<bool> {
+        let with_screen = match &spec.screen {
+            Some(screen) => {
+                let screen_file = relative(cooked_pc, &screen.original.file);
+                screen_file.exists()
+                    && sha256(&fs::read(&screen_file)?) == screen.original.sha256
+                    && !game_pm_text.contains(&format!("{},", screen.logical))
+            }
+            None => false,
+        };
+        (cpm, pm) = reroute(&cpm, &pm, &read(&spec.package.file)?, spec, folder, with_screen)?;
+        Ok(with_screen)
+    });
+    let priest = priest.map(|(colors, look)| -> Result<()> {
+        cpm = colors.reroute(&cpm, &pm, look, folder)?;
+        Ok(())
+    });
 
     // Write to a temporary file, then swap it in, but only if nothing changed the map meanwhile.
     let replace = |name: &str, expected: &[u8], bytes: &[u8]| -> Result<()> {
@@ -445,7 +464,7 @@ pub fn apply(cooked_pc: &Path, spec: &Spec, folder: &str) -> Result<bool> {
     // always written: that also undoes the anchor redirect.
     replace("cpm", &old_cpm, &cpm)?;
     replace("pm", &old_pm, &pm)?;
-    Ok(with_screen)
+    Ok(Applied { ninja, priest })
 }
 
 /// After a failed reroute: puts the game's own maps into the session maps, so the anchor redirect
@@ -482,6 +501,13 @@ pub struct Line {
     pub text: String,
 }
 
+fn priest_line(error: bool, text: String) -> Line {
+    Line { from: crate::priest_colors::ID, error, text }
+}
+fn priest_failed(error: &anyhow::Error) -> Line {
+    priest_line(true, format!("Using the game's own colors: {error:#}"))
+}
+
 struct Effects {
     module: PathBuf,
     spec: Spec,
@@ -491,9 +517,15 @@ struct Effects {
 struct Sessions {
     /// CookedPC of each connected client whose package is installed.
     installed: HashMap<u64, PathBuf>,
-    /// Clients whose maps still need rerouting when their packages are ready, with the session spec
-    /// of the package they got.
-    pending: HashMap<u64, (PathBuf, Spec)>,
+    /// Clients whose maps still need rerouting when their packages are ready.
+    pending: HashMap<u64, Pending>,
+}
+#[derive(Default)]
+struct Pending {
+    cooked: PathBuf,
+    /// The session spec of the Ninja package it got.
+    ninja: Option<Spec>,
+    priest: Option<Look>,
 }
 
 /// Writes `path` through a new temporary file that is then moved over it.
@@ -519,6 +551,7 @@ fn replace_file(path: &Path, bytes: &[u8]) -> Result<()> {
 /// leftovers from the session folder when a game starts, like Toolbox's GPKManager.
 pub struct Packages {
     effects: Option<Effects>,
+    priest: Option<PriestColors>,
     /// The profile's folder while TCC is on: its packages hide the game windows it replaces.
     windows: Option<PathBuf>,
     sessions: Mutex<Sessions>,
@@ -577,7 +610,7 @@ fn session_folders(cooked_pc: &Path) -> String {
 
 /// Links `target` to `source` like Toolbox does, so the interface sees the same folder as with the
 /// original; copies the file when the link cannot be made.
-fn install_package(source: &Path, target: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn install_package(source: &Path, target: &Path, bytes: &[u8]) -> Result<()> {
     #[cfg(windows)]
     if let Ok(source) = std::path::absolute(source) {
         if std::os::windows::fs::symlink_file(&source, target).is_ok() {
@@ -586,6 +619,27 @@ fn install_package(source: &Path, target: &Path, bytes: &[u8]) -> Result<()> {
     }
     let _ = source;
     fs::write(target, bytes)?;
+    Ok(())
+}
+
+/// Reads and checks a mod's own copy of the anchor (see ANCHOR).
+fn read_anchor(module: &Path) -> Result<(PathBuf, Vec<u8>)> {
+    let source = module.join("data").join(format!("{ANCHOR}.gpk"));
+    let bytes = fs::read(&source).unwrap_or_default();
+    ensure!(
+        sha256(&bytes) == ANCHOR_SHA256,
+        "data/{ANCHOR}.gpk is missing or damaged (it comes from Instant Everything's client folder)."
+    );
+    Ok((source, bytes))
+}
+
+/// Makes the interface write the session maps. Never loaded by the game. Both effect mods need it,
+/// and writing over a link would change the file it points at, so it is only put there once.
+fn install_anchor(folder: &Path, (source, bytes): &(PathBuf, Vec<u8>)) -> Result<()> {
+    let target = folder.join(format!("{ANCHOR}.gpk"));
+    if !target.exists() {
+        install_package(source, &target, bytes)?;
+    }
     Ok(())
 }
 
@@ -599,6 +653,7 @@ impl Packages {
     pub fn disabled() -> Self {
         Self {
             effects: None,
+            priest: None,
             windows: None,
             sessions: Mutex::default(),
         }
@@ -608,8 +663,9 @@ impl Packages {
     pub fn load(root: &Path, modules: &[crate::profile::Module]) -> Result<Self> {
         let on = |id| modules.iter().any(|module| module.id == id && module.enabled);
         let windows = on(crate::tcc::ID).then(|| root.to_owned());
+        let priest = on(crate::priest_colors::ID).then(|| PriestColors::load(root)).transpose()?;
         if !on(ID) {
-            return Ok(Self { windows, ..Self::disabled() });
+            return Ok(Self { windows, priest, ..Self::disabled() });
         }
         let module = root.join("modules").join(ID);
         let spec: Spec = serde_json::from_slice(
@@ -624,6 +680,7 @@ impl Packages {
         );
         Ok(Self {
             effects: Some(Effects { module, spec }),
+            priest,
             windows,
             sessions: Mutex::default(),
         })
@@ -673,21 +730,48 @@ impl Packages {
                 }
             }
         }
-        let Some(effects) = &self.effects else {
-            return lines;
-        };
-        self.log(&mut lines, false, format!("Ninja Skill Effects {VERSION} loaded."));
-        match self.stage(client, effects, metadata, cooked, &mut lines) {
-            Ok(Some(message)) => self.log(&mut lines, false, message),
-            Ok(None) => {}
-            Err(error) => self.log(&mut lines, true, format!("Install error: {error:#}")),
+        if let Some(effects) = &self.effects {
+            self.log(&mut lines, false, format!("Ninja Skill Effects {VERSION} loaded."));
+            match self.stage(client, effects, metadata, cooked.clone(), &mut lines) {
+                Ok(Some(message)) => self.log(&mut lines, false, message),
+                Ok(None) => {}
+                Err(error) => self.log(&mut lines, true, format!("Install error: {error:#}")),
+            }
+            if let Some(line) = lines.last_mut() {
+                line.error |= line.text.starts_with("Skipped");
+            }
         }
-        if let Some(line) = lines.last() {
-            if line.text.starts_with("Skipped") {
-                lines.last_mut().unwrap().error = true;
+        if let Some(priest) = &self.priest {
+            lines.push(match self.stage_priest(client, priest, metadata, cooked.as_deref()) {
+                Ok(look) => priest_line(false, format!("{} is ready.", look.name())),
+                Err(error) => priest_failed(&error),
+            });
+        }
+        // Whatever happened above, an anchor in the folder must be undone before the game loads.
+        if let Some(cooked) = cooked {
+            if session_folder(&cooked).join(format!("{ANCHOR}.gpk")).exists() {
+                self.pending(client, &cooked, |_| {});
             }
         }
         lines
+    }
+
+    fn pending(&self, client: u64, cooked: &Path, set: impl FnOnce(&mut Pending)) {
+        let mut sessions = self.sessions.lock().unwrap();
+        let pending = sessions.pending.entry(client).or_default();
+        pending.cooked = cooked.to_owned();
+        set(pending);
+    }
+
+    fn stage_priest(&self, client: u64, priest: &PriestColors, metadata: &Value, cooked: Option<&Path>) -> Result<Look> {
+        let cooked = cooked.filter(|_| metadata["arch"] == "x64").context("this mod is made for the 64-bit TERA")?;
+        let anchor = read_anchor(&priest.module)
+            .map_err(|_| anyhow::anyhow!("data/{ANCHOR}.gpk is missing or damaged"))?;
+        let look = priest.install(cooked)?;
+        self.sessions.lock().unwrap().installed.insert(client, cooked.to_owned());
+        install_anchor(&session_folder(cooked), &anchor)?;
+        self.pending(client, cooked, |pending| pending.priest = Some(look));
+        Ok(look)
     }
 
     fn install_window(&self, client: u64, cooked: &Path, name: &str, bytes: &[u8]) -> Result<()> {
@@ -725,12 +809,7 @@ impl Packages {
         };
         let package = fs::read(&selected)?;
 
-        let anchor_source = effects.module.join("data").join(format!("{ANCHOR}.gpk"));
-        let anchor = fs::read(&anchor_source).unwrap_or_default();
-        ensure!(
-            sha256(&anchor) == ANCHOR_SHA256,
-            "data/{ANCHOR}.gpk is missing or damaged (it comes from Instant Everything's client folder)."
-        );
+        let anchor = read_anchor(&effects.module)?;
 
         // GPKManager.install: a symbolic link to the selected package, or a copy when Windows
         // refuses the link (like the original's fallback).
@@ -755,9 +834,8 @@ impl Packages {
         } else {
             fs::create_dir_all(&folder)?;
             install_package(&selected, &target, &package)?;
-            // See ANCHOR: makes the interface write the session maps. Never loaded by the game.
-            install_package(&anchor_source, &folder.join(format!("{ANCHOR}.gpk")), &anchor)?;
         }
+        install_anchor(&folder, &anchor)?;
         {
             let mut sessions = self.sessions.lock().unwrap();
             sessions.installed.insert(client, cooked.clone());
@@ -775,11 +853,7 @@ impl Packages {
                 selected_spec.effects.len() - interface
             )
         };
-        self.sessions
-            .lock()
-            .unwrap()
-            .pending
-            .insert(client, (cooked, selected_spec));
+        self.pending(client, &cooked, |pending| pending.ninja = Some(selected_spec));
         Ok(Some(message))
     }
 
@@ -858,13 +932,11 @@ impl Packages {
     /// startup was already released (timed out), so the game is loading and the maps stay as they are.
     pub fn packages_ready(&self, client: u64, data: &Value, released: bool) -> Vec<Line> {
         let mut lines = vec![];
-        if self.effects.is_none() {
-            return lines;
-        }
-        let Some((cooked, spec)) = self.sessions.lock().unwrap().pending.remove(&client) else {
+        let Some(Pending { cooked, ninja, priest }) = self.sessions.lock().unwrap().pending.remove(&client) else {
             return lines;
         };
-        let result = (|| -> Result<bool> {
+        let priest = self.priest.as_ref().zip(priest);
+        let result = (|| -> Result<Applied> {
             ensure!(
                 !released,
                 "the game had already continued loading (package setup timed out)."
@@ -890,7 +962,7 @@ impl Packages {
             {
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
-            apply(&cooked, &spec, SESSION_FOLDER).map_err(|error| {
+            apply(&cooked, ninja.as_ref(), priest, SESSION_FOLDER).map_err(|error| {
                 error.context(format!(
                     "Session folder: [{}]; CookedPC session folders: [{}]; interface result: {data}",
                     listing(&folder),
@@ -899,37 +971,62 @@ impl Packages {
             })
         })();
         match result {
-            Ok(screen) => {
-                self.log(
-                    &mut lines,
-                    false,
-                    match spec.effects.iter().filter(|row| row.interface).count() {
-                        0 => format!("Rerouted {} effects in the Toolbox session cache.", spec.effects.len()),
-                        interface => format!(
-                            "Rerouted {} effects and {interface} interface packages in the Toolbox session cache.",
-                            spec.effects.len() - interface
-                        ),
-                    },
-                );
-                if spec.screen.is_some() {
-                    self.log(&mut lines, false, if screen {
-                        "Inner Harmony screen border rerouted.".into()
-                    } else {
-                        "Inner Harmony screen border skipped (different screen package, or another mod already changes it).".into()
-                    });
+            Ok(Applied { ninja: ninja_result, priest: priest_result }) => {
+                match ninja.as_ref().zip(ninja_result) {
+                    Some((spec, Ok(screen))) => self.ninja_applied(&mut lines, spec, screen),
+                    Some((_, Err(error))) => self.log(&mut lines, true, format!("Reroute error: {error:#}. Effects stay unchanged.")),
+                    None => {}
+                }
+                match priest.zip(priest_result) {
+                    Some(((colors, look), Ok(()))) => {
+                        lines.push(priest_line(false, format!("{} is on ({} effects).", look.name(), colors.effects())));
+                    }
+                    Some((_, Err(error))) => lines.push(priest_failed(&error)),
+                    None => {}
                 }
             }
             Err(error) => {
-                self.log(&mut lines, true, format!("Reroute error: {error:#}"));
+                if self.effects.is_some() {
+                    self.log(&mut lines, true, format!("Reroute error: {error:#}"));
+                }
+                if priest.is_some() {
+                    lines.push(priest_failed(&error));
+                }
                 // Never leave the anchor redirect in maps the game is about to read.
-                match restore_game_maps(&cooked, SESSION_FOLDER) {
-                    Ok(true) => self.log(&mut lines, false, "Session maps set back to the game's own; effects stay unchanged.".into()),
-                    Ok(false) => {}
-                    Err(error) => self.log(&mut lines, true, format!("Could not set the session maps back: {error:#}")),
+                let restored = match restore_game_maps(&cooked, SESSION_FOLDER) {
+                    Ok(true) => Some((false, "Session maps set back to the game's own; effects stay unchanged.".to_owned())),
+                    Ok(false) => None,
+                    Err(error) => Some((true, format!("Could not set the session maps back: {error:#}"))),
+                };
+                match restored {
+                    Some((error, text)) if self.effects.is_some() => self.log(&mut lines, error, text),
+                    Some((true, text)) => lines.push(priest_line(true, text)),
+                    _ => {}
                 }
             }
         }
         lines
+    }
+
+    fn ninja_applied(&self, lines: &mut Vec<Line>, spec: &Spec, screen: bool) {
+        self.log(
+            lines,
+            false,
+            match spec.effects.iter().filter(|row| row.interface).count() {
+                0 => format!("Rerouted {} effects in the Toolbox session cache.", spec.effects.len()),
+                interface => format!(
+                    "Rerouted {} effects and {interface} interface packages in the Toolbox session cache.",
+                    spec.effects.len() - interface
+                ),
+            },
+        );
+        if spec.screen.is_some() {
+            self.log(lines, false, if screen {
+                "Inner Harmony screen border rerouted.".into()
+            } else {
+                "Inner Harmony screen border skipped (different screen package, or another mod already changes it).".into()
+            });
+        }
     }
 
     /// GPKManager.uninstallAll for one game: removes the package, then the session folder once no
@@ -951,6 +1048,7 @@ impl Packages {
         if let Some(effects) = &self.effects {
             let _ = fs::remove_file(folder.join(&effects.spec.package.file));
         }
+        let _ = fs::remove_file(folder.join(crate::priest_colors::PACKAGE));
         let _ = fs::remove_dir_all(&folder);
     }
 
@@ -1132,7 +1230,8 @@ mod tests {
         fs::copy(snapshot.join("snapshot-cpm"), session.join("cpm")).unwrap();
         fs::copy(snapshot.join("snapshot-pm"), session.join("pm")).unwrap();
         fs::write(session.join(&spec.package.file), &package).unwrap();
-        assert!(apply(cooked, &spec, SESSION_FOLDER).unwrap(), "screen border rerouted too");
+        let applied = apply(cooked, Some(&spec), None, SESSION_FOLDER).unwrap();
+        assert!(applied.ninja.unwrap().unwrap(), "screen border rerouted too");
         let (game_cpm, game_pm) = game_maps(cooked).unwrap();
         let expected = reroute(&game_cpm, &game_pm, &package, &spec, SESSION_FOLDER, true).unwrap();
         assert_eq!(fs::read(session.join("cpm")).unwrap(), expected.0);
@@ -1142,7 +1241,7 @@ mod tests {
         let mut pm = decode(&fs::read(session.join("pm")).unwrap());
         pm = pm.replacen("|", "|Other.Thing,Other.Thing|", 1);
         fs::write(session.join("pm"), encode(&pm)).unwrap();
-        assert_eq!(apply(cooked, &spec, SESSION_FOLDER).unwrap_err().to_string(), "Unexpected session package map");
+        assert_eq!(apply(cooked, Some(&spec), None, SESSION_FOLDER).err().unwrap().to_string(), "Unexpected session package map");
         assert!(restore_game_maps(cooked, SESSION_FOLDER).unwrap());
         assert_eq!(fs::read(session.join("pm")).unwrap(), game_pm);
         assert_eq!(fs::read(session.join("cpm")).unwrap(), game_cpm);
@@ -1821,6 +1920,148 @@ mod tests {
             assert_eq!(lines.last().unwrap(), &Line { from: ID, error: true, text: "Install error: data/S1UI_CardComposeWindow.gpk is missing or damaged (it comes from Instant Everything's client folder).".into() });
             assert!(!cooked.join(SESSION_FOLDER).join("NinjaSkillColors.gpk").exists());
         }
+    }
+
+    /// A made-up game that Priest Colors and one Ninja effect fit, with what the interface writes.
+    fn small_game(cooked: &Path) -> (String, String, impl Fn()) {
+        use crate::priest_colors::tests::{CPM, PM};
+        let cpm = format!("{CPM}big_3?k_Nin.Nin_dup,k_Nin,0,4,|!cards?k_Card.Card_dup,k_Card,0,4,|!");
+        let pm = format!("{PM}FX.Nin,k_Nin.Nin_dup|{ANCHOR}.Card,k_Card.Card_dup|");
+        fs::write(cooked.join("CompositePackageMapper.dat"), encode(&cpm)).unwrap();
+        fs::write(cooked.join("PkgMapper.dat"), encode(&pm)).unwrap();
+        let session_cpm = encode(&format!("{cpm}{SESSION_FOLDER}\\{ANCHOR}?{ANCHOR}.Card,k_Card,0,9,|!"));
+        let session_pm = encode(&anchored_pm(&pm).unwrap().0);
+        let folder = session_folder(cooked);
+        (cpm, pm, move || {
+            fs::write(folder.join("cpm"), &session_cpm).unwrap();
+            fs::write(folder.join("pm"), &session_pm).unwrap();
+        })
+    }
+
+    #[test]
+    fn priest_and_ninja_effects_share_the_session_maps() {
+        use crate::priest_colors::tests::{small, ROUTED};
+        let temp = tempfile::tempdir().unwrap();
+        let cooked = temp.path().join("CookedPC");
+        let priest = small(temp.path(), &cooked);
+        let (cpm, pm, interface) = small_game(&cooked);
+        let folder = session_folder(&cooked);
+        fs::create_dir_all(&folder).unwrap();
+        let package = GPK_MAGIC.to_le_bytes();
+        fs::write(folder.join("NinjaSkillColors.gpk"), package).unwrap();
+        let mut spec = Spec {
+            package: Checked { file: "NinjaSkillColors.gpk".into(), sha256: sha256(&package) },
+            client: Checked { file: String::new(), sha256: String::new() },
+            screen: None,
+            effects: vec![Effect {
+                logical: "FX.Nin".into(), key: "k_Nin.Nin_dup".into(), name: "k_Nin".into(), offset: 0, size: 4,
+                group: "big_3".into(), old: "k_Nin.Nin_dup,k_Nin,0,4,".into(), interface: false,
+            }],
+        };
+        let read = |name: &str| decode(&fs::read(folder.join(name)).unwrap());
+        let ninja_group = format!("{SESSION_FOLDER}\\NinjaSkillColors?k_Nin.Nin_dup,k_Nin,0,4,|!");
+        let priest_group = format!("{SESSION_FOLDER}\\{ROUTED}");
+
+        interface();
+        let done = apply(&cooked, Some(&spec), Some((&priest, Look::Gold)), SESSION_FOLDER).unwrap();
+        assert!(done.ninja.unwrap().is_ok() && done.priest.unwrap().is_ok());
+        assert!(read("cpm").ends_with(&format!("{ninja_group}{priest_group}")), "{}", read("cpm"));
+        assert!(read("cpm").contains("k_Card.Card_dup,k_Card,0,4,|"), "the anchor stays out");
+        assert_eq!(read("pm"), pm);
+
+        // One that doesn't fit the game leaves the other working.
+        spec.effects[0].old = "k_Nin.Nin_dup,k_Nin,7,4,".into();
+        interface();
+        let done = apply(&cooked, Some(&spec), Some((&priest, Look::Gold)), SESSION_FOLDER).unwrap();
+        assert!(done.ninja.unwrap().is_err() && done.priest.unwrap().is_ok());
+        assert!(read("cpm").ends_with(&priest_group) && !read("cpm").contains("NinjaSkillColors"));
+
+        // Neither: exactly the game's own maps.
+        interface();
+        apply(&cooked, None, None, SESSION_FOLDER).unwrap();
+        assert_eq!((read("cpm"), read("pm")), (cpm, pm));
+    }
+
+    /// The same with the installed game's own maps and the real Ninja colors.
+    #[test]
+    fn priest_and_ninja_effects_share_the_maps_of_the_installed_game() {
+        let Some(game) = crate::test_env::game_cooked_pc() else { return; };
+        let Some((Some(package), spec, _)) = build17(COLORS) else { return; };
+        let Ok((game_cpm, game_pm)) = game_maps(&game) else { return; };
+        let temp = tempfile::tempdir().unwrap();
+        let cooked = temp.path();
+        let folder = session_folder(cooked);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(cooked.join("CompositePackageMapper.dat"), &game_cpm).unwrap();
+        fs::write(cooked.join("PkgMapper.dat"), &game_pm).unwrap();
+        fs::write(folder.join(&spec.package.file), package).unwrap();
+        let (pm, names) = anchored_pm(&decode(&game_pm)).unwrap();
+        let rows: String = names.iter().map(|name| format!("{name},x,0,9,|")).collect();
+        fs::write(folder.join("pm"), encode(&pm)).unwrap();
+        fs::write(folder.join("cpm"), encode(&format!("{SESSION_FOLDER}\\{ANCHOR}?{rows}!{}", decode(&game_cpm)))).unwrap();
+        let priest = PriestColors::load(temp.path()).unwrap();
+        let done = apply(cooked, Some(&spec), Some((&priest, Look::Sakura)), SESSION_FOLDER).unwrap();
+        done.ninja.unwrap().unwrap();
+        done.priest.unwrap().unwrap();
+        let cpm = decode(&fs::read(folder.join("cpm")).unwrap());
+        let group = |name: &str| {
+            let start = cpm.find(&format!("{SESSION_FOLDER}\\{name}?")).unwrap();
+            cpm[start..].split_once('!').unwrap().0.matches('|').count()
+        };
+        assert_eq!((group("NinjaSkillColors"), group("PriestColors")), (spec.effects.len(), priest.effects()));
+        assert_eq!(cpm.matches('|').count(), decode(&game_cpm).matches('|').count(), "every effect is there once");
+        assert_eq!(fs::read(folder.join("pm")).unwrap(), game_pm);
+    }
+
+    #[test]
+    fn priest_colors_install_reroute_and_clean_up_without_ninja() {
+        use crate::priest_colors::tests::{small, ROUTED};
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("profile");
+        let cooked = temp.path().join("TERA/S1Game/CookedPC");
+        let metadata = json!({"arch":"x64","path":temp.path().join("TERA/Binaries").to_string_lossy()});
+        let packages = Packages { priest: Some(small(&root, &cooked)), ..Packages::disabled() };
+        let (cpm, pm, interface) = small_game(&cooked);
+        let (folder, module) = (session_folder(&cooked), root.join("modules").join(crate::priest_colors::ID));
+        let line = |error: bool, text: &str| vec![priest_line(error, text.into())];
+        let missing = "Using the game's own colors: data/S1UI_CardComposeWindow.gpk is missing or damaged";
+        assert_eq!(packages.launch(1, &metadata), line(true, missing));
+        assert!(!folder.exists());
+        assert!(packages.packages_ready(1, &json!({"success":true}), false).is_empty());
+
+        // The real anchor isn't in the source, so the rest runs with it already in place.
+        let anchor = (module.join("data/none"), b"anchor".to_vec());
+        let launch = |client: u64| -> Result<Look> {
+            let look = packages.priest.as_ref().unwrap().install(&cooked)?;
+            packages.sessions.lock().unwrap().installed.insert(client, cooked.clone());
+            install_anchor(&folder, &anchor)?;
+            packages.pending(client, &cooked, |pending| pending.priest = Some(look));
+            Ok(look)
+        };
+        let read = |name: &str| decode(&fs::read(folder.join(name)).unwrap());
+        assert_eq!(launch(1).unwrap(), Look::Gold);
+        interface();
+        assert_eq!(packages.packages_ready(1, &json!({"success":true}), false), line(false, "Celestial Gold is on (2 effects)."));
+        assert!(read("cpm").ends_with(ROUTED));
+        assert_eq!(read("pm"), pm);
+
+        // A second game can't switch the look the first one is using.
+        fs::write(module.join("config.json"), r#"{"sakuraContrast":true}"#).unwrap();
+        assert_eq!(launch(2).unwrap_err().to_string(), "Close every TERA window before changing the look");
+        let before = fs::read(module.join("data/celestial-gold.gpk")).unwrap();
+        packages.disconnected(1);
+        assert!(!folder.exists());
+        assert_eq!(fs::read(module.join("data/celestial-gold.gpk")).unwrap(), before, "only the session folder is removed");
+
+        // Restarted, it uses the new look. When the interface fails, the game keeps its own maps.
+        assert_eq!(launch(3).unwrap(), Look::Sakura);
+        assert_eq!(fs::read(folder.join("PriestColors.gpk")).unwrap(), fs::read(module.join("data/sakura.gpk")).unwrap());
+        interface();
+        let lines = packages.packages_ready(3, &json!({"success":false,"error":"Nope"}), false);
+        assert!(lines.len() == 1 && lines[0].error && lines[0].text.contains("Nope"), "{lines:?}");
+        assert_eq!((read("cpm"), read("pm")), (cpm, pm));
+        packages.stop();
+        assert!(!folder.exists());
     }
 
     #[test]

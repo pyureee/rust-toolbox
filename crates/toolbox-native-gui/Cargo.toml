@@ -46,21 +46,6 @@ path = "src/main.rs"
 required-features = ["memory-profile"]
 
 [[example]]
-name = "phase2-owner-bench"
-path = "examples/phase2-owner-bench.rs"
-required-features = ["memory-profile"]
-
-[[example]]
-name = "phase2-pr-bench"
-path = "examples/phase2-pr-bench.rs"
-required-features = ["memory-profile"]
-
-[[example]]
 name = "phase2-gpui-floor"
 path = "examples/phase2-gpui-floor.rs"
 required-features = ["memory-profile", "ui-verify"]
-
-[[example]]
-name = "memory-cache-bench"
-path = "examples/memory-cache-bench.rs"
-required-features = ["memory-profile"]

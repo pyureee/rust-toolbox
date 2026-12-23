@@ -76,6 +76,7 @@ review and removal on request):
 | `salt-remover` | SaltyMonkey | Unspecified |
 | `party-deaths-notifier` | SaltyMonkey | MIT (file included) |
 | `achievement-tracker` | Memenymous | Unspecified |
+| `priest-colors` | Litok | Unspecified |
 | `tera-game-state` | Caali | Unspecified |
 | `yarm` | Hail | Unspecified |
 | `anywhere`, `auto-loot`, `barsetrum.js`, `card-fusion`, `external-interface`, `itemcachelight`, `library`, `ngsp_100`, `ninja-skill-effects`, `nomoreinventorylag-master`, `ping`, `ping-remover-legacy`, `pinger.js`, `resistance-tracker` | Community / various | Unspecified |

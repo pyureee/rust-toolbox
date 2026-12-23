@@ -130,6 +130,18 @@ pub struct PlayerSummary {
     #[serde(default)]
     pub endurance_ticks: i64,
 }
+/// The skill of each class that lowers the boss's Endurance, with every id the game has for it.
+/// The original meter knows only 28090 and 27160.
+pub fn endurance_debuffs(class: u8) -> &'static [u32] {
+    match class {
+        1 => &[101200, 101210, 101220, 100020502], // Combative Strike
+        2 => &[200300, 200301, 200302, 3012020], // Debilitate
+        7 => &[28090, 3012021], // Triple Nemesis
+        8 => &[27160], // Volley of Curses
+        11 => &[10153140, 10153142, 100020302], // Jackhammer
+        _ => &[],
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Summary {
     pub selection: Selection,

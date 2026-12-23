@@ -203,6 +203,12 @@
                                 "version":  "17.0.0",
                                 "settings":  true
                             },
+    "priest-colors":  {
+                          "name":  "Priest Colors",
+                          "author":  "Litok",
+                          "version":  "0.1.5",
+                          "settings":  true
+                      },
     "no-more-delayed-buffs":  {
                                   "name":  "NoMoreDelayedBuffs",
                                   "author":  "SaltyMonkey",

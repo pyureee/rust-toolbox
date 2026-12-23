@@ -120,29 +120,11 @@ impl Profile {
     }
 }
 
-/// The bare dist executable follows the packaged game profile, rather than
-/// accidentally opening an old synthetic demo. A package-local profile wins.
+/// Where an app started without `--profile` keeps its files: `profile` next to
+/// it, else its own folder or the one above if they hold a profile, else a demo.
 pub fn desktop_profile(parent: &Path) -> Result<PathBuf> {
     if parent.join("profile/profile.json").is_file() {
         return Ok(parent.join("profile"));
-    }
-    let pointer = parent.join("latest-native-test-package.txt");
-    if pointer.try_exists()? {
-        let folder = fs::read_to_string(&pointer)?;
-        let folder = Path::new(folder.trim());
-        let mut parts = folder.components();
-        ensure!(
-            matches!(parts.next(), Some(std::path::Component::Normal(_))) && parts.next().is_none(),
-            "Invalid native package pointer {}",
-            pointer.display()
-        );
-        let profile = parent.join(folder).join("profile");
-        ensure!(
-            profile.join("profile.json").is_file(),
-            "Packaged native profile is missing: {}",
-            profile.display()
-        );
-        return Ok(profile);
     }
     if parent.join("profile.json").is_file() || parent.join("modules").is_dir() {
         return Ok(parent.to_path_buf());
@@ -159,29 +141,23 @@ pub fn desktop_profile(parent: &Path) -> Result<PathBuf> {
 mod desktop_tests {
     use super::*;
     #[test]
-    fn bare_executable_resolves_game_package_before_existing_demo() {
+    fn the_profile_next_to_the_app_wins_over_the_folders_and_the_demo() {
         let temp = tempfile::tempdir().unwrap();
         init_demo(&temp.path().join("demo-profile")).unwrap();
         assert_eq!(
             desktop_profile(temp.path()).unwrap(),
             temp.path().join("demo-profile")
         );
-        init_demo(&temp.path().join("release/profile")).unwrap();
-        fs::write(
-            temp.path().join("latest-native-test-package.txt"),
-            "release\r\n",
+        // An app in a subfolder of an install uses that install.
+        let bin = temp.path().join("bin");
+        fs::create_dir_all(temp.path().join("modules")).unwrap();
+        fs::copy(
+            temp.path().join("demo-profile/profile.json"),
+            temp.path().join("profile.json"),
         )
         .unwrap();
-        assert_eq!(
-            desktop_profile(temp.path()).unwrap(),
-            temp.path().join("release/profile")
-        );
-        fs::write(
-            temp.path().join("latest-native-test-package.txt"),
-            "../elsewhere",
-        )
-        .unwrap();
-        assert!(desktop_profile(temp.path()).is_err());
+        assert_eq!(desktop_profile(&bin).unwrap(), temp.path());
+        assert_eq!(desktop_profile(temp.path()).unwrap(), temp.path());
         init_demo(&temp.path().join("profile")).unwrap();
         assert_eq!(
             desktop_profile(temp.path()).unwrap(),
