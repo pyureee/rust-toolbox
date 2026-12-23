@@ -302,8 +302,17 @@
     }
   },
   {
+    "name": "S_PLAYER_CHANGE_STAMINA",
+    "fields": [
+      "current",
+      "max"
+    ],
+    "cache": true
+  },
+  {
     "name": "S_PLAYER_STAT_UPDATE",
     "fields": [
+      "stamina",
       "attackSpeed",
       "attackSpeedBonus",
       "fireEdge",

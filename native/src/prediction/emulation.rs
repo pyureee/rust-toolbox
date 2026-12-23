@@ -2184,6 +2184,34 @@ impl Emulator {
                 },
             )?;
         }
+        self.host.hook_ro_for_job(
+            dispatch,
+            5,
+            "S_ACTION_STAGE",
+            options(-95., Some(false), None),
+            move |host, _, event, _| {
+                if id(&event["skill"]) / 10000 == 34 && host.me(event, "gameId") {
+                    host.kernel.effects.wind_walk.started(host.now());
+                }
+                Ok(None)
+            },
+        )?;
+        let actor = self.clone();
+        self.host.hook_ro_for_job(
+            dispatch,
+            5,
+            "S_CANNOT_START_SKILL",
+            options(-95., Some(false), None),
+            move |host, dispatch, event, _| {
+                if id(&event["skill"]) / 10000 == 34 && host.kernel.effects.wind_walk.refused(host.now()) {
+                    let action = host.kernel.core.action_snap();
+                    if action.in_action && action.last_stage_skill / 10000 == 34 {
+                        actor.stop_owned(dispatch, Some(action.last_stage_id))?;
+                    }
+                }
+                Ok(None)
+            },
+        )?;
         let actor = self.clone();
         self.host.hook_ro_for_job(
             dispatch,

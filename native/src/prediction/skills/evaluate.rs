@@ -819,7 +819,13 @@ impl Evaluate<'_> {
             return Ok(Some(-17));
         }
         let effects = self.effects.applied_typed(skill)?;
-        if typed.resource_st + effects.stamina > self.player_stamina() {
+        let short = typed.resource_st + effects.stamina - self.player_stamina();
+        let too_short = if self.job() == 5 && skill / 10000 == 34 {
+            self.effects.wind_walk.too_short(short)
+        } else {
+            short > 0.
+        };
+        if too_short {
             return Ok(Some(-14));
         }
         if self.job() == 4 && skill == 360120 {

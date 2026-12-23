@@ -3,7 +3,7 @@
 use super::*;
 use serde_json::Value;
 
-fn setup(job: u32) -> Option<(Rig, Arc<Graph>)> {
+pub(super) fn setup(job: u32) -> Option<(Rig, Arc<Graph>)> {
     let policies = Arc::new(ClassPolicies::default());
     let mut r = Rig::with_policies(job, Some(policies.contracts(false)))?;
     let g = graph(&mut r, policies);

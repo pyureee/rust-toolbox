@@ -351,6 +351,48 @@ impl DerivedEffects {
             .clone()
     }
 }
+/// The archer's Wind Walk needs less stamina than the tables say, and only the server knows how much.
+/// So it is cast until the server says no, and from then on not with that little stamina.
+#[derive(Default)]
+pub struct WindWalk(Mutex<WindWalkState>);
+#[derive(Default)]
+struct WindWalkState {
+    /// How much stamina the cast that waits for the server is short of.
+    asked: Option<f64>,
+    /// The smallest shortage the server said no to.
+    refused: Option<f64>,
+    started: Option<u64>,
+}
+impl WindWalk {
+    /// Whether there is too little stamina for a cast that is `short` of the cost in the tables.
+    pub fn too_short(&self, short: f64) -> bool {
+        let mut state = self.0.lock().unwrap();
+        state.asked = (short > 0.).then_some(short);
+        short > 0. && state.refused.is_some_and(|refused| short >= refused)
+    }
+    pub fn started(&self, now: u64) {
+        let mut state = self.0.lock().unwrap();
+        state.started = Some(now);
+        if let Some(short) = state.asked.take() {
+            if state.refused.is_some_and(|refused| short >= refused) {
+                state.refused = Some(short + 1.);
+            }
+        }
+    }
+    /// The server said no. True if that was for the stamina, not for pressing the key twice.
+    pub fn refused(&self, now: u64) -> bool {
+        let mut state = self.0.lock().unwrap();
+        let Some(short) = state.asked.take() else { return false };
+        if state.started.is_some_and(|started| now.saturating_sub(started) < 1000) {
+            return false;
+        }
+        state.refused = Some(state.refused.map_or(short, |refused| refused.min(short)));
+        true
+    }
+    pub fn forget(&self) {
+        *self.0.lock().unwrap() = WindWalkState::default();
+    }
+}
 pub struct Effects {
     info: Mutex<crate::snapshot_value::SnapshotValue>,
     typed: Mutex<TypedState>,
@@ -358,6 +400,7 @@ pub struct Effects {
     warrior_buff: AtomicBool,
     active_count: AtomicUsize,
     has_disabled_categories: AtomicBool,
+    pub wind_walk: WindWalk,
     categories_map: Mutex<HashMap<u32, bool>>,
     version: AtomicU64,
     passives_shared: OnceLock<Arc<dyn Fn() -> Arc<Value> + Send + Sync>>,
@@ -431,6 +474,7 @@ impl Effects {
             warrior_buff: AtomicBool::new(false),
             active_count: AtomicUsize::new(0),
             has_disabled_categories: AtomicBool::new(false),
+            wind_walk: WindWalk::default(),
             categories_map: Mutex::new(HashMap::new()),
             version: AtomicU64::new(0),
             passives_shared: OnceLock::new(),
@@ -814,6 +858,7 @@ impl Effects {
             *typed = TypedState::default();
         }
         self.identities.lock().unwrap().1.clear();
+        self.wind_walk.forget();
         self.warrior_buff.store(false, Ordering::Release);
         self.active_count.store(0, Ordering::Release);
         self.has_disabled_categories.store(false, Ordering::Release);
