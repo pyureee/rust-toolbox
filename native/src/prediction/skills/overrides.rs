@@ -177,6 +177,21 @@ pub fn apply(tables: &Tables, job: u32, menma: bool) -> Result<()> {
                     Ok(())
                 })?;
             }
+            // Level 15 talents, as their tooltips say: Velocity (Rain of Arrows) and Combo Drive (Radiant Arrow).
+            for (family, talent, name, value) in [
+                (5, "860540-15", "passiveSpeed", 0.25),
+                (3, "860310-15", "chargeSpeed", 0.35),
+            ] {
+                for id in tables.ids().into_iter().filter(|id| id / 10000 == family) {
+                    if !tables.info(id).is_some_and(|skill| skill["appliedEffects"]["talent"][talent][name].is_number()) {
+                        continue;
+                    }
+                    tables.edit(id, |skill| {
+                        skill["appliedEffects"]["talent"][talent][name] = json!(value);
+                        Ok(())
+                    })?;
+                }
+            }
         }
         3 => {
             for id in tables

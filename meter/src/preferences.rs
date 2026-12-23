@@ -9,6 +9,8 @@ pub struct Server {
     pub username: String,
     pub token: String,
     pub enabled: bool,
+    /// Only its name shows on the settings page.
+    pub minimized: bool,
 }
 impl std::fmt::Debug for Server {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -237,6 +239,7 @@ impl Advanced {
                                 .attribute("enabled")
                                 .is_some_and(|text| text.eq_ignore_ascii_case("true"))
                                 || get("enabled").eq_ignore_ascii_case("true"),
+                            minimized: false,
                         });
                     }
                 }

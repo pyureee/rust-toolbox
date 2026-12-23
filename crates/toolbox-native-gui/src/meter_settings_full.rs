@@ -50,6 +50,9 @@ pub struct MeterSettings {
     focus: FocusHandle,
     recording: Option<String>,
     token_shown: Option<usize>,
+    scroll: gpui::ScrollHandle,
+    /// The server that was just added, until its first box has the keyboard.
+    new_server: Option<usize>,
 }
 const PAGES: [(&str, &str); 13] = [
     ("Home", "Svg.Home"),
@@ -147,6 +150,8 @@ impl MeterSettings {
                         color_picker: None,
                         metric_picker: None,
                         metric_picker_at: None,
+                        scroll: Default::default(),
+                        new_server: None,
                         inputs: BTreeMap::new(),
                         status: None,
                         done: None,
@@ -1011,6 +1016,8 @@ impl MeterSettings {
             "close" => crate::meter::MeterWindow::close(cx),
             "server-add" => {
                 self.draft.advanced.servers.push(Default::default());
+                self.new_server = Some(self.draft.advanced.servers.len() - 1);
+                self.scroll.scroll_to_bottom();
                 self.inputs.clear();
                 self.apply_draft(cx);
             }
@@ -1850,6 +1857,7 @@ impl MeterSettings {
         for index in 0..self.draft.advanced.servers.len() {
             let server = self.draft.advanced.servers[index].clone();
             let enabled = server.enabled;
+            let minimized = server.minimized;
             let host = Self::server_host(&server.upload_url);
             let link_url = if host == "Custom server" {
                 String::new()
@@ -1905,8 +1913,7 @@ impl MeterSettings {
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .border_b_1()
-                .border_color(theme::alpha(0xffffff, 0.08))
+                .when(!minimized, |header| header.border_b_1().border_color(theme::alpha(0xffffff, 0.08)))
                 .child(icon("Svg.Servers", 16., 0xff000000 | theme::MUTED))
                 .child(
                     div()
@@ -1942,6 +1949,20 @@ impl MeterSettings {
                             view.set(
                                 &format!("advanced.servers.{index}.enabled"),
                                 serde_json::json!(!enabled),
+                                cx,
+                            )
+                        })),
+                )
+                .child(
+                    theme::icon_button(("server-minimize", index), 1.)
+                        .debug_selector(|| format!("server-minimize:{index}"))
+                        .child(theme::glyph(if minimized { "chevron-down" } else { "chevron-up" }, 16., theme::MUTED))
+                        .tooltip(crate::meter_tooltip::text(if minimized { "Expand" } else { "Minimize" }))
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.token_shown = None;
+                            view.set(
+                                &format!("advanced.servers.{index}.minimized"),
+                                serde_json::json!(!minimized),
                                 cx,
                             )
                         })),
@@ -1985,7 +2006,7 @@ impl MeterSettings {
                     .flex()
                     .flex_col()
                     .child(header)
-                    .child(body),
+                    .when(!minimized, |card| card.child(body)),
             );
         }
         if self.draft.advanced.servers.is_empty() {
@@ -2095,7 +2116,15 @@ impl Render for MeterSettings {
                 page_body = page_body.child(self.render_home(cx))
             }
             3 => page_body = page_body.child(self.render_layout(cx)),
-            7 => page_body = page_body.child(self.render_servers(cx)),
+            7 => {
+                page_body = page_body.child(self.render_servers(cx));
+                let added = self.new_server.take().and_then(|index| {
+                    self.inputs.get(&format!("advanced.servers.{index}.username"))
+                });
+                if let Some(input) = added {
+                    input.read(cx).focus.clone().focus(window, cx);
+                }
+            }
             10 => page_body = page_body.child(self.render_chat_colors(cx)),
             _ => {
                 let items: Vec<(Option<u8>, gpui::AnyElement)> = self
@@ -2323,6 +2352,7 @@ impl Render for MeterSettings {
             });
         let content_area = div()
             .id("settings-content")
+            .track_scroll(&self.scroll)
             .flex_1()
             .min_w_0()
             .h_full()
@@ -2714,6 +2744,30 @@ mod tests {
         assert_eq!(page.used("advanced.servers.0.enabled"), !on);
         page.click("server-add");
         assert_eq!(page.used("advanced.servers").as_array().unwrap().len(), servers + 1);
+        // The new one is in view, with the keyboard in its first box.
+        page.view.simulate_input("me");
+        page.view.run_until_parked();
+        assert_eq!(page.used(&format!("advanced.servers.{servers}.username")), "me");
+        page.view.simulate_resize(size(px(800.), px(600.)));
+        for _ in 0..3 {
+            page.click("server-minimize:0");
+            page.click("server-minimize:0");
+            page.window.update(&mut page.view.cx, |view, _, cx| view.action("server-add", cx)).unwrap();
+            page.view.run_until_parked();
+            let last = page.used("advanced.servers").as_array().unwrap().len() - 1;
+            let (top, bottom) = (page.at(&format!("server-minimize:{last}")), page.at(&format!("remove-server:{last}")));
+            assert!(top.top() > px(40.) && bottom.bottom() < px(600.), "{top:?} {bottom:?}");
+            page.click(&format!("remove-server:{last}"));
+            page.window.update(&mut page.view.cx, |view, _, _| view.scroll.set_offset(Default::default())).unwrap();
+        }
+        page.view.simulate_resize(size(px(800.), px(1500.)));
+        // Minimizing one hides its boxes and moves the next one up. It is remembered.
+        let below = page.at(&format!("server-minimize:{servers}")).top();
+        page.click("server-minimize:0");
+        assert_eq!(page.used("advanced.servers.0.minimized"), true);
+        assert!(page.at(&format!("server-minimize:{servers}")).top() < below - px(200.));
+        page.click("server-minimize:0");
+        assert_eq!(page.at(&format!("server-minimize:{servers}")).top(), below);
         page.click(&format!("remove-server:{servers}"));
         assert_eq!(page.used("advanced.servers").as_array().unwrap().len(), servers);
         page.go(12);
