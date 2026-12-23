@@ -582,7 +582,8 @@ fn linked_cooldown_rollback_keeps_fresh_server_confirmation() {
         .map(|(_, p)| id(&p["skill"]))
         .collect();
     assert_eq!(local, server, "linked server cooldown wiped; resets {reset:?}");
-    assert_eq!(reset, vec![360100]);
+    assert!(reset.is_empty(), "the game never saw the predicted cooldown: {reset:?}");
+    assert!(!r.host.kernel.core.is_on_cooldown_base(360100));
     g.close(&mut r.dispatch).unwrap();
 }
 
@@ -1675,6 +1676,17 @@ fn gunner_asura_chains_redirect_backtrack_arrow_and_mana_missile_charge_end() {
     g.close(&mut r.dispatch).unwrap();
 }
 
+/// What the skills are on cooldown for here, in the order of `expected`.
+fn predicted_cooldowns(r: &Rig, expected: &[(u32, i64)]) -> Vec<(u32, i64)> {
+    expected
+        .iter()
+        .filter_map(|&(skill, _)| {
+            let entry = r.host.kernel.core.cooldown_data(skill, false)?;
+            let cooldown = entry.lock().unwrap()["cooldown"].as_f64()?;
+            Some((skill, cooldown as i64))
+        })
+        .collect()
+}
 #[test]
 fn gunner_abnormalities_passivity_gating_level_conflict_and_cooldown_cdr_and_type261() {
     let Some((mut r, g)) = gunner() else { return; };
@@ -1820,19 +1832,19 @@ fn gunner_abnormalities_passivity_gating_level_conflict_and_cooldown_cdr_and_typ
             .any(|(n, p)| n == "S_SKILL_CATEGORY" && id(&p["category"]) == 91041 && p["enabled"] == true),
         "Gunner must re-enable S_SKILL_CATEGORY on type 210 end: {end_pkts:?}"
     );
-    let cd_skills: Vec<(u32, i64)> = end_pkts
-        .iter()
-        .filter(|(n, _)| n == "S_START_COOLTIME_SKILL")
-        .map(|(_, p)| (id(&p["skill"]), p["cooldown"].as_i64().unwrap()))
-        .collect();
-    assert_eq!(
-        cd_skills,
-        vec![
+    assert!(
+        !end_pkts.iter().any(|(n, _)| n == "S_START_COOLTIME_SKILL"),
+        "the game only shows cooldowns from the server: {end_pkts:?}"
+    );
+    let expected: Vec<(u32, i64)> = vec![
             (410101, 57600),
             (410100, 57600),
             (410102, 57600),
             (410130, 57600),
-        ],
+    ];
+    assert_eq!(
+        predicted_cooldowns(&r, &expected),
+        expected,
         "Gunner type 261 cooldown must apply passiveCooldownRate * abnormCooldownRate and level-based applyCooldown"
     );
 
@@ -2018,21 +2030,21 @@ fn gunner_pb_type261_string_category_fires_on_local_and_server_expiry_not_early_
     r.dispatch.emitted_packets.clear();
     settle(&mut r, 2320); // 10152001 expires naturally after 2000ms
     let emitted = take(&mut r);
-    let cd_skills: Vec<(u32, i64)> = emitted
-        .iter()
-        .filter(|(n, _)| n == "S_START_COOLTIME_SKILL")
-        .map(|(_, p)| (id(&p["skill"]), p["cooldown"].as_i64().unwrap()))
-        .collect();
-    assert_eq!(
-        cd_skills,
-        vec![
+    assert!(
+        !emitted.iter().any(|(n, _)| n == "S_START_COOLTIME_SKILL"),
+        "the game only shows cooldowns from the server: {emitted:?}"
+    );
+    let expected: Vec<(u32, i64)> = vec![
             (40800, 15000),
             (40801, 15000),
             (40802, 15000),
             (40803, 15000),
             (40830, 15000),
             (40804, 15000),
-        ],
+    ];
+    assert_eq!(
+        predicted_cooldowns(&r, &expected),
+        expected,
         "string value \"91004\" on 10152001 must trigger PB cooldown on natural expiry"
     );
     // Subsequent PB cast must be rejected while cooldown is active.
@@ -2122,9 +2134,11 @@ fn gunner_pb_type261_string_category_fires_on_local_and_server_expiry_not_early_
     settle(&mut r, 3200 + 1945);
     let srv_exp = take(&mut r);
     assert!(
-        srv_exp
-            .iter()
-            .any(|(n, p)| n == "S_START_COOLTIME_SKILL" && id(&p["skill"]) == 40800),
+        !srv_exp.iter().any(|(n, _)| n == "S_START_COOLTIME_SKILL"),
+        "the game only shows cooldowns from the server: {srv_exp:?}"
+    );
+    assert!(
+        r.host.kernel.core.is_on_cooldown(40800, None).unwrap(),
         "server-started 10152001 expiring after ping+jitter-adjusted duration must trigger PB cooldown: {srv_exp:?}"
     );
 
@@ -2147,9 +2161,12 @@ fn gunner_pb_type261_string_category_fires_on_local_and_server_expiry_not_early_
         json!({"skill": 40800, "cooldown": 15000}),
         false,
     );
+    let before = r.host.kernel.core.cooldown_data(40800, false).unwrap().lock().unwrap()["time"].clone();
     r.dispatch.emitted_packets.clear();
     settle(&mut r, 6000 + 1945);
     let already_cd = take(&mut r);
+    let kept = r.host.kernel.core.cooldown_data(40800, false).unwrap().lock().unwrap()["time"].clone();
+    assert_eq!(kept, before, "type 261 must not replace the server cooldown");
     assert!(
         !already_cd.iter().any(|(n, _)| n == "S_START_COOLTIME_SKILL"),
         "type 261 must skip when linked 40800 is already on cooldown: {already_cd:?}"
