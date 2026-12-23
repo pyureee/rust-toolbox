@@ -1,5 +1,10 @@
 use super::*;
 
+pub(super) const CHOICE: &str = "multi_nostrum";
+pub(super) const CHOICE_TITLE: &str = "Which Multi-Nostrum";
+/// (saved value, name)
+const CHOICES: [(&str, &str); 2] = [("power", "Power"), ("crit", "Crit Factor")];
+
 pub(super) const SWITCHES: &[cards::Switch] = &[
     (
         "dungeon_only",
@@ -25,7 +30,37 @@ pub(super) const SWITCHES: &[cards::Switch] = &[
 
 impl SettingsWindow {
     pub(super) fn nostrum_section(&self, on: bool, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        // The mod uses Crit Factor for anything but "power".
+        let saved = if self.data[CHOICE] == "power" { "power" } else { "crit" };
+        let mut buttons = div().flex().flex_shrink_0().gap(px(7.));
+        for (value, name) in CHOICES {
+            buttons = buttons.child(self.push_button(
+                format!("{CHOICE}.{value}"),
+                name.into(),
+                saved == value,
+                false,
+                move |view, cx| {
+                    view.persist(CHOICE, Value::String(value.into()), cx);
+                },
+                cx,
+            ));
+        }
         let mut cards = vec![
+            self.pot_card(false)
+                .py(px(12.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_4()
+                        .child(self.pot_text(
+                            CHOICE_TITLE,
+                            "Used the next time your nostrum is taken. If you don't have the one you chose, the other one is taken.",
+                        ))
+                        .child(buttons),
+                )
+                .children(self.pot_note(CHOICE, cx))
+                .into_any_element(),
             self.switch_card(self.pot_card(false).py(px(12.)), SWITCHES, cx),
             self.dial_card(
                 &camera::NOSTRUM_EVERY,
@@ -70,6 +105,10 @@ mod tests {
         let mut page = page_test::Page::open("true-everful-nostrum", 1400.)?;
         let start = page.saved();
         page.click_switches(SWITCHES);
+        assert_eq!(start[CHOICE], "crit");
+        page.click_saves("multi_nostrum.power", CHOICE, json!("power"));
+        page.click_saves("multi_nostrum.crit", CHOICE, json!("crit"));
+        page.click_saves_nothing("multi_nostrum.crit");
         let every = camera::NOSTRUM_EVERY.key;
         page.click_saves("camera.interval.1", every, json!(1500));
         page.click_saves("camera.interval.0", every, json!(1000));
@@ -87,7 +126,7 @@ mod tests {
         assert_eq!(page.error(), None);
         // The page covers every setting that does something. The mod's own On switch is in
         // My Mods, and "hide_duration" is only kept: the original never used it either.
-        let missing = page.missing(|key| key == every || SWITCHES.iter().any(|(name, ..)| *name == key));
+        let missing = page.missing(|key| key == every || key == CHOICE || SWITCHES.iter().any(|(name, ..)| *name == key));
         assert_eq!(missing, ["enabled", "hide_duration"]);
         assert_eq!(page.saved()["hide_duration"], start["hide_duration"]);
         page.close()

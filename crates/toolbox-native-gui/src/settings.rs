@@ -100,6 +100,7 @@ fn field_label(module: &str, key: &str) -> String {
         "auto-pot" => auto_pot::saved_label(key),
         "camera-control" => camera::saved_label(key),
         "translate-chat" => translate::saved_label(key),
+        "true-everful-nostrum" if key == nostrum::CHOICE => Some(nostrum::CHOICE_TITLE),
         _ => switch.map(|(_, title, _)| *title),
     }
     .or_else(|| camera::dial(module, key).map(|dial| dial.label))

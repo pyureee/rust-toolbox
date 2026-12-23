@@ -2,6 +2,8 @@
 
 Takes nostrum for you before its buff runs out. It uses the nostrum or noctenium that comes with Elite status or TERA Club, on your premium item bar. Items in your bag are not used.
 
+If you have both Multi-Nostrums on your bar, the settings page lets you choose Power or Crit Factor. If the one you chose is not there, it takes the other one.
+
 It takes nostrum again when a minute or less is left. It waits while you are dead, on a mount, in a loading screen or while a trade or similar window is open. It is never used in battlegrounds. A Phoenix buff is always kept.
 
 Change its settings in My Mods -> True Everful Nostrum -> Settings.

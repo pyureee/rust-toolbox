@@ -363,6 +363,9 @@ impl Settings {
                                             saved["data"][key] = json!(false);
                                         }
                                     }
+                                    if saved["data"].get("multi_nostrum").is_none() {
+                                        saved["data"]["multi_nostrum"] = defaults["multi_nostrum"].clone();
+                                    }
                                 }
                                 "tera-guide" => {
                                     saved["data"] = crate::guide::migrate_settings(
@@ -433,7 +436,7 @@ impl Settings {
                         } else if id == "resistance-tracker" {
                             saved["data"] =
                                 crate::resistance_tracker::migrate_settings(saved["data"].take());
-                        } else if matches!(id, "auto-boss-cards" | "achievement-tracker") {
+                        } else if matches!(id, "auto-boss-cards" | "achievement-tracker" | "true-everful-nostrum") {
                             if let (Some(data), Some(defaults)) =
                                 (saved["data"].as_object_mut(), defaults.as_object())
                             {

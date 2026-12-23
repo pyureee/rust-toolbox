@@ -28,12 +28,15 @@ const ID: &str = "true-everful-nostrum";
 const NOSTRUM: &[i64] = &[
     152898, 184659, 201005, 201022, 855604, 201006, 201007, 201008,
 ];
+/// Multi-Nostrum on Asura. The page picks which one is used.
+const MULTI_POWER: i64 = 89067;
+const MULTI_CRIT: i64 = 207546;
 /// JP.
 const NOCTENIUM: &[i64] = &[100451];
 const NOSTRUM_BUFFS: &[u32] = &[
     4020, 4021, 4024, 4025, // Prime Battle Solution, (Guide)
-    4030, 4031, 4040, // Everful Nostrum
-    4041, 4042, 4043, // Multi-Nostrum
+    4030, 4031, 4032, 4033, 4040, // Everful Nostrum
+    4041, 4042, 4043, 4044, 4045, // Multi-Nostrum
     6090, 6091, 6092, // Blessing of Wisdom
 ];
 const NOCTENIUM_BUFFS: &[u32] = &[5010009];
@@ -46,6 +49,8 @@ const REFRESH_BELOW_MS: u128 = 60_000;
 pub(crate) fn defaults() -> Value {
     json!({
         "enabled": true,
+        // "power" or "crit". Not in the original.
+        "multi_nostrum": "crit",
         // Saved and shown by the original, but nothing in it ever reads this.
         "hide_duration": true,
         "hide_message": true,
@@ -54,6 +59,10 @@ pub(crate) fn defaults() -> Value {
         "civil_unrest": false,
         "interval": 1000,
     })
+}
+
+fn our_items() -> impl Iterator<Item = i64> {
+    [NOSTRUM, &[MULTI_POWER, MULTI_CRIT], NOCTENIUM].into_iter().flatten().copied()
 }
 
 /// Where one of our items is on the premium item bar.
@@ -79,6 +88,11 @@ impl State {
             .rev()
             .filter(|slot| items.contains(&slot.id))
             .find_map(|slot| Some((*slot, *self.items.get(&slot.id)?)))
+    }
+    /// The chosen Multi-Nostrum, or whichever nostrum there is without it.
+    fn nostrum(&self, power: bool) -> Option<(Slot, Option<f64>)> {
+        let (chosen, other) = if power { (MULTI_POWER, MULTI_CRIT) } else { (MULTI_CRIT, MULTI_POWER) };
+        [&[chosen][..], &[other], NOSTRUM].into_iter().find_map(|items| self.slot(items))
     }
 }
 struct Nostrum {
@@ -153,7 +167,7 @@ impl Nostrum {
                 else {
                     continue;
                 };
-                if entry["type"] == 1 && (NOSTRUM.contains(&id) || NOCTENIUM.contains(&id)) {
+                if entry["type"] == 1 && our_items().any(|item| item == id) {
                     state.slots.retain(|slot| slot.id != id);
                     state.slots.push(Slot { set, slot, id });
                 }
@@ -162,8 +176,9 @@ impl Nostrum {
     }
     fn use_items(&self, dispatch: &mut Dispatch) -> Result<()> {
         let (nostrum, noctenium) = {
+            let power = self.settings.data_shared()["multi_nostrum"] == "power";
             let state = self.state.lock().unwrap();
-            (state.slot(NOSTRUM), state.slot(NOCTENIUM))
+            (state.nostrum(power), state.slot(NOCTENIUM))
         };
         if nostrum.is_none() && noctenium.is_none() {
             return Ok(());
@@ -245,7 +260,7 @@ pub(crate) fn install(
     model.initialize(dispatch, "me.abnormalities")?;
     model.initialize(dispatch, "contract")?;
     let settings = services.settings.get(ID)?;
-    let items = [NOSTRUM, NOCTENIUM].concat();
+    let items: Vec<_> = our_items().collect();
     let lookup = services.client.as_ref().and_then(|client| {
         let request = Request {
             query: "/ItemData/Item@id=?/".into(),
@@ -400,10 +415,17 @@ mod tests {
     fn saved_settings_of_every_version_are_kept_like_in_the_original() {
         assert_eq!(load(None), defaults());
         let mine = json!({
-            "enabled":false,"hide_duration":false,"hide_message":false,"keep_resurrection_invincibility":true,
+            "enabled":false,"multi_nostrum":"power","hide_duration":false,"hide_message":false,"keep_resurrection_invincibility":true,
             "dungeon_only":true,"civil_unrest":true,"interval":750
         });
         assert_eq!(load(Some(json!({"version":3,"data":mine}))), mine);
+        // Files from before the choice get the usual one, whatever their version.
+        for version in 1..=3 {
+            let mut old = mine.clone();
+            old.as_object_mut().unwrap().remove("multi_nostrum");
+            let loaded = load(Some(json!({"version":version,"data":old})));
+            assert_eq!((&loaded["multi_nostrum"], &loaded["interval"]), (&json!("crit"), &json!(750)), "{version}");
+        }
         // Newer switches start off, whatever an older file says about them.
         let mut second = mine.clone();
         second["civil_unrest"] = json!(false);

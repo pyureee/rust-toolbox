@@ -358,7 +358,7 @@ fn session_input_settings(
                     }
                 } else if payload["query"] == "/ItemData/Item@id=?/" {
                     if let Some(broker) = weak.lock().unwrap().as_ref().and_then(std::sync::Weak::upgrade) {
-                        broker.receive(client,json!({"id":payload["id"],"success":true,"data":[{"attributes":{"id":152898,"requiredLevel":20}},{"attributes":{"id":184659}},{"attributes":{"id":100451,"requiredLevel":20}}]}))?;
+                        broker.receive(client,json!({"id":payload["id"],"success":true,"data":[{"attributes":{"id":152898,"requiredLevel":20}},{"attributes":{"id":184659}},{"attributes":{"id":100451,"requiredLevel":20}},{"attributes":{"id":89067,"requiredLevel":1}},{"attributes":{"id":207546,"requiredLevel":1}}]}))?;
                     }
                 } else {
                     sent.lock().unwrap().push(payload);
@@ -2150,7 +2150,7 @@ fn nostrum_and_noctenium_are_used_when_a_minute_or_less_is_left() {
     assert_eq!(game.wait(950), NOTHING, "It waits a second after entering the game");
     assert_eq!(game.wait(50), [EU_SLOT]);
     assert_eq!(game.wait(3_000), [EU_SLOT; 3], "It tries again until the buff is there");
-    for buff in [4020, 4021, 4024, 4025, 4030, 4031, 4040, 4041, 4042, 4043, 6090, 6091, 6092] {
+    for buff in [4020, 4021, 4024, 4025, 4030, 4031, 4032, 4033, 4040, 4041, 4042, 4043, 4044, 4045, 6090, 6091, 6092] {
         game.buff(buff, 63_000);
         assert_eq!(game.wait(2_000), NOTHING, "{buff}");
         assert_eq!(game.wait(1_000), [EU_SLOT], "{buff}: exactly a minute is left");
@@ -2190,7 +2190,7 @@ fn nostrum_follows_the_premium_bar_and_the_required_level() {
     game.bar(&[[3, 3, 1, EU_NOSTRUM]]);
     assert_eq!(game.wait(1_000), [[3, 3, 1, EU_NOSTRUM], [533, 4, 1, NOCTENIUM]]);
     // A list without them does not take them away, and neither do these.
-    game.bar(&[[4, 4, 1, 89067], [5, 5, 3, NA_NOSTRUM], [6, 6, 1, 201005]]);
+    game.bar(&[[4, 4, 1, 6552], [5, 5, 3, NA_NOSTRUM], [6, 6, 1, 201005]]);
     assert_eq!(game.wait(1_000), [[3, 3, 1, EU_NOSTRUM], [533, 4, 1, NOCTENIUM]]);
     // Another character starts with an empty bar.
     game.packet("S_RETURN_TO_LOBBY", 1, json!({}));
@@ -2202,11 +2202,47 @@ fn nostrum_follows_the_premium_bar_and_the_required_level() {
 }
 
 #[test]
+fn nostrum_uses_the_chosen_multi_nostrum() {
+    let Some(mut game) = NostrumGame::open() else { return; };
+    let power = [533, 7, 1, 89067];
+    let crit = [533, 8, 1, 207546];
+    let choose = |game: &NostrumGame, value: &str| game.set("multi_nostrum", json!(value));
+    // The order on the bar does not matter, and Multi-Nostrum goes before the others.
+    for bar in [[power, crit, EU_SLOT], [EU_SLOT, crit, power]] {
+        game.bar(&bar);
+        for (value, expected) in [("power", power), ("crit", crit), ("power", power)] {
+            choose(&game, value);
+            game.session.tick().unwrap();
+            assert_eq!(game.wait(1_000), [expected], "{value}");
+        }
+    }
+    // A new choice waits for the buff that is there.
+    game.buff(4042, 62_000);
+    choose(&game, "crit");
+    game.session.tick().unwrap();
+    assert_eq!(game.wait(1_000), NOTHING);
+    assert_eq!(game.wait(1_000), [crit]);
+    for (code, item) in [(123, 89067), (125, 89067), (123, 207546), (125, 207546)] {
+        assert!(!game.shows(&format!("@{code}\u{b}ItemName\u{b}@item:{item}")));
+    }
+    // Without the chosen one, the other is used, whatever is saved.
+    for only in [power, crit] {
+        game.packet("S_PREMIUM_SLOT_OFF", 1, json!({}));
+        game.bar(&[only]);
+        for value in ["power", "crit", "something else"] {
+            choose(&game, value);
+            game.session.tick().unwrap();
+            assert_eq!(game.wait(1_000), [only], "{value}");
+        }
+    }
+}
+
+#[test]
 fn nostrum_does_nothing_for_players_without_one_on_the_premium_bar() {
     let Some(mut game) = NostrumGame::start() else { return; };
     let used = |item: i64| format!("@123\u{b}ItemName\u{b}@item:{item}");
     game.login(65);
-    for bar in [&[][..], &[[533, 7, 1, 89067], [533, 1, 3, EU_NOSTRUM], [533, 2, 1, 201005]]] {
+    for bar in [&[][..], &[[533, 7, 1, 6553], [533, 1, 3, EU_NOSTRUM], [533, 2, 1, 201005]]] {
         if !bar.is_empty() {
             game.bar(bar);
         }
@@ -2219,7 +2255,7 @@ fn nostrum_does_nothing_for_players_without_one_on_the_premium_bar() {
             game.alive(false);
             game.alive(true);
             assert_eq!(game.wait(5_000), NOTHING, "Zone {zone}");
-            for message in [used(89067), used(6552), "@124".into(), "@1".into(), "Hello".into()] {
+            for message in [used(6553), used(6552), "@124".into(), "@1".into(), "Hello".into()] {
                 assert!(game.shows(&message), "{message:?}");
             }
         }
@@ -2340,7 +2376,7 @@ fn nostrum_page_changes_and_chat_commands_reach_the_running_game() {
     assert_eq!(game.saved()["version"].as_f64(), Some(3.));
     assert_eq!(
         game.saved()["data"],
-        json!({"enabled":true,"hide_duration":true,"hide_message":true,
+        json!({"enabled":true,"multi_nostrum":"crit","hide_duration":true,"hide_message":true,
             "keep_resurrection_invincibility":false,"dungeon_only":false,"civil_unrest":false,"interval":1000})
     );
     // Anything else opens the settings page, and changes nothing.

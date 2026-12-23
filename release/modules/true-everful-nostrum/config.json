@@ -2,6 +2,7 @@
   "version": 3,
   "data": {
     "enabled": true,
+    "multi_nostrum": "crit",
     "hide_duration": true,
     "hide_message": true,
     "keep_resurrection_invincibility": false,
