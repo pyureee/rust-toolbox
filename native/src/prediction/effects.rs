@@ -631,6 +631,61 @@ impl Effects {
     pub fn invalidate_cache(&self) {
         self.version.fetch_add(1, Ordering::AcqRel);
     }
+    /// The buffs on this character that change cooldowns, and how much of the cooldown of a skill in
+    /// `categories` they leave. `server` asks for what the server has told so far, without predictions.
+    pub fn cooldown_buffs(&self, categories: &[u32], server: bool) -> (Vec<u32>, f64) {
+        let active: Vec<(u32, f64)> = {
+            let typed = self.typed.lock().unwrap();
+            let map = if server { &typed.server_abnormality } else { &typed.abnormality };
+            map.iter().map(|(&id, entry)| (id, if entry.stacks >= 1. { entry.stacks } else { 1. })).collect()
+        };
+        let (mut ids, mut left) = (Vec::new(), 1.);
+        for (id, stacks) in active {
+            let Some(data) = (self.view.abnormal_data)(id) else {
+                continue;
+            };
+            let applies = data["bySkillCategory"].as_array().is_none_or(|by| {
+                by.is_empty() || by.iter().any(|by| numeric(by, 0.) || categories.iter().any(|&category| numeric(by, f64::from(category))))
+            });
+            for effect in data["AbnormalityEffect"].as_array().into_iter().flatten() {
+                let kind = number(effect.get("type"));
+                if ![208., 318.].contains(&kind) {
+                    continue;
+                }
+                if ids.last() != Some(&id) {
+                    ids.push(id);
+                }
+                let value = number(effect.get("value"));
+                if applies && kind == 208. && value.is_finite() {
+                    left -= (1. - value) * stacks;
+                }
+            }
+        }
+        (ids, left.max(0.1))
+    }
+    /// Changes with everything else that cooldowns depend on: gear, crystals, glyphs, talents and polishing.
+    pub fn gear_key(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        fn hash(value: impl Hash) -> u64 {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            value.hash(&mut hasher);
+            hasher.finish()
+        }
+        let player = self.library.player_shared();
+        let inven = ["equipment", "crystals", "effects"].map(|key| player["inven"][key].to_string());
+        let typed = self.typed.lock().unwrap();
+        // Added up, because the order of the entries says nothing.
+        let mut key = hash(inven);
+        for (nth, map) in [&typed.glyphs, &typed.armor_rolls, &typed.polishing].into_iter().enumerate() {
+            for (id, _) in map.iter().filter(|(_, on)| **on) {
+                key = key.wrapping_add(hash((nth, id)));
+            }
+        }
+        for (id, level) in &typed.talents {
+            key = key.wrapping_add(hash((9, id, level.map(f64::to_bits))));
+        }
+        key
+    }
     pub fn sync_gunner_gear_passivities(&self) {
         if self.library.job() != 9 {
             return;

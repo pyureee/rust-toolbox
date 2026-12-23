@@ -962,12 +962,72 @@ pub(super) fn install_easy_ohs(
     )
 }
 
+/// The cooldowns the server gave in this fight. The skill tables only have the ones without gear,
+/// glyphs and buffs, so the first use waits for the server and the next ones show its number at once.
+#[derive(Default)]
+struct Fight {
+    gear: u64,
+    /// When each skill was used, until the server answers.
+    used: BTreeMap<u32, f64>,
+    /// By skill and the buffs that change its cooldown.
+    known: BTreeMap<(u32, Vec<u32>), Known>,
+    /// The server answers for the used skill first and then for every other version of it.
+    answer: Option<Answer>,
+}
+struct Known {
+    /// Without the buffs, so that one more stack of a buff does not make it unknown.
+    full: f64,
+    /// The server gave something else last time, so wait until it says the same twice.
+    changed: bool,
+    skills: Vec<u32>,
+}
+struct Answer {
+    key: (u32, Vec<u32>),
+    cooldown: f64,
+    time: f64,
+}
+impl Fight {
+    /// Different gear means different cooldowns.
+    fn wear(&mut self, gear: u64) {
+        if self.gear != gear {
+            self.gear = gear;
+            self.known.clear();
+        }
+    }
+    fn learn(&mut self, skill: u32, (buffs, left): (Vec<u32>, f64), cooldown: f64, now: f64) {
+        let full = cooldown / left;
+        let key = (skill, buffs);
+        let changed = self.known.get(&key).is_some_and(|known| (known.full - full).abs() > full * 0.02);
+        self.known.insert(key.clone(), Known { full, changed, skills: vec![skill] });
+        self.answer = Some(Answer { key, cooldown, time: now });
+    }
+    fn learn_version(&mut self, skill: u32, cooldown: f64, now: f64) {
+        let Some(answer) = self.answer.as_ref().filter(|answer| {
+            answer.key.0 / 10000 == skill / 10000 && answer.cooldown == cooldown && now - answer.time <= 20.
+        }) else {
+            return;
+        };
+        if let Some(known) = self.known.get_mut(&answer.key).filter(|known| !known.skills.contains(&skill)) {
+            known.skills.push(skill);
+        }
+    }
+    /// What the server will most likely give and for which skills, or nothing if that was not seen yet.
+    fn expect(&self, skill: u32, (buffs, left): (Vec<u32>, f64)) -> Option<(f64, Vec<u32>)> {
+        let known = self.known.get(&(skill, buffs)).filter(|known| !known.changed)?;
+        Some(((known.full * left).round(), known.skills.clone()))
+    }
+}
+/// How much later or earlier than shown the server may say a cooldown ends before the icon is corrected.
+const SAME_COOLDOWN: std::ops::RangeInclusive<f64> = -50.0..=100.0;
+
 struct PredictedCooldown {
     skill: u32,
     owner: Option<std::sync::Weak<Mutex<super::state::CachedValue>>>,
 }
 struct PendingReset {
     linked: Vec<PredictedCooldown>,
+    /// The ones the game shows, and when they end.
+    shown: Vec<(u32, f64)>,
     source: u32,
     timestamp: f64,
     timer: Option<u64>,
@@ -978,27 +1038,40 @@ struct Cooldowns {
     gunner_timers: BTreeMap<u32, u64>,
     next: u64,
     pending: BTreeMap<u64, PendingReset>,
-    /// A predicted cooldown is being sent now.
+    /// A predicted cooldown is being sent now that the game must not show.
     predicting: bool,
+    fight: Fight,
+    /// Remembered cooldowns that the game already shows, and when they end.
+    shown: BTreeMap<u32, f64>,
 }
 pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
     let state = Arc::new(Mutex::new(Cooldowns::default()));
     for name in ["S_DECREASE_COOLTIME_SKILL", "S_START_COOLTIME_SKILL"] {
+        let state = state.clone();
         host.hook_cow(
             dispatch,
             name,
             options(-5., Some(false), Some(false)),
-            |host, _, event, _| {
-                if !host.enabled(Some(skill(event)))? {
+            move |host, _, event, _| {
+                let skill = skill(event);
+                let cooldown = n(&event["cooldown"]);
+                if name == "S_START_COOLTIME_SKILL" && cooldown > 0. {
+                    let now = host.now() as f64;
+                    let used = state.lock().unwrap().fight.used.remove(&skill);
+                    if used.is_some_and(|used| now - used < 10_000.) {
+                        let buffs = cooldown_buffs(host, skill, true);
+                        let gear = host.kernel.effects.gear_key();
+                        let fight = &mut state.lock().unwrap().fight;
+                        fight.wear(gear);
+                        fight.learn(skill, buffs, cooldown, now);
+                    } else {
+                        state.lock().unwrap().fight.learn_version(skill, cooldown, now);
+                    }
+                }
+                if !host.enabled(Some(skill))? {
                     return Ok(None);
                 }
-                let (ping, jitter) = host.kernel.ping.values();
-                let offset = if host.kernel.library.job() == 9 {
-                    15.
-                } else {
-                    5.
-                };
-                let adjust = (ping - jitter - offset).max(0.);
+                let adjust = cooldown_adjust(host);
                 let mutable = Arc::make_mut(event);
                 for key in ["cooldown", "nextStackCooldown"] {
                     mutable[key] = json!((n(&mutable[key]) - adjust).max(0.));
@@ -1007,8 +1080,9 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
             },
         )?;
     }
-    // The game starts the icon over for every cooldown it is told. So it only gets the ones from the
-    // server, and the predicted ones are just for everyone here who follows cooldowns.
+    // The game starts the icon over for every cooldown it is told, so it is told once: at once if the
+    // number is known from earlier in this fight, and by the server if not. Everyone here who follows
+    // cooldowns still gets all of them.
     for name in ["S_START_COOLTIME_SKILL", "S_DECREASE_COOLTIME_SKILL"] {
         let predicting = state.clone();
         host.hook_ro(
@@ -1017,7 +1091,68 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
             options(1000., Some(true), Some(false)),
             move |_, _, _, _| Ok(predicting.lock().unwrap().predicting.then_some(false)),
         )?;
+        let shown = state.clone();
+        host.hook_ro(
+            dispatch,
+            name,
+            options(1000., Some(false), Some(false)),
+            move |host, _, event, _| {
+                let skill = skill(event);
+                let Some(end) = shown.lock().unwrap().shown.get(&skill).copied() else {
+                    return Ok(None);
+                };
+                // Nothing was taken off a version of the skill that is not in the list of skills.
+                let extra = if host.enabled(Some(skill))? { 0. } else { cooldown_adjust(host) };
+                let later = host.now() as f64 + n(&event["cooldown"]) - extra - end;
+                if name == "S_START_COOLTIME_SKILL" && SAME_COOLDOWN.contains(&later) {
+                    return Ok(Some(false));
+                }
+                shown.lock().unwrap().shown.remove(&skill);
+                Ok(None)
+            },
+        )?;
     }
+    // Until the server answers, the game does not know about a cooldown that it was not told. It would
+    // send a second press, and that could start the next version of the skill (Impact Bomb twice).
+    for name in [
+        "C_START_SKILL",
+        "C_START_TARGETED_SKILL",
+        "C_START_COMBO_INSTANT_SKILL",
+        "C_START_INSTANCE_SKILL",
+        "C_START_INSTANCE_SKILL_EX",
+        "C_PRESS_SKILL",
+        "C_NOTIMELINE_SKILL",
+    ] {
+        host.hook_ro(
+            dispatch,
+            name,
+            options(-110., Some(false), Some(false)),
+            |host, dispatch, event, _| {
+                let skill = skill(event);
+                if event["press"] == false
+                    || event["continue"] == true
+                    || !awaits_server_cooldown(host, skill)
+                    || !host.enabled(Some(skill))?
+                {
+                    return Ok(None);
+                }
+                host.send(dispatch, "S_CANNOT_START_SKILL", json!({"skill": event["skill"]}))?;
+                Ok(Some(false))
+            },
+        )?;
+    }
+    let fight = state.clone();
+    host.hook_ro(
+        dispatch,
+        "S_USER_STATUS",
+        options(0., Some(false), None),
+        move |host, _, event, _| {
+            if host.me(event, "gameId") && event["status"] != 1 {
+                fight.lock().unwrap().fight = Fight::default();
+            }
+            Ok(None)
+        },
+    )?;
     let crest_state = state.clone();
     host.hook_ro(
         dispatch,
@@ -1101,6 +1236,7 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
                 if typed.cooldown_cooltime.is_none() {
                     return Ok(None);
                 }
+                shared.lock().unwrap().fight.used.insert(skill, host.now() as f64);
                 let applied = host.kernel.effects.applied_typed(skill)?;
                 let action = host.kernel.core.action_snap();
                 let delay = typed.cooldown_delay / action.speed_real;
@@ -1153,6 +1289,7 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
             let Some(cooltime) = typed.cooldown_cooltime else {
                 return Ok(None);
             };
+            shared.lock().unwrap().fight.used.insert(skill, host.now() as f64);
             let action = host.kernel.core.action_snap();
             let timestamp = host.now() as f64
                 - host.kernel.ping.values().0
@@ -1175,7 +1312,7 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
                     return Ok(());
                 }
                 let skills = linked_skills(host, skill);
-                let predicted = predict_cooldown(host, dispatch, &state, skills, cooltime)?;
+                let (linked, shown) = predict_cooldown(host, dispatch, &state, skill, skills, cooltime)?;
                 let key = {
                     let mut state = state.lock().unwrap();
                     state.next = state
@@ -1186,7 +1323,8 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
                     state.pending.insert(
                         key,
                         PendingReset {
-                            linked: predicted,
+                            linked,
+                            shown,
                             source: skill / 10000,
                             timestamp,
                             timer: None,
@@ -1345,6 +1483,8 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
                             .filter_map(|entry| entry.timer.take())
                             .collect();
                         state.pending.clear();
+                        state.fight = Fight::default();
+                        state.shown.clear();
                         (timer, gunner_timers, pending_timers)
                     };
                     host.cancel(timer);
@@ -1361,7 +1501,24 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
     }
     Ok(())
 }
-/// Changes a cooldown for everyone here without the game showing it.
+fn cooldown_buffs(host: &Host, skill: u32, server: bool) -> (Vec<u32>, f64) {
+    let typed = host.kernel.tables.typed(skill);
+    host.kernel.effects.cooldown_buffs(typed.as_deref().map_or(&[], |typed| &typed.categories), server)
+}
+/// What is taken off a cooldown from the server, for the way back to it.
+fn cooldown_adjust(host: &Host) -> f64 {
+    let (ping, jitter) = host.kernel.ping.values();
+    let offset = if host.kernel.library.job() == 9 { 15. } else { 5. };
+    (ping - jitter - offset).max(0.)
+}
+/// The skill was just used and the server did not say yet how long its cooldown is.
+fn awaits_server_cooldown(host: &Host, skill: u32) -> bool {
+    host.kernel.core.cooldown_snap(skill, false).is_some_and(|cooldown| {
+        cooldown.fake
+            && (host.now() as f64) < cooldown.time + cooldown.cooldown.min(host.kernel.packet_buffer(0.))
+    })
+}
+/// Changes a cooldown for everyone here. The game only gets it if it is `shown`.
 fn send_predicted(
     host: &Host,
     dispatch: &mut Dispatch,
@@ -1369,31 +1526,57 @@ fn send_predicted(
     name: &str,
     skill: u32,
     cooldown: f64,
+    shown: bool,
 ) -> Result<()> {
-    state.lock().unwrap().predicting = true;
+    state.lock().unwrap().predicting = !shown;
     let sent = host.send(dispatch, name, json!({"skill": skill, "cooldown": cooldown}));
     state.lock().unwrap().predicting = false;
     sent.map(drop)
 }
-/// Puts the skills on cooldown until the server answers.
+/// Puts the skills on cooldown until the server answers, and shows it if the number is known.
 fn predict_cooldown(
     host: &Host,
     dispatch: &mut Dispatch,
     state: &Mutex<Cooldowns>,
-    skills: Vec<u32>,
-    cooldown: f64,
-) -> Result<Vec<PredictedCooldown>> {
-    let mut predicted = Vec::new();
+    used: u32,
+    mut skills: Vec<u32>,
+    mut cooldown: f64,
+) -> Result<(Vec<PredictedCooldown>, Vec<(u32, f64)>)> {
+    let mut known = Vec::new();
+    // The tables use 1 for skills whose cooldown only the server can tell.
+    if cooldown > 1. {
+        let buffs = cooldown_buffs(host, used, false);
+        let gear = host.kernel.effects.gear_key();
+        let fight = &mut state.lock().unwrap().fight;
+        fight.wear(gear);
+        if let Some((real, versions)) = fight.expect(used, buffs) {
+            // The answer comes one ping later and ends then, too.
+            let ping = host.kernel.ping.values().0;
+            let way = ping - cooldown_adjust(host);
+            cooldown = real + if way.is_finite() { way.round() } else { 0. };
+            known = versions;
+        }
+    }
+    skills.extend(&known);
+    let mut seen = std::collections::BTreeSet::new();
+    skills.retain(|&skill| seen.insert(skill));
+    let (mut linked, mut shown) = (Vec::new(), Vec::new());
     for skill in skills {
-        send_predicted(host, dispatch, state, "S_START_COOLTIME_SKILL", skill, cooldown)?;
+        let show = known.contains(&skill);
+        if show {
+            let end = host.now() as f64 + cooldown;
+            state.lock().unwrap().shown.insert(skill, end);
+            shown.push((skill, end));
+        }
+        send_predicted(host, dispatch, state, "S_START_COOLTIME_SKILL", skill, cooldown, show)?;
         let owner = host
             .kernel
             .core
             .cooldown_data(skill, false)
             .map(|entry| Arc::downgrade(&entry));
-        predicted.push(PredictedCooldown { skill, owner });
+        linked.push(PredictedCooldown { skill, owner });
     }
-    Ok(predicted)
+    Ok((linked, shown))
 }
 fn gunner_linked_skills(host: &Host, skill: u32) -> Vec<u32> {
     let mut linked = vec![skill];
@@ -1438,7 +1621,7 @@ fn emulate_gunner_cooldown_with_fallback(
         * (1. - applied.abnorm_cooldown_rate).max(0.1))
     .round();
     let skills = gunner_linked_skills(host, skill);
-    let predicted = predict_cooldown(host, dispatch, state, skills, final_cooldown)?;
+    let (linked, shown) = predict_cooldown(host, dispatch, state, skill, skills, final_cooldown)?;
     let key = {
         let mut guard = state.lock().unwrap();
         guard.next = guard
@@ -1449,7 +1632,8 @@ fn emulate_gunner_cooldown_with_fallback(
         guard.pending.insert(
             key,
             PendingReset {
-                linked: predicted,
+                linked,
+                shown,
                 source: skill / 10000,
                 timestamp: action_time,
                 timer: None,
@@ -1513,8 +1697,22 @@ fn finish_reset(
     state: &Mutex<Cooldowns>,
     key: u64,
 ) -> Result<()> {
-    let Some(entry) = state.lock().unwrap().pending.remove(&key) else {
-        return Ok(());
+    let (mut entry, shown) = {
+        let mut state = state.lock().unwrap();
+        let Some(entry) = state.pending.remove(&key) else {
+            return Ok(());
+        };
+        let mut unconfirmed = Vec::new();
+        for &(skill, end) in &entry.shown {
+            if state.shown.get(&skill) == Some(&end) {
+                state.shown.remove(&skill);
+                let answered = host.kernel.core.cooldown_snap(skill, true);
+                if !answered.is_some_and(|answer| answer.time > entry.timestamp) {
+                    unconfirmed.push(skill);
+                }
+            }
+        }
+        (entry, unconfirmed)
     };
     host.cancel(entry.timer);
     // Harmonious Leaves (30840) receives its own exact S_START_COOLTIME_SKILL
@@ -1528,11 +1726,13 @@ fn finish_reset(
             && source_cd["cooldown"] != 0
             && n(&source_cd["time"]) > entry.timestamp
         {
-            return Ok(());
+            // Only what the game shows without the server having confirmed it has to go.
+            entry.linked.retain(|item| shown.contains(&item.skill));
         }
     }
     for item in entry.linked {
-        if has_newer_server_cooldown(host, item.skill, entry.timestamp) {
+        let show = shown.contains(&item.skill);
+        if !show && has_newer_server_cooldown(host, item.skill, entry.timestamp) {
             continue;
         }
         let still_owned = item
@@ -1544,7 +1744,7 @@ fn finish_reset(
         if !still_owned {
             continue;
         }
-        send_predicted(host, dispatch, state, "S_DECREASE_COOLTIME_SKILL", item.skill, 0.)?;
+        send_predicted(host, dispatch, state, "S_DECREASE_COOLTIME_SKILL", item.skill, 0., show)?;
     }
     Ok(())
 }
@@ -2355,46 +2555,178 @@ mod tests {
         assert_eq!(rig.dispatch.emitted_packets.len(), count);
     }
 
-    #[test]
-    fn the_game_shows_each_cooldown_once_with_the_number_of_the_server() {
-        // Wallop as a Lancer, and the same as a Gunner, who has other rules for cooldowns.
-        for job in [1, 9] {
-            let Some(mut rig) = Rig::new(job) else { return; };
+    /// Wallop, whose cooldown is 10 seconds in the skill tables.
+    struct Wallop {
+        rig: Rig,
+        ping: u64,
+        casts: u32,
+        time: u64,
+        opcodes: [(&'static str, Option<u16>); 2],
+    }
+    impl Wallop {
+        fn new(job: u32, ping: u64) -> Option<Self> {
+            let mut rig = Rig::new(job)?;
+            rig.host.kernel.ping.set_values(ping as f64, ping as f64 / 10.);
             install_cooldown(&rig.host, &mut rig.dispatch).unwrap();
             let wallop = |delay| json!({"type":"normal","categories":[2025,12,102],"animLength":[1500],"applyCooldown":["25-30","25-0"],"cooldown":{"cooltime":10000,"delay":delay,"maxStack":1}});
             rig.host.kernel.tables.replace(json!({"251000": wallop(80), "251030": wallop(60)}), json!({"1": true})).unwrap();
+            *rig.records.lock().unwrap() = json!({"abnormality": {
+                "201904": {"id":201904,"bySkillCategory":[12],"AbnormalityEffect":[{"type":7,"value":1.08},{"type":208,"value":0.5}]},
+                "103100": {"id":103100,"bySkillCategory":[0],"AbnormalityEffect":[{"type":208,"value":0.995}]},
+            }});
             rig.packet("S_SKILL_LIST", json!({"skills":[{"id":251000,"active":true},{"id":251030,"active":true}]}), false);
-            let cooldowns = ["S_START_COOLTIME_SKILL", "S_DECREASE_COOLTIME_SKILL"].map(|name| (name, rig.dispatch.opcode_for_name(name)));
-            let mut time = 0;
-            // The numbers of a recorded fight, with and without buffs.
-            for (cast, (skill, real)) in [(251000, 2573), (251030, 2573), (251030, 2195), (251000, 6056), (251000, 6056)].into_iter().enumerate() {
-                rig.packet("C_START_SKILL", json!({"skill":skill,"loc":{"x":1,"y":2,"z":3},"w":0}), false);
-                rig.packet("S_ACTION_STAGE", json!({"gameId":111,"id":cast + 1,"skill":skill,"stage":0,"loc":{"x":1,"y":2,"z":3}}), true);
-                rig.dispatch.emitted_packets.clear();
-                time += 90;
-                rig.advance(time);
-                let core = rig.host.kernel.core.clone();
-                assert!(core.is_on_cooldown(skill, None).unwrap(), "Class {job} can use {skill} again too early");
-                time += 40;
-                rig.advance(time);
-                for id in [251000, 251030] {
-                    let shown = rig.packet("S_START_COOLTIME_SKILL", json!({"skill":id,"cooldown":real}), false).unwrap();
-                    let shown = n(&decode(&mut rig, "S_START_COOLTIME_SKILL", &shown)["cooldown"]);
-                    // Only the way to the server and back is taken off.
-                    assert!(shown <= real as f64 && shown >= real as f64 - 50., "{shown} of {real}");
-                }
-                time += real + 500;
-                rig.advance(time);
-                assert!(!core.is_on_cooldown(skill, None).unwrap());
-                let mut seen = vec![];
-                for packet in std::mem::take(&mut rig.dispatch.emitted_packets) {
-                    seen.extend(cooldowns.iter().find(|(_, opcode)| *opcode == Some(packet.opcode)).map(|(name, _)| *name));
-                }
-                assert!(seen.is_empty(), "Class {job} got more than one cooldown: {seen:?}");
-            }
-            assert!(rig.host.runtime.errors().is_empty(), "{:?}", rig.host.runtime.errors());
-            rig.host.kernel.close(&mut rig.dispatch).unwrap();
+            let opcodes = ["S_START_COOLTIME_SKILL", "S_DECREASE_COOLTIME_SKILL"].map(|name| (name, rig.dispatch.opcode_for_name(name)));
+            let mut game = Self { rig, ping, casts: 0, time: 0, opcodes };
+            game.combat(1);
+            Some(game)
         }
+        fn combat(&mut self, status: u32) {
+            self.rig.packet("S_USER_STATUS", json!({"gameId":111,"status":status}), false);
+        }
+        fn buff(&mut self, id: u32, stacks: u32) {
+            let name = if stacks == 0 { "S_ABNORMALITY_END" } else { "S_ABNORMALITY_BEGIN" };
+            self.rig.packet(name, json!({"target":111,"source":111,"id":id,"stacks":stacks,"duration":600000}), false);
+        }
+        fn wait(&mut self, time: u64) {
+            self.time += time;
+            self.rig.advance(self.time);
+        }
+        /// When the icon ends for every cooldown that the game was told without the server.
+        fn told(&mut self, icon: &mut Vec<(u32, f64)>) {
+            for packet in std::mem::take(&mut self.rig.dispatch.emitted_packets) {
+                let Some((name, _)) = self.opcodes.iter().find(|(_, opcode)| *opcode == Some(packet.opcode)).copied() else { continue };
+                let event = decode(&mut self.rig, name, &packet.data);
+                icon.push((skill(&event), self.time as f64 + n(&event["cooldown"])));
+            }
+        }
+        /// Uses it. The server answers `late` ms later than its ping, or not at all. Returns whether the
+        /// icon started at once and everything the game was told, as when the cooldown of a skill ends.
+        fn cast(&mut self, id: u32, real: Option<u32>, late: i64) -> (bool, Vec<(u32, f64)>) {
+            self.casts += 1;
+            self.rig.packet("C_START_SKILL", json!({"skill":id,"loc":{"x":1,"y":2,"z":3},"w":0}), false);
+            self.rig.packet("S_ACTION_STAGE", json!({"gameId":111,"id":self.casts,"skill":id,"stage":0,"loc":{"x":1,"y":2,"z":3}}), true);
+            self.rig.dispatch.emitted_packets.clear();
+            let mut icon = vec![];
+            self.wait(80);
+            self.told(&mut icon);
+            let at_once = !icon.is_empty();
+            assert!(self.rig.host.kernel.core.is_on_cooldown(251000, None).unwrap());
+            assert!(self.rig.host.kernel.core.is_on_cooldown(251030, None).unwrap());
+            self.wait(self.ping.saturating_add_signed(late));
+            if let Some(real) = real {
+                for id in [id, 251000 + 251030 - id, 251001] {
+                    if let Some(bytes) = self.rig.packet("S_START_COOLTIME_SKILL", json!({"skill":id,"cooldown":real}), false) {
+                        let left = n(&decode(&mut self.rig, "S_START_COOLTIME_SKILL", &bytes)["cooldown"]);
+                        // 251001 is not in the list of skills, so nothing is taken off.
+                        let extra = if id == 251001 { cooldown_adjust(&self.rig.host).round() } else { 0. };
+                        icon.push((id, self.time as f64 + left - extra));
+                    }
+                }
+            }
+            self.told(&mut icon);
+            self.wait(400);
+            self.told(&mut icon);
+            self.wait(u64::from(real.unwrap_or(0)) + 500);
+            self.told(&mut icon);
+            assert!(!self.rig.host.kernel.core.is_on_cooldown(id, None).unwrap());
+            (at_once, icon)
+        }
+        /// Every version of the skill starts its icon once per use, and never again.
+        fn once(&mut self, id: u32, real: u32, late: i64, at_once: bool) {
+            let used = self.time as f64;
+            let (first, mut icon) = self.cast(id, Some(real), late);
+            assert_eq!(first, at_once, "ping {}, {id} with {real}", self.ping);
+            icon.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            let skills: Vec<_> = icon.iter().map(|(skill, _)| *skill).collect();
+            assert_eq!(skills, [251000, 251001, 251030], "ping {}, {id} with {real}: {icon:?}", self.ping);
+            for (_, end) in icon {
+                let shown = end - used - 80.;
+                assert!((shown - f64::from(real)).abs() <= 60., "ping {}: {shown} instead of {real}", self.ping);
+            }
+        }
+        fn close(mut self) {
+            assert!(self.rig.host.runtime.errors().is_empty(), "{:?}", self.rig.host.runtime.errors());
+            self.rig.host.kernel.close(&mut self.rig.dispatch).unwrap();
+        }
+    }
+    #[test]
+    fn a_fight_shows_each_cooldown_once_and_remembers_it() {
+        // From a player next to the server to one far away, as a Lancer, a Gunner and a Ninja.
+        for ping in [2, 14, 50, 147, 300] {
+            for job in [1, 9, 11] {
+                let Some(mut game) = Wallop::new(job, ping) else { return; };
+                let (rush, stack) = (201904, 103100);
+                // The answers of recorded fights came up to 21 ms earlier and 36 ms later than the ping.
+                let early = -(ping.min(21) as i64);
+                game.once(251000, 5146, 0, false);
+                game.once(251000, 5146, 0, true);
+                game.once(251000, 5146, early, true);
+                game.once(251000, 5146, 36, true);
+                // The other version of the skill has its own answer.
+                game.once(251030, 5146, 0, false);
+                game.once(251030, 5146, 0, true);
+                // A buff that was not there yet has to be seen once, and then both are known.
+                game.buff(rush, 1);
+                game.once(251000, 2573, 0, false);
+                game.once(251000, 2573, 0, true);
+                game.buff(rush, 0);
+                game.once(251000, 5146, 0, true);
+                // One more stack of a known buff only makes it a little shorter.
+                game.buff(stack, 1);
+                game.once(251000, 5120, 0, false);
+                game.buff(stack, 5);
+                game.once(251000, 5017, 0, true);
+                game.buff(stack, 0);
+                // The next fight starts over.
+                game.combat(0);
+                game.combat(1);
+                game.once(251000, 5146, 0, false);
+                game.once(251000, 5146, 0, true);
+                game.close();
+            }
+        }
+    }
+    #[test]
+    fn an_icon_is_only_corrected_when_the_server_says_something_else() {
+        for ping in [2, 14, 147] {
+            let Some(mut game) = Wallop::new(1, ping) else { return; };
+            game.once(251000, 6000, 0, false);
+            // Something unknown made it shorter: corrected this time, then not shown until it is sure.
+            let (at_once, icon) = game.cast(251000, Some(4000), 0);
+            assert!(at_once);
+            assert_eq!(icon.len(), 6, "{icon:?}");
+            game.once(251000, 4000, 0, false);
+            game.once(251000, 4000, 0, true);
+            // The server did not take the skill, so the icon must not stay.
+            let used = game.time as f64;
+            let (at_once, icon) = game.cast(251000, None, 0);
+            assert!(at_once);
+            let (shown, reset) = icon.split_at(3);
+            assert!(shown.iter().all(|(_, end)| *end > used + 4000.), "{icon:?}");
+            assert!(reset.len() == 3 && reset.iter().all(|(_, end)| *end <= used + 80. + ping as f64 + 400.), "{icon:?}");
+            game.once(251000, 4000, 0, true);
+            // A new glyph changes it, so nothing old is shown.
+            game.rig.packet("S_CREST_INFO", json!({"crests":[{"id":25001,"enable":true}]}), false);
+            game.once(251000, 5000, 0, false);
+            game.once(251000, 5000, 0, true);
+            game.close();
+        }
+    }
+    #[test]
+    fn a_shorter_or_reset_cooldown_still_reaches_the_game() {
+        let Some(mut game) = Wallop::new(1, 147) else { return; };
+        game.once(251000, 6000, 0, false);
+        game.casts += 1;
+        game.rig.packet("C_START_SKILL", json!({"skill":251000,"loc":{"x":1,"y":2,"z":3},"w":0}), false);
+        game.rig.packet("S_ACTION_STAGE", json!({"gameId":111,"id":game.casts,"skill":251000,"stage":0,"loc":{"x":1,"y":2,"z":3}}), true);
+        game.wait(80);
+        game.wait(147);
+        assert!(game.rig.packet("S_START_COOLTIME_SKILL", json!({"skill":251000,"cooldown":6000}), false).is_none());
+        for left in [5000, 3000, 0] {
+            assert!(game.rig.packet("S_DECREASE_COOLTIME_SKILL", json!({"skill":251000,"cooldown":left}), false).is_some());
+        }
+        assert!(!game.rig.host.kernel.core.is_on_cooldown(251000, None).unwrap());
+        game.close();
     }
 
     #[test]

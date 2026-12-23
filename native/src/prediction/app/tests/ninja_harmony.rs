@@ -6,6 +6,7 @@ use crate::prediction::skills::evaluate::Request;
 use serde_json::Value;
 
 mod ihissue;
+mod impact_bomb;
 mod bs;
 mod bs22;
 
