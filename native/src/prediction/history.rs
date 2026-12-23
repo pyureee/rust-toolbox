@@ -24,9 +24,7 @@ impl<T> History<T> {
     pub fn clear(&mut self) {
         self.values.clear();
     }
-    pub(super) fn allow_more(&mut self, capacity: usize) {
-        self.capacity = self.capacity.max(capacity);
-    }
+
     pub fn len(&self) -> usize {
         self.values.len()
     }

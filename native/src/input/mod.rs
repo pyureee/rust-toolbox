@@ -3,7 +3,10 @@
 use crate::transport::WakeSlot;
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
-use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
+use std::{
+    sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex},
+    time::{Duration, Instant},
+};
 pub(crate) mod repeat;
 #[cfg(windows)]
 mod windows;
@@ -58,7 +61,7 @@ pub trait Session: Send + Sync {
     /// one of its text-input windows) is not the foreground process.
     fn set_global_control(&self, _binding: Binding) {}
     /// Install a hook-side chat observer, if supported by this backend.
-    fn observe_chat(&self, _open: Arc<AtomicBool>) -> bool {
+    fn observe_chat(&self, _chat: Arc<ChatBox>) -> bool {
         false
     }
     /// Native delivery independent of packet ticks. False selects the virtual
@@ -68,14 +71,41 @@ pub trait Session: Send + Sync {
     }
     fn close(&self);
 }
-pub(crate) fn observe_chat_key(open: &AtomicBool, event: &Event) {
-    if !event.focused || !event.down || event.repeat {
-        return;
+/// A best guess of whether the game's chat box is open, since the game doesn't tell.
+/// Enter also answers pop-ups, and a click closes the box, so keys alone can be wrong.
+#[derive(Default)]
+pub struct ChatBox {
+    pub(crate) open: Arc<AtomicBool>,
+    opened: Mutex<Option<Instant>>,
+}
+impl ChatBox {
+    pub(crate) fn is_open(&self) -> bool {
+        self.open.load(Ordering::Acquire)
     }
-    match event.code {
-        13 if event.modifiers == 0 => { open.fetch_xor(true, Ordering::AcqRel); }
-        27 => open.store(false, Ordering::Release),
-        _ => {}
+    pub(crate) fn close(&self) {
+        self.open.store(false, Ordering::Release);
+    }
+    pub(crate) fn key(&self, event: &Event) {
+        if !event.focused || !event.down || event.repeat {
+            return;
+        }
+        match event.code {
+            13 if event.modifiers == 0 => {
+                *self.opened.lock().unwrap() = Some(Instant::now());
+                self.open.fetch_xor(true, Ordering::AcqRel);
+            }
+            27 => self.close(),
+            _ => {}
+        }
+    }
+    /// In the chat box keys type instead of casting, so a cast means it isn't open.
+    /// Skills pressed just before Enter can still arrive a moment after it.
+    pub(crate) fn cast(&self) {
+        if self.is_open()
+            && self.opened.lock().unwrap().is_none_or(|at| at.elapsed() >= Duration::from_millis(500))
+        {
+            self.close();
+        }
     }
 }
 pub(crate) fn observes(event: &Event, global_control: Option<&Binding>) -> bool {

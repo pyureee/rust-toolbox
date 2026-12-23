@@ -184,7 +184,8 @@ fn session_input_settings(
         fs::write(path, serde_json::to_vec(&settings).unwrap()).unwrap();
     }
     let source = toolbox_native::test_env::reference_dir()?;
-    if id == "macro-maker" {
+    // A test that brings its own macros doesn't need the reference ones.
+    if id == "macro-maker" && !root.join("modules/macro-maker/macros/Warrior.json").exists() {
         let data = toolbox_native::test_env::docs_json("native-macro-reference.json")?;
         fs::create_dir_all(root.join("modules/macro-maker/macros")).unwrap();
         fs::write(
@@ -3760,6 +3761,80 @@ fn fps_chat_commands_keep_the_screen_in_step_with_the_settings() {
     }
     assert!(run(&mut s, "fps screenabns hide").1.contains("Hidden"));
     assert!(run(&mut s, "fps screenabns hide").1.contains("Shown"));
+}
+
+#[test]
+fn combat_repeater_works_at_every_boss() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path();
+    fs::create_dir_all(root.join("modules/macro-maker/macros")).unwrap();
+    fs::write(
+        root.join("modules/macro-maker/config.json"),
+        serde_json::to_vec(&json!({"enabled":true,"repeaterOnlyInCombat":true})).unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        root.join("modules/macro-maker/macros/Warrior.json"),
+        serde_json::to_vec(&json!({"enabled":true,"toggleRepeaterKey":"down","hotkeys":{},
+            "skills":{"1":{"enabled":true,"key":"q","repeater":true}}})).unwrap(),
+    )
+    .unwrap();
+    let recorder = Arc::new(support::InputRecorder { independent_repeats: true.into(), ..Default::default() });
+    let Some(mut s) = session_input(root, "macro-maker", recorder.time.clone(), Some(recorder.clone())) else { return };
+    packet(&mut s, "S_LOGIN", 14, json!({"gameId":111,"templateId":10101,"name":"Hero","alive":true}));
+    let keys = recorder.latest();
+    let combat = |s: &mut ModSession, on: bool| {
+        packet(s, "S_USER_STATUS", 3, json!({"gameId":111,"status":i32::from(on)}));
+    };
+    let key = |s: &mut ModSession, key: &str, down: bool| {
+        keys.event(key, down);
+        s.tick().unwrap();
+    };
+    // How many repeaters press the key now. Ended ones are dropped, as the real worker does.
+    let running = || {
+        let mut repeats = keys.repeats.lock().unwrap();
+        repeats.retain(|job| job.keep_alive.as_ref().unwrap()());
+        repeats.iter().filter(|job| !job.pause.as_ref().unwrap().load(Ordering::Acquire)).count()
+    };
+    let cast = |s: &mut ModSession| {
+        packet(s, "C_START_SKILL", 7, json!({"skill":{"type":1,"id":10100},"unk":true}));
+    };
+
+    key(&mut s, "q", true);
+    assert_eq!(running(), 0, "Not in combat yet");
+    key(&mut s, "q", false);
+    // Pressed at the first boss and held for the rest, while Windows keeps repeating it.
+    for boss in 1..=3 {
+        combat(&mut s, true);
+        key(&mut s, "q", true);
+        assert_eq!(running(), 1, "Boss {boss}");
+        combat(&mut s, false);
+        assert_eq!(running(), 0, "After boss {boss}");
+    }
+    // Pressing another key stops Windows from repeating the first one.
+    combat(&mut s, true);
+    assert_eq!(running(), 1);
+    key(&mut s, "q", false);
+    assert_eq!(running(), 0);
+
+    // Enter answered a pop-up here, so no chat box is open. Skills still get cast.
+    key(&mut s, "enter", true);
+    key(&mut s, "enter", false);
+    key(&mut s, "q", true);
+    assert_eq!(running(), 0, "This could be the chat box");
+    cast(&mut s);
+    assert_eq!(running(), 0, "A skill from just before Enter");
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    cast(&mut s);
+    assert_eq!(running(), 1, "Skills can't be cast from the chat box");
+
+    // A real chat message: paused while typing, and back once it is sent.
+    key(&mut s, "enter", true);
+    key(&mut s, "enter", false);
+    assert_eq!(running(), 0);
+    packet(&mut s, "C_CHAT", 1, json!({"channel":1,"message":"<FONT>hi</FONT>"}));
+    assert_eq!(running(), 1);
+    assert!(s.runtime_errors().is_empty(), "{:?}", s.runtime_errors());
 }
 
 #[test]

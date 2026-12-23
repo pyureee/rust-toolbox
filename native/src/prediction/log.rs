@@ -1,11 +1,9 @@
 //! Bounded prediction history, safe log export and source packet diagnostics.
-use super::{
-    history::History,
-    host::{number as n, options, Host},
-};
+use super::host::{number as n, options, Host};
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use std::{
+    collections::VecDeque,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -13,8 +11,14 @@ use std::{
     },
 };
 use toolbox_core::{Dispatch, FieldValue as F};
+/// A recording covers the last 90 seconds, plus some time to type "pr save".
+const KEEP_MS: u64 = 100_000;
+/// Quiet recordings keep this many rows, however old they are.
+const KEEP_ROWS: usize = 1600;
+/// Busy raids write about 80 rows a second, so this is only a guard for memory.
+const MAX_ROWS: usize = 40_000;
 struct State {
-    history: History<(u64, Vec<Value>)>,
+    history: VecDeque<(u64, Vec<Value>)>,
     key_listener: Option<u64>,
     second: Option<u64>,
     time: String,
@@ -96,7 +100,7 @@ impl Log {
             generation: AtomicU64::new(0),
             root: root.to_owned(),
             state: Mutex::new(State {
-                history: History::new(400)?,
+                history: VecDeque::new(),
                 key_listener: None,
                 second: None,
                 time: String::new(),
@@ -131,7 +135,7 @@ impl Log {
                 let log = debug_log.upgrade().context("Prediction log is closed")?;
                 log.stop_keys(&host);
                 if enabled {
-                    log.state.lock().unwrap().history = History::new(400)?;
+                    log.state.lock().unwrap().history = VecDeque::new();
                     log.generation.fetch_add(1, Ordering::Relaxed);
                     log.start_keys(&host)?;
                 }
@@ -226,11 +230,7 @@ impl Log {
     }
     fn record_at(&self, now: u64, category: &str, parts: Vec<Value>) {
         let mut state = self.state.lock().unwrap();
-        // Expand only a recording with actual key events so busy bursts can
-        // include the lead-in without displacing the original 400 packets.
-        if category == "KEY" {
-            state.history.allow_more(1600);
-        }
+
         if state.second != Some(now / 1000) {
             state.second = Some(now / 1000);
             state.time = time_string(now);
@@ -238,7 +238,13 @@ impl Log {
         let prefix = format!("[PR][{}][{}][{category}]", state.time, now % 100000);
         let mut row = vec![json!(prefix)];
         row.extend(parts);
-        state.history.push((now, row));
+        state.history.push_back((now, row));
+        while state.history.len() > MAX_ROWS
+            || state.history.len() > KEEP_ROWS
+                && state.history.front().is_some_and(|(at, _)| at + KEEP_MS < now)
+        {
+            state.history.pop_front();
+        }
     }
     pub fn diagnostic(&self, host: &Host, _dispatch: &mut Dispatch, name: &str) -> Result<()> {
         self.error(
@@ -681,8 +687,9 @@ mod tests {
             0,
             "New recording must start fresh"
         );
-        for i in 0..450 {
-            log.debug(&rig.host, "ENTRY", vec![json!(i)]);
+        // A busy fight: 80 rows a second for two minutes.
+        for i in 0..9600u64 {
+            log.record_at(rig.host.now() + i * 1000 / 80, "ENTRY", vec![json!(i)]);
         }
         rig.host
             .runtime
@@ -694,9 +701,20 @@ mod tests {
                 .join(format!("{}.txt", rig.host.now())),
         )
         .unwrap();
-        assert_eq!(saved.lines().count(), 400);
-        assert!(saved.lines().next().unwrap().ends_with("[ENTRY] 50"));
-        assert!(saved.lines().last().unwrap().ends_with("[ENTRY] 449"));
+        assert_eq!(saved.lines().count(), 8001, "The last 100 seconds");
+        assert!(saved.lines().next().unwrap().ends_with("[ENTRY] 1599"));
+        assert!(saved.lines().last().unwrap().ends_with("[ENTRY] 9599"));
+        // A quiet recording keeps older rows, and there is always a limit.
+        let mut later = rig.host.now() + 1_000_000;
+        for _ in 0..2000 {
+            later += 1000;
+            log.record_at(later, "ENTRY", vec![]);
+        }
+        assert_eq!(log.state.lock().unwrap().history.len(), KEEP_ROWS);
+        for _ in 0..MAX_ROWS + 10 {
+            log.record_at(later, "ENTRY", vec![]);
+        }
+        assert_eq!(log.state.lock().unwrap().history.len(), MAX_ROWS);
         rig.host
             .runtime
             .execute(

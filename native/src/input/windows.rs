@@ -23,7 +23,7 @@ struct Shared {
     owned: Mutex<BTreeMap<u16, Key>>,
     delivery: Mutex<()>,
     global_control: Mutex<Option<Binding>>,
-    chat_open: Mutex<Option<Arc<AtomicBool>>>,
+    chat: Mutex<Option<Arc<ChatBox>>>,
     sender: Sender<(Option<u64>, Event)>,
     wake: WakeSlot,
 }
@@ -72,8 +72,8 @@ fn deliver(shared: &Shared, code: u16, down: bool) {
         repeat,
     };
     if matches!(code, 13 | 27) {
-        if let Some(open) = shared.chat_open.lock().unwrap().as_ref() {
-            observe_chat_key(open, &event);
+        if let Some(chat) = shared.chat.lock().unwrap().as_ref() {
+            chat.key(&event);
         }
     }
     if !observes(&event, shared.global_control.lock().unwrap().as_ref()) {
@@ -329,8 +329,8 @@ impl Session for SessionImpl {
     fn set_global_control(&self, binding: Binding) {
         *self.shared.global_control.lock().unwrap() = Some(binding);
     }
-    fn observe_chat(&self, open: Arc<AtomicBool>) -> bool {
-        *self.shared.chat_open.lock().unwrap() = Some(open);
+    fn observe_chat(&self, chat: Arc<ChatBox>) -> bool {
+        *self.shared.chat.lock().unwrap() = Some(chat);
         true
     }
     fn start_repeat(&self, request: RepeatRequest) -> Result<bool> {
@@ -368,7 +368,7 @@ pub(super) fn open(pid: u32, wake: WakeSlot) -> Result<Arc<dyn Session>> {
         owned: Mutex::new(BTreeMap::new()),
         delivery: Mutex::new(()),
         global_control: Mutex::new(None),
-        chat_open: Mutex::new(None),
+        chat: Mutex::new(None),
         sender,
         wake,
     });

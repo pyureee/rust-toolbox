@@ -12,7 +12,7 @@ use crate::{
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::{path::Path, sync::Arc};
-use toolbox_core::{Dispatch, HookFilter, HookOptions};
+use toolbox_core::{Dispatch, HookFilter, HookOptions, RawHookOutcome};
 pub(crate) fn install(
     root: &Path,
     runtime: &mut Runtime,
@@ -85,9 +85,39 @@ pub(crate) fn install(
         ] {
             let state = engine.clone();
             runtime.on(owner, name, false, move |_, _, _| {
-                state.combat(enabled);
-                Ok(())
+                state.combat(enabled)
             })?;
+        }
+        // What the game really sends tells when the chat box isn't open after all.
+        for (name, cast) in [
+            ("C_START_SKILL", true),
+            ("C_START_TARGETED_SKILL", true),
+            ("C_START_COMBO_INSTANT_SKILL", true),
+            ("C_START_INSTANCE_SKILL", true),
+            ("C_CHAT", false),
+            ("C_WHISPER", false),
+        ] {
+            if dispatch.opcode_for_name(name).is_none() {
+                continue;
+            }
+            let chat_box = engine.chat_box.clone();
+            runtime.hook_raw(
+                owner,
+                dispatch,
+                name,
+                HookOptions {
+                    order: f64::NEG_INFINITY,
+                    ..Default::default()
+                },
+                move |_, _, _, _, _, _| {
+                    if cast {
+                        chat_box.cast();
+                    } else {
+                        chat_box.close();
+                    }
+                    RawHookOutcome::Pass
+                },
+            )?;
         }
     }
     let state = engine.clone();

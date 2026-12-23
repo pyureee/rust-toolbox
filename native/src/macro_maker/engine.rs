@@ -44,7 +44,8 @@ struct State {
     repeater_enabled: bool,
     repeater_flag: Arc<AtomicBool>,
     repeater_gen: Arc<AtomicU64>,
-    uses_independent_repeat: bool,
+    /// Repeaters the input thread was given. A dead one has ended.
+    independent_repeats: HashMap<String, std::sync::Weak<()>>,
     hook_observes_chat: bool,
 }
 pub(super) struct Engine {
@@ -63,7 +64,7 @@ pub(super) struct Engine {
     wake: WakeSlot,
     game: Arc<crate::game::GameState>,
     lancer_blocks_predicted: Arc<AtomicBool>,
-    chat_open: Arc<AtomicBool>,
+    pub(super) chat_box: Arc<input::ChatBox>,
     pub(super) abnormal_debug_flag: AtomicBool,
     priest: Mutex<priest::Priest>,
     settings: Arc<crate::settings::Bank>,
@@ -139,7 +140,7 @@ impl Engine {
                     !crate::settings::truthy(&config["repeaterStartSuspended"]),
                 )),
                 repeater_gen: Arc::new(AtomicU64::new(0)),
-                uses_independent_repeat: false,
+                independent_repeats: HashMap::new(),
                 hook_observes_chat: false,
             }),
             root: root.to_owned(),
@@ -169,7 +170,7 @@ impl Engine {
             wake: services.wake.clone(),
             game: services.game.clone(),
             lancer_blocks_predicted: services.lancer_blocks_predicted.clone(),
-            chat_open: Arc::new(AtomicBool::new(false)),
+            chat_box: Default::default(),
             abnormal_debug_flag: AtomicBool::new(false),
             priest: Default::default(),
             settings: services.settings.clone(),
@@ -187,10 +188,10 @@ impl Engine {
             state.skill_keys = Default::default();
             state.repeater_flag.store(false, Ordering::Release);
             state.repeater_gen.fetch_add(1, Ordering::AcqRel);
-            state.uses_independent_repeat = false;
+            state.independent_repeats.clear();
             state.physical_repeaters.clear();
             if reset {
-                self.chat_open.store(false, Ordering::Release);
+                self.chat_box.close();
                 state.definition = None;
                 state.cooldowns.clear();
                 state.emulated.clear();
@@ -244,7 +245,7 @@ impl Engine {
         state.hook_observes_chat = combat_only
             && input
                 .as_ref()
-                .is_some_and(|input| input.observe_chat(self.chat_open.clone()));
+                .is_some_and(|input| input.observe_chat(self.chat_box.clone()));
         state.input = input;
         state.running = true;
         state.repeater_enabled = if combat_only {
@@ -762,15 +763,49 @@ impl Engine {
         }
         Ok(())
     }
-    pub fn combat(&self, enabled: bool) {
-        let mut state = self.state.lock().unwrap();
-        if state.running {
+    pub fn combat(self: &Arc<Self>, enabled: bool) -> Result<()> {
+        let held = {
+            let mut state = self.state.lock().unwrap();
+            if !state.running {
+                return Ok(());
+            }
             state.repeater_enabled = enabled;
             state.repeater_flag.store(enabled, Ordering::Release);
             if !enabled {
                 state.repeater_gen.fetch_add(1, Ordering::AcqRel);
+                return Ok(());
             }
-        }
+            // Keys that are already held as the fight starts. Windows stops repeating
+            // a held key once another one is pressed, so don't wait for that.
+            let (Some(definition), Some(input)) = (&state.definition, &state.input) else {
+                return Ok(());
+            };
+            if !input.focused() {
+                return Ok(());
+            }
+            let down = |keys: [u16; 3]| keys.into_iter().any(|key| input.physical_down(key));
+            let mut modifiers = 0;
+            for (keys, flag) in [
+                ([16, 160, 161], input::SHIFT),
+                ([17, 162, 163], input::CTRL),
+                ([18, 164, 165], input::ALT),
+            ] {
+                if down(keys) {
+                    modifiers |= flag;
+                }
+            }
+            definition
+                .repeaters
+                .iter()
+                .filter(|binding| {
+                    binding.modifiers == modifiers
+                        && input.physical_down(binding.key.code)
+                        && !state.physical_repeaters.contains_key(&binding.source_name())
+                })
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        self.start_repeaters(held, true)
     }
     fn pause_repeater_in_chat(&self) -> bool {
         crate::settings::truthy(&self.config["repeaterOnlyInCombat"])
@@ -791,7 +826,7 @@ impl Engine {
                 .clone()
                 .context("Missing active macro definition")?;
             if self.pause_repeater_in_chat() && !state.hook_observes_chat {
-                input::observe_chat_key(&self.chat_open, event);
+                self.chat_box.key(event);
             }
             if event.down && self.toggle_key_active() && definition.toggle.matches(event)
             {
@@ -855,48 +890,55 @@ impl Engine {
             }
             self.action(&action, None, Some(event.code))?;
         }
+        self.start_repeaters(repeaters, event.repeat)
+    }
+    /// `held` keys were pressed earlier, so they may be repeating already.
+    fn start_repeaters(self: &Arc<Self>, repeaters: Vec<Binding>, held: bool) -> Result<()> {
         for binding in repeaters {
-            let (input, flag, gen_counter, expected_gen, independent) = {
+            let key = binding.source_name();
+            let (input, flag, gen_counter, expected_gen, running) = {
                 let state = self.state.lock().unwrap();
                 (
                     state.input.clone(),
                     state.repeater_flag.clone(),
                     state.repeater_gen.clone(),
                     state.repeater_gen.load(Ordering::Acquire),
-                    state.uses_independent_repeat,
+                    state.independent_repeats.get(&key).is_some_and(|job| job.strong_count() > 0),
                 )
             };
-            if event.repeat && independent {
+            // One that a finished fight ended is started again while its key is held.
+            if held && running {
                 continue;
             }
             if let Some(input) = input {
-                if !event.repeat {
-                    let check_input = input.clone();
-                    let worker_generation = gen_counter.clone();
-                    let key_code = binding.key.code;
-                    let runtime = self.runtime.clone();
-                    if input.start_repeat(input::RepeatRequest {
-                        binding: binding.clone(),
-                        duration: std::time::Duration::from_secs(3600),
-                        interval: std::time::Duration::from_millis(1),
-                        stop_on_cast: None,
-                        pause: self.pause_repeater_in_chat().then(|| self.chat_open.clone()),
-                        keep_alive: Some(Arc::new(move || {
-                            flag.load(Ordering::Acquire)
-                                && worker_generation.load(Ordering::Acquire) == expected_gen
-                                && check_input.physical_down(key_code)
-                                && check_input.focused()
-                        })),
-                        on_error: Arc::new(move |error| {
-                            runtime.record_error(format!("Macro Maker: {error}"))
-                        }),
-                    })? {
-                        self.state.lock().unwrap().uses_independent_repeat = true;
-                        continue;
-                    }
+                let check_input = input.clone();
+                let worker_generation = gen_counter.clone();
+                let key_code = binding.key.code;
+                let runtime = self.runtime.clone();
+                // Dropped with the request, once the repeater has ended.
+                let alive = Arc::new(());
+                let job = Arc::downgrade(&alive);
+                if input.start_repeat(input::RepeatRequest {
+                    binding: binding.clone(),
+                    duration: std::time::Duration::from_secs(3600),
+                    interval: std::time::Duration::from_millis(1),
+                    stop_on_cast: None,
+                    pause: self.pause_repeater_in_chat().then(|| self.chat_box.open.clone()),
+                    keep_alive: Some(Arc::new(move || {
+                        let _ = &alive;
+                        flag.load(Ordering::Acquire)
+                            && worker_generation.load(Ordering::Acquire) == expected_gen
+                            && check_input.physical_down(key_code)
+                            && check_input.focused()
+                    })),
+                    on_error: Arc::new(move |error| {
+                        runtime.record_error(format!("Macro Maker: {error}"))
+                    }),
+                })? {
+                    self.state.lock().unwrap().independent_repeats.insert(key, job);
+                    continue;
                 }
             }
-            let key = binding.source_name();
             let repeated = binding.clone();
             let name = key.clone();
             let timer = self.timer(1.0, Some(1), move |engine, _, timer| {
@@ -919,7 +961,7 @@ impl Engine {
                         .remove(&name);
                     return Ok(());
                 }
-                if !engine.pause_repeater_in_chat() || !engine.chat_open.load(Ordering::Acquire) {
+                if !engine.pause_repeater_in_chat() || !engine.chat_box.is_open() {
                     input.send(&repeated, Gesture::Tap)?;
                 }
                 Ok(())
@@ -931,7 +973,7 @@ impl Engine {
                 .insert(key, timer);
             let input = self.state.lock().unwrap().input.clone();
             if let Some(input) =
-                input.filter(|_| !self.pause_repeater_in_chat() || !self.chat_open.load(Ordering::Acquire))
+                input.filter(|_| !self.pause_repeater_in_chat() || !self.chat_box.is_open())
             {
                 input.send(&binding, Gesture::Tap)?;
             }
@@ -1127,7 +1169,7 @@ mod tests {
         fn focused(&self) -> bool {
             true
         }
-        fn observe_chat(&self, _open: Arc<AtomicBool>) -> bool {
+        fn observe_chat(&self, _chat: Arc<input::ChatBox>) -> bool {
             self.observes_chat.store(true, Ordering::Release);
             false
         }
@@ -1280,7 +1322,7 @@ mod tests {
         });
         let (_dir, engine, session) = setup(config.clone(), true);
         assert!(session.observes_chat.load(Ordering::Acquire));
-        engine.combat(true);
+        engine.combat(true).unwrap();
         press(&engine, &session, "enter");
         release(&engine, &session, "enter");
         press(&engine, &session, "1");
@@ -1299,7 +1341,7 @@ mod tests {
 
         // Fallback timer path also suppresses immediate taps while chat is open.
         let (_dir2, engine2, session2) = setup(config, false);
-        engine2.combat(true);
+        engine2.combat(true).unwrap();
         press(&engine2, &session2, "enter");
         release(&engine2, &session2, "enter");
         press(&engine2, &session2, "1");
