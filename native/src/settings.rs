@@ -225,7 +225,11 @@ impl Bank {
             wake();
         }
     }
-    pub(crate) fn on_window_request(&self, wake: crate::transport::Wake) {
+    /// Whether an app is listening that can open windows.
+    pub(crate) fn has_windows(&self) -> bool {
+        self.window_wake.lock().unwrap().is_some()
+    }
+    pub fn on_window_request(&self, wake: crate::transport::Wake) {
         *self.window_wake.lock().unwrap() = Some(wake);
     }
     pub fn take_window_request(&self) -> Option<String> {

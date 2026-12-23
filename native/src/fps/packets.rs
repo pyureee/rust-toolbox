@@ -59,7 +59,8 @@ pub(super) fn user_blocked(cfg: &Value, party: &[String], event: &Packet, name: 
     super::ui::strict(&cfg["Mode"], &json!(3))
         || super::ui::array(&cfg["PlayersBlacklist"])
             .iter()
-            .any(|v| v.as_str().is_some_and(|v| v.eq_ignore_ascii_case(name)))
+            .filter_map(Value::as_str)
+            .any(|v| v.eq_ignore_ascii_case(name) || !name.is_ascii() && v.to_lowercase() == name.to_lowercase())
         || flag(&cfg["ClassesData"][class], "isHidden")
         || (flag(cfg, "OnlyParty") && !party.iter().any(|member| member == name))
 }

@@ -1001,7 +1001,7 @@ impl State {
                         crate::events::bounded_push(
                             &mut self.signals,
                             crate::events::Signal::Afk {
-                                title: format!("Whisper: {speaker}"),
+                                title: format!("{}{speaker}", crate::events::WHISPER),
                                 body: cleaned.clone(),
                             },
                         );

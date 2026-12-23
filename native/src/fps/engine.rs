@@ -12,8 +12,8 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicU64, Ordering},
-        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, Mutex, Weak,
     },
 };
 use toolbox_core::{Dispatch, FieldValue as F, HookFilter, HookOptions, RawHookOutcome};
@@ -249,6 +249,10 @@ pub(super) struct Engine {
     pub chat_changes: AtomicU64,
     pub mail: Arc<super::menu::Mailbox>,
     pub game: Arc<crate::game::GameState>,
+    /// Asks Toolbox to open its own menu window over the game.
+    pub bank: Weak<crate::settings::Bank>,
+    /// Set while a link in TERA's own menu window runs its commands.
+    pub from_link: AtomicBool,
 }
 impl Engine {
     #[inline]
@@ -403,9 +407,6 @@ impl Engine {
             .map(|stamp| stamp.format("%H:%M:%S%.3fZ").to_string())
             .unwrap_or_default();
         format!("[\x1b[37m{stamp}\x1b[39m] \x1b[91m->\x1b[39m \x1b[36m{name}\x1b[39m \x1b[35m{kind}\x1b[39m \x1b[97m{from}\x1b[39m \x1b[32m'{target}'\x1b[39m: \x1b[94mID\x1b[39m \"\x1b[31m{id}\x1b[39m\x1b[49m\x1b[0m\"")
-    }
-    pub fn me(&self, id: u64) -> bool {
-        self.state.lock().unwrap().me == Some(id)
     }
     pub fn color(&self, key: &str) -> String {
         self.data.misc["HexColors"][key]
@@ -568,6 +569,18 @@ impl Engine {
         game.projectile_log = state.projectile_debug;
         result
     }
+    /// The Toolbox window if there is one, else the menu that TERA draws. Links
+    /// in TERA's menu stay there.
+    pub fn open_menu(&self, dispatch: &mut Dispatch) -> Result<()> {
+        if !self.from_link.load(Ordering::Relaxed) {
+            if let Some(bank) = self.bank.upgrade().filter(|bank| bank.has_windows()) {
+                let game = self.mail.game.lock().unwrap().id;
+                crate::mod_windows::request(&bank, "fps-utils", game);
+                return Ok(());
+            }
+        }
+        self.gui(dispatch, "undefined", "undefined")
+    }
     pub fn gui(&self, dispatch: &mut Dispatch, page: &str, arg: &str) -> Result<()> {
         let cfg = self.settings.data_shared();
         let (users, abn, proj) = {
@@ -671,6 +684,8 @@ pub(crate) fn install(
         chat_changes: AtomicU64::new(0),
         mail: services.settings.fps_mail.open(),
         game: services.game.clone(),
+        bank: Arc::downgrade(&services.settings),
+        from_link: AtomicBool::new(false),
     });
     runtime.hook_raw(
         owner,
@@ -683,6 +698,7 @@ pub(crate) fn install(
         |_, _, _, _, _, _| RawHookOutcome::Silenced,
     )?;
     let control = runtime.clone();
+    let linked = engine.clone();
     runtime.hook_parsed_readonly(
         owner,
         dispatch,
@@ -701,11 +717,13 @@ pub(crate) fn install(
             if !command.contains(';') {
                 return None;
             }
+            linked.from_link.store(true, Ordering::Relaxed);
             for line in command.split(';') {
                 if let Ok(args) = crate::commands::parse_args(line) {
                     let _ = control.clone().execute(dispatch, &args);
                 }
             }
+            linked.from_link.store(false, Ordering::Relaxed);
             Some(false)
         },
     )?;
@@ -751,64 +769,7 @@ pub(crate) fn install(
             if rev.wrapping_sub(last) != from_chat {
                 return polled.apply_settings(dispatch, &prev, &next);
             }
-            let prev_mode = crate::js_number::number(&prev["Mode"]);
-            let next_mode = crate::js_number::number(&next["Mode"]);
-            if prev_mode != next_mode {
-                if next_mode == 3.0 {
-                    polled.players(dispatch, true)?;
-                } else if prev_mode == 3.0 {
-                    polled.players(dispatch, false)?;
-                }
-            }
-            if flag(&prev, "OnlyParty") != flag(&next, "OnlyParty") && next_mode != 3.0 {
-                if flag(&next, "OnlyParty") {
-                    let entries = {
-                        let state = polled.state.lock().unwrap();
-                        super::commands::ids(&state.users)
-                            .into_iter()
-                            .map(|id| {
-                                let name = string(&state.users[&id].lock().unwrap(), "name");
-                                let member = state.party.contains(&name);
-                                (name, member)
-                            })
-                            .collect::<Vec<_>>()
-                    };
-                    for (name, member) in entries {
-                        if member {
-                            polled.show_player(dispatch, &name)?;
-                        } else {
-                            polled.hide_player(dispatch, &name)?;
-                        }
-                    }
-                } else {
-                    polled.players(dispatch, false)?;
-                }
-            }
-            if flag(&prev, "HideMyServants") != flag(&next, "HideMyServants") {
-                polled.npcs(dispatch, "pet", "own", flag(&next, "HideMyServants"))?;
-            }
-            if flag(&prev, "HideOthersServants") != flag(&next, "HideOthersServants") {
-                polled.npcs(dispatch, "pet", "others", flag(&next, "HideOthersServants"))?;
-            }
-            if flag(&prev, "HideMySummons") != flag(&next, "HideMySummons") {
-                polled.npcs(dispatch, "own", "", flag(&next, "HideMySummons"))?;
-            }
-            if flag(&prev, "HideOthersSummons") != flag(&next, "HideOthersSummons")
-                && flag(&next, "HideOthersSummons")
-            {
-                polled.npcs(dispatch, "others", "", true)?;
-            }
-            if flag(&prev, "HideBlacklistedNpcs") != flag(&next, "HideBlacklistedNpcs") {
-                polled.npcs(dispatch, "bl", "", flag(&next, "HideBlacklistedNpcs"))?;
-            }
-            let appearance_changed = flag(&prev, "ShowStyle") != flag(&next, "ShowStyle")
-                || flag(&prev, "Hideguildlogos") != flag(&next, "Hideguildlogos");
-            if appearance_changed
-                && !polled.state.lock().unwrap().switch
-                && polled.state.lock().unwrap().me.is_some()
-            {
-                polled.refresh(dispatch)?;
-            }
+            // A chat command in this game already did it.
             Ok(())
         })),
         save_state: Some(Arc::new(move || {

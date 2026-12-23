@@ -29,6 +29,7 @@ pub(super) mod tests {
     mod shuriken;
     mod berserker;
     mod lifecycle;
+    mod point_blank;
     pub(in crate::prediction) struct NoInput;
     impl crate::input::Factory for NoInput {
         fn open(

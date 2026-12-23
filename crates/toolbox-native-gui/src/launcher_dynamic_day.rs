@@ -6,6 +6,24 @@ impl Launcher {
         self.day_error = None;
         cx.notify();
     }
+    /// Picks up what was changed elsewhere, such as in chat.
+    pub(crate) fn follow_dynamic_day(&mut self, cx: &mut Context<Self>) {
+        if self.day_busy {
+            return;
+        }
+        let day = self.controller.lock().unwrap().read_dynamic_day().ok();
+        if day != self.day_data {
+            self.day_data = day;
+            self.mod_filter_cache = None;
+            cx.notify();
+        }
+    }
+    /// The Dynamic Day page for the window over the game.
+    pub(crate) fn dynamic_day_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+        let page = self.dynamic_day_page(Palette::new(&self.state.theme_color, 0), cx);
+        // The launcher's text size, which the page is made for.
+        div().size_full().text_size(px(13.)).child(page).into_any_element()
+    }
     fn run_day_action(
         &mut self,
         action: impl FnOnce(&mut Controller) -> anyhow::Result<serde_json::Value> + Send + 'static,

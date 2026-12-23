@@ -57,6 +57,9 @@ pub struct Notify {
     pub sound: Option<Sound>,
     pub icon: String,
     pub priority: i32,
+    /// What a whisper says. Not part of the alert file.
+    #[serde(skip)]
+    pub whisper: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Rule {
@@ -271,6 +274,7 @@ impl Rules {
                             .transpose()?
                             .unwrap_or(3000),
                         sound,
+                        whisper: String::new(),
                         icon: String::new(),
                         priority: attr(node, "priority", root.attribute("priority").unwrap_or("5"))
                             .parse()?,
@@ -308,6 +312,8 @@ impl Rules {
         Ok(Self { rules })
     }
 }
+/// How the title of a whisper starts. The sender's name follows.
+pub const WHISPER: &str = "Whisper: ";
 #[derive(Clone, Debug)]
 pub enum Signal {
     Abnormal {
@@ -522,6 +528,9 @@ impl Evaluator {
                     let mut action = action.clone();
                     action.priority = rule.priority;
                     action.icon = icon.clone();
+                    if rule.trigger == Trigger::Afk && title.starts_with(WHISPER) {
+                        action.whisper = body.to_owned();
+                    }
                     let replace = |mut text: String, time_text: &str| {
                         for (key, value) in [
                             ("abnormality_name", ab_name.clone()),

@@ -268,6 +268,7 @@ impl ModSession {
             },
         );
         let weak = Arc::downgrade(&manager);
+        chat.set_windows(&bank);
         chat.set_control(Arc::new(move |action, name, dispatch| {
             weak.upgrade()
                 .map(|manager| manager.control(action, name, dispatch))
@@ -314,12 +315,8 @@ impl ModSession {
     }
     pub fn execute(&mut self, line: &str) -> Result<bool> {
         let args = crate::commands::parse_args(line)?;
-        Ok(self
-            .base
-            .runtime
-            .clone()
-            .execute(self.base.dispatch_mut(), &args)?
-            .is_some())
+        let chat = self.chat.clone();
+        Ok(chat.execute(self.base.dispatch_mut(), &args)?.is_some())
     }
     pub fn active_modules(&self) -> Vec<String> {
         self.manager.active()

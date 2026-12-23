@@ -3652,6 +3652,183 @@ fn fps_page_changes_show_and_hide_what_is_already_on_screen() {
 }
 
 #[test]
+fn fps_chat_commands_keep_the_screen_in_step_with_the_settings() {
+    /// A game with a tank in the party, a priest outside it, two of one monster and a summon.
+    fn start(root: &std::path::Path, time: Arc<AtomicU64>) -> Option<ModSession> {
+        let bank = toolbox_native::settings::Bank::new(root);
+        let mut s = session_input_settings(root, "fps-utils", time, None, Some(bank.clone()))?;
+        let off = |cfg: &mut Value| {
+            for (_, value) in cfg.as_object_mut().unwrap() {
+                if value.is_boolean() {
+                    *value = json!(false);
+                }
+            }
+            cfg["Mode"] = json!(0);
+            Ok(())
+        };
+        bank.get("fps-utils").unwrap().mutate(true, off).unwrap();
+        s.tick().unwrap();
+        packet(&mut s, "S_LOGIN", 14, json!({"gameId":1,"name":"Me","templateId":10101,"alive":true}));
+        packet(&mut s, "S_SPAWN_ME", 3, json!({"gameId":1,"alive":true,"loc":{"x":0,"y":0,"z":0},"w":0}));
+        for (id, name, class) in [(11, "Tank", 10102), (12, "Élan", 10107)] {
+            packet(&mut s, "S_SPAWN_USER", 16, json!({"gameId":id,"name":name,"templateId":class}));
+        }
+        packet(&mut s, "S_PARTY_MEMBER_LIST", 7, json!({"members":[{"name":"Tank"}]}));
+        for (id, owner, zone, template) in [(21, 0, 9, 1000), (22, 0, 9, 1000), (23, 11, 1023, 1023000)] {
+            packet(&mut s, "S_SPAWN_NPC", 11, json!({"gameId":id,"owner":owner,"huntingZoneId":zone,"templateId":template}));
+        }
+        packet(&mut s, "C_SET_VISIBLE_RANGE", 1, json!({"range":2500}));
+        Some(s)
+    }
+    fn run(s: &mut ModSession, command: &str) -> (Vec<String>, String) {
+        s.execute(command).unwrap();
+        s.tick().unwrap();
+        let d = &mut s.connection().dispatch;
+        let (mut screen, mut said) = (vec![], String::new());
+        for p in std::mem::take(&mut d.emitted_packets) {
+            let name = d.name_for_opcode(p.opcode).unwrap().to_string();
+            let (version, key, short) = match name.as_str() {
+                "S_PRIVATE_CHAT" => (1, "message", ""),
+                "S_DESPAWN_USER" => (3, "gameId", "-"),
+                "S_DESPAWN_NPC" => (3, "gameId", "-"),
+                "S_SPAWN_USER" => (16, "gameId", "+"),
+                "S_SPAWN_NPC" => (11, "gameId", "+"),
+                "C_SET_VISIBLE_RANGE" => (1, "range", "range "),
+                _ => continue,
+            };
+            let fields = d.parse_packet(&name, Some(version), &p.data).unwrap();
+            let value = toolbox_native::game_model::value(&fields[key]);
+            if short.is_empty() {
+                said += value.as_str().unwrap();
+            } else {
+                screen.push(format!("{short}{value}").replace('"', ""));
+            }
+        }
+        assert!(s.runtime_errors().is_empty(), "{command}: {:?}", s.runtime_errors());
+        (screen, said)
+    }
+    // Every command, and all that it shows (+) or hides (-).
+    let scenes: &[&[(&str, &[&str])]] = &[
+        // Hidden players stay hidden.
+        &[("fps hide priest", &["-12"]), ("fps 3", &["-11"]), ("fps 0", &["+11"]), ("fps show priest", &["+12"])],
+        &[("fps hide ÉLAN", &["-12"]), ("fps party", &[]), ("fps party", &[]), ("fps show élan", &["+12"])],
+        // Mode 3 hides everyone, whatever else is shown.
+        &[("fps party", &["-12"]), ("fps 3", &["-11"]), ("fps 1", &["+11", "+12"])],
+        &[("fps 3", &["-11", "-12"]), ("fps hide tank", &[]), ("fps show tank", &[]), ("fps 2", &["+11", "+12"])],
+        // Summons come back, and every monster of a kind goes together.
+        &[("fps summons", &["-23"]), ("fps summons", &["+23"])],
+        &[("fps npc", &[]), ("fps npc hide 9 1000", &["-21", "-22"]), ("fps npc hide 9 1000", &["+21", "+22"])],
+        &[("fps npc hide 9 1000", &[]), ("fps npc hide", &["-21", "-22"]), ("fps npc", &["+21", "+22"])],
+        // Players already here lose their voices too. A second change waits its turn.
+        &[("fps muteothers", &["range 0"]), ("fps style", &[])],
+    ];
+    let time = Arc::new(AtomicU64::new(10_000));
+    for scene in scenes {
+        let temp = tempfile::tempdir().unwrap();
+        let Some(mut s) = start(temp.path(), time.clone()) else { return };
+        run(&mut s, "fps list");
+        for (command, expected) in *scene {
+            assert_eq!(run(&mut s, command).0, *expected, "{command} in {scene:?}");
+        }
+    }
+
+    // Wrong numbers are refused and nothing is saved. Every command answers.
+    let temp = tempfile::tempdir().unwrap();
+    let mut s = start(temp.path(), time.clone()).unwrap();
+    for _ in 0..4 {
+        time.fetch_add(1000, Ordering::AcqRel);
+        s.tick().unwrap();
+    }
+    run(&mut s, "fps list");
+    let before = s.module_settings("fps-utils").unwrap();
+    for (command, answer) in [
+        ("fps abn blacklist add abc", "'abc' is not a number"),
+        ("fps proj blacklist add 1.5", "'1.5' is not a number"),
+        ("fps abn blacklist add", "Type 'add' or 'remv', then a number"),
+        ("fps dropitem hide abc", "'abc' is not a number"),
+        ("fps screenabns hide -4", "'-4' is not a number"),
+        ("fps npc hide 9 abc", "'abc' is not a number"),
+        ("fps skill class lancer abc", "Skill numbers go from 0 to 49"),
+        ("fps hide", "Type a player, class or role to hide"),
+        ("fps show", "Type a player, class or role to show"),
+        ("fps show nobody", "Already shown"),
+        ("fps skill", "Type 'skill blacklist'"),
+    ] {
+        let (_, said) = run(&mut s, command);
+        assert!(said.contains(answer), "{command}: {said}");
+        assert_eq!(s.module_settings("fps-utils").unwrap(), before, "{command}");
+    }
+    assert!(run(&mut s, "fps screenabns hide").1.contains("Hidden"));
+    assert!(run(&mut s, "fps screenabns hide").1.contains("Shown"));
+}
+
+#[test]
+fn ui_commands_open_each_mods_window() {
+    use toolbox_native::mod_windows::{requested, COMMANDS};
+    let temp = tempfile::tempdir().unwrap();
+    let bank = toolbox_native::settings::Bank::new(temp.path());
+    let time = Arc::new(AtomicU64::new(10_000));
+    let Some(mut s) = session_input_settings(temp.path(), "true-everful-nostrum", time, None, Some(bank.clone())) else {
+        return;
+    };
+    bank.on_window_request(Arc::new(|| ()));
+    // Ten is on here, and the others are off.
+    for (command, id) in COMMANDS {
+        for line in [format!("{command} ui"), format!("{} UI", command.to_uppercase())] {
+            assert!(s.execute(&line).unwrap(), "{line}");
+            let asked = bank.take_window_request().unwrap();
+            assert_eq!(requested(&asked), Some((id, 0)), "{line}");
+        }
+    }
+    // Typed in the game's chat.
+    packet(&mut s, "C_CHAT", 1, json!({"channel":18,"message":"<FONT>cc ui</FONT>"}));
+    assert_eq!(bank.take_window_request().as_deref(), Some("camera-control@0"));
+    // Nothing else changes.
+    assert!(!s.execute("cc").unwrap() && !s.execute("dd on").unwrap());
+    assert_eq!(bank.take_window_request(), None);
+    s.execute("ten").unwrap();
+    assert_eq!(bank.take_window_request().as_deref(), Some("true-everful-nostrum"));
+}
+
+#[test]
+fn fps_menu_command_opens_the_toolbox_window_and_the_old_menu_still_works() {
+    let temp = tempfile::tempdir().unwrap();
+    let bank = toolbox_native::settings::Bank::new(temp.path());
+    let time = Arc::new(AtomicU64::new(10_000));
+    let Some(mut s) = session_input_settings(temp.path(), "fps-utils", time, None, Some(bank.clone())) else {
+        return;
+    };
+    // Whether TERA was told to draw its own menu, and which game asked Toolbox for a window.
+    let result = |s: &mut ModSession| {
+        let d = &mut s.connection().dispatch;
+        let drawn = std::mem::take(&mut d.emitted_packets)
+            .into_iter()
+            .any(|p| d.name_for_opcode(p.opcode) == Some("S_ANNOUNCE_UPDATE_NOTIFICATION"));
+        let asked = bank.take_window_request().map(|id| toolbox_native::mod_windows::requested(&id).unwrap().1);
+        (drawn, asked)
+    };
+    // Without the app there is no window to open.
+    s.execute("fps").unwrap();
+    assert_eq!(result(&mut s), (true, None));
+    bank.on_window_request(Arc::new(|| ()));
+    let game = Some(bank.fps_games()[0].id);
+    for command in ["fps", "fps g", "fps gui", "!fps ui"] {
+        s.execute(command).unwrap();
+        assert_eq!(result(&mut s), (false, game), "{command}");
+    }
+    for command in ["fps old", "fps gui role", "fps gui npcsearch goblin", "fps help"] {
+        s.execute(command).unwrap();
+        assert_eq!(result(&mut s), (true, None), "{command}");
+    }
+    // A link in TERA's menu stays there.
+    packet(&mut s, "C_ADMIN", 1, json!({"command":"fps hit me;fps gui"}));
+    assert_eq!(result(&mut s), (true, None));
+    s.execute("fps").unwrap();
+    assert_eq!(result(&mut s), (false, game));
+    assert!(s.runtime_errors().is_empty(), "{:?}", s.runtime_errors());
+}
+
+#[test]
 fn fps_page_quick_links_and_player_list_use_the_running_game() {
     let temp = tempfile::tempdir().unwrap();
     let bank = toolbox_native::settings::Bank::new(temp.path());

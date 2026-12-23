@@ -10,6 +10,9 @@ use std::{
     },
 };
 use toolbox_core::Dispatch;
+
+/// While it is there, the next Point Blank is the second cast.
+const POINT_BLANK_SECOND_CAST: u32 = 10152000;
 #[derive(Clone, Copy)]
 struct StageConsume {
     local_action: u32,
@@ -262,12 +265,13 @@ impl Abnormalities {
         let f_end_gid = end_layout.as_deref().and_then(|l| l.field("gameId"));
         let f_end_skill = end_layout.as_deref().and_then(|l| l.field("skill"));
         let f_end_id = end_layout.as_deref().and_then(|l| l.field("id"));
+        let f_end_type = end_layout.as_deref().and_then(|l| l.field("type"));
         host.hook_lazy_ro(
             dispatch,
             "S_ACTION_END",
             options(100., Some(true), Some(false)),
             move |host, dispatch, view, _| {
-                let (skill, end_action) = if let Some(r) = view.flat() {
+                let (skill, end_action, end_type) = if let Some(r) = view.flat() {
                     if !f_end_gid
                         .and_then(|f| r.read_u64(f))
                         .is_some_and(|gid| host.kernel.library.is_me(gid))
@@ -278,7 +282,7 @@ impl Abnormalities {
                         .and_then(|f| r.read_skill(f).map(|s| s.id).or_else(|| r.read_u32(f)))
                         .unwrap_or(0);
                     let end_action = f_end_id.and_then(|f| r.read_u32(f)).unwrap_or(0);
-                    (skill, end_action)
+                    (skill, end_action, f_end_type.and_then(|f| r.read_u32(f)))
                 } else {
                     let fields = view.parsed(dispatch)?;
                     if !fields
@@ -300,7 +304,8 @@ impl Abnormalities {
                         .get("id")
                         .and_then(toolbox_core::FieldValue::as_u64)
                         .unwrap_or(0) as u32;
-                    (skill, end_action)
+                    let end_type = fields.get("type").and_then(toolbox_core::FieldValue::as_u64);
+                    (skill, end_action, end_type.map(|end_type| end_type as u32))
                 };
                 if !host.enabled(Some(skill))? {
                     return Ok(None);
@@ -336,6 +341,15 @@ impl Abnormalities {
                     let speed_not_fixed = action.speed_typed.not_fixed;
                     for effect in ends {
                         let id = effect.id;
+                        // The tables end it with the first cast, but the server keeps it until its
+                        // time is over or the second cast is used. Without it the game would send
+                        // the first cast again.
+                        if id == POINT_BLANK_SECOND_CAST
+                            && end_type == Some(0)
+                            && typed.as_deref().is_some_and(|t| t.abnormality_apply.iter().any(|a| a.id == id))
+                        {
+                            continue;
+                        }
                         state.cancel(host, id);
                         if !host.kernel.effects.has_abnormality(id, false) {
                             continue;

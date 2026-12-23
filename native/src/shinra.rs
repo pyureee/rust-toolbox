@@ -33,6 +33,7 @@ pub use crate::shinra_files::{
     ExportKind, ExportTask, GlyphUploadTask, HistoryEntry, UploadTask,
 };
 pub use toolbox_meter::combat::DamageKind;
+pub use toolbox_meter::catalog;
 pub use toolbox_meter::events;
 pub use toolbox_meter::presentation;
 pub use toolbox_meter::report;

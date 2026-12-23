@@ -29,7 +29,7 @@ fn setup(job: u32) -> Option<(Rig, Arc<Graph>)> {
     Some((r, g))
 }
 
-fn take(r: &mut Rig) -> Vec<(String, Value)> {
+pub(super) fn take(r: &mut Rig) -> Vec<(String, Value)> {
     std::mem::take(&mut r.dispatch.emitted_packets)
         .into_iter()
         .map(|p| {
@@ -48,7 +48,7 @@ fn names(r: &mut Rig) -> Vec<String> {
     take(r).into_iter().map(|(n, _)| n).collect()
 }
 
-fn decode(r: &mut Rig, name: &str, raw: &[u8]) -> Value {
+pub(super) fn decode(r: &mut Rig, name: &str, raw: &[u8]) -> Value {
     let ver = r.host.kernel.library.packet.get(name, None).unwrap();
     let (_, d) = r.dispatch.get_compiled_definition(name, Some(ver)).unwrap();
     Value::Object(crate::game_model::packet(&d.parse(raw).unwrap()))
@@ -88,7 +88,7 @@ fn legacy_root() -> Option<std::path::PathBuf> {
     crate::test_env::reference_path("mods/ping-remover-legacy")
 }
 
-fn gunner() -> Option<(Rig, Arc<Graph>)> {
+pub(super) fn gunner() -> Option<(Rig, Arc<Graph>)> {
     let (mut r, g) = setup(9)?;
     if let Some(reference) = crate::test_env::docs_json("native-prediction-full-reference.json") {
         *r.records.lock().unwrap() = json!({"abnormality":reference["scenarios"][9]["records"]});

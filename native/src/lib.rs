@@ -42,6 +42,7 @@ pub mod library_query;
 pub mod library_state;
 mod lotus_cycle;
 pub mod logger;
+pub mod mod_windows;
 pub mod ninja_skill_effects;
 pub mod macro_maker;
 #[cfg(feature = "memory-profile")]

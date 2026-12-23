@@ -606,6 +606,14 @@ mod news_tests {
         page.update(|view, _| view.controller.lock().unwrap().ask_for_mod_settings("dynamic-day"));
         page.app.run_until_parked();
         assert!(page.read(|view| view.tab == Tab::ModSettings), "The page opens at once");
+        // A "ui" command opens a window over the game and leaves the launcher as it was.
+        page.update(|view, _| view.tab = Tab::Logs);
+        for id in ["dynamic-day", "camera-control"] {
+            page.update(|view, _| view.controller.lock().unwrap().ask_for_mod_settings(&format!("{id}@0")));
+            page.app.run_until_parked();
+            assert_eq!(page.app.windows().len(), 1, "{id}: one window for every page");
+            assert!(page.read(|view| view.tab == Tab::Logs));
+        }
         page.close();
     }
 

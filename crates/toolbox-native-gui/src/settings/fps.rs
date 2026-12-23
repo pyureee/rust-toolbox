@@ -129,7 +129,8 @@ const LINKS: [(&str, &str, &[Link]); 3] = [
 ];
 
 const COMMANDS: &[(&str, &str)] = &[
-    ("fps gui", "Open the menu in game"),
+    ("fps", "Open this menu over the game"),
+    ("fps old", "Open the old menu that TERA draws"),
     ("fps mode 2", "Change the mode: 0, 1, 2 or 3"),
     ("fps hide Name", "Hide a player, class or role"),
     ("fps show Name", "Show them again"),
@@ -339,6 +340,11 @@ impl SettingsWindow {
             self.fps.games = games;
             cx.notify();
         }
+    }
+    /// Quick links and the player list follow this game.
+    pub(crate) fn use_fps_game(&mut self, game: u64, cx: &mut Context<Self>) {
+        self.fps.game = Some(game);
+        cx.notify();
     }
     pub(super) fn fps_search(&mut self, text: &str, cx: &mut Context<Self>) {
         if self.fps.search != text {

@@ -55,6 +55,10 @@ pub fn apply(
     preferences: &toolbox_native::shinra::Preferences,
     click_allowed: bool,
 ) -> anyhow::Result<()> {
+    apply_overlay(window, preferences.topmost, preferences.click_through && click_allowed)
+}
+/// Keeps an overlay over the game, and lets clicks fall through it if `click` is set.
+pub fn apply_overlay(window: &gpui::Window, topmost: bool, click: bool) -> anyhow::Result<()> {
     #[cfg(windows)]
     unsafe {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -69,8 +73,7 @@ pub fn apply(
         };
         let hwnd = handle.hwnd.get() as _;
         let hwnd_key = handle.hwnd.get();
-        let click = preferences.click_through && click_allowed;
-        let desired_state = (preferences.topmost, click, false);
+        let desired_state = (topmost, click, false);
         if applied_cache().lock().unwrap().get(&hwnd_key) == Some(&desired_state) {
             return Ok(());
         }
@@ -87,7 +90,7 @@ pub fn apply(
         } else {
             style &= !((WS_EX_LAYERED | WS_EX_TRANSPARENT) as isize);
         }
-        if preferences.topmost {
+        if topmost {
             style = (style | WS_EX_TOOLWINDOW as isize) & !(WS_EX_APPWINDOW as isize);
         } else {
             style = (style | WS_EX_APPWINDOW as isize) & !(WS_EX_TOOLWINDOW as isize);
@@ -100,10 +103,10 @@ pub fn apply(
             }
         }
         suppress_dwm_frame(hwnd);
-        if (old & WS_EX_TOPMOST as isize != 0) != preferences.topmost {
+        if (old & WS_EX_TOPMOST as isize != 0) != topmost {
             SetWindowPos(
                 hwnd,
-                if preferences.topmost {
+                if topmost {
                     HWND_TOPMOST
                 } else {
                     HWND_NOTOPMOST

@@ -1123,6 +1123,7 @@ fn location_matching_lfg_and_zone_resets_clear_fight_and_notifications() {
                 sound: None,
                 icon: String::new(),
                 priority: 1,
+                whisper: String::new(),
             }],
         }],
     });

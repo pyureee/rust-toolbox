@@ -474,6 +474,9 @@ impl SettingsWindow {
             cx.notify();
         }
     }
+    pub(crate) fn is_editing(&self) -> bool {
+        self.editing.is_some()
+    }
     fn discard(&mut self, cx: &mut Context<Self>) {
         self.editing = None;
         self.retry = None;

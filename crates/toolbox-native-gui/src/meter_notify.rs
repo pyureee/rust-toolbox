@@ -29,6 +29,27 @@ pub struct Popup {
     _bounds: gpui::Subscription,
     geometry: crate::meter_geometry::Geometry,
 }
+/// The height of one notification.
+const CARD: f32 = 50.;
+/// The one line of a notification. The second line of an alert file only stands in
+/// for a missing first one.
+fn line(notification: &Notify) -> &str {
+    let text = if notification.title.is_empty() { &notification.body } else { &notification.title };
+    text.lines().next().unwrap_or("")
+}
+/// A whisper takes one or two lines below its sender.
+fn card_height(notification: &Notify) -> f32 {
+    match notification.whisper.chars().count() {
+        0 => CARD,
+        1..=30 => CARD + 6.,
+        _ => CARD + 22.,
+    }
+}
+fn cards_height<'a>(cards: impl Iterator<Item = &'a Notify>, scale: f32) -> f32 {
+    let heights: Vec<_> = cards.map(card_height).collect();
+    let gaps = heights.len().saturating_sub(1) as f32 * 6.;
+    (heights.iter().sum::<f32>() + gaps).max(CARD) * scale
+}
 pub fn popup_width(scale: f32) -> f32 {
     280. * scale.max(0.5)
 }
@@ -99,7 +120,7 @@ impl Popup {
                 continue;
             }
             if let Some(existing) = self.items.iter_mut().find(|(_, item, _)| {
-                item.title == notification.title && item.body == notification.body
+                line(item) == line(&notification) && item.whisper == notification.whisper
             }) {
                 existing.1 = notification;
                 existing.2 = now;
@@ -182,11 +203,20 @@ impl Popup {
             &preferences,
             vec![Notify {
                 title: "Debilitate".into(),
-                body: "Keep the endurance debuff active".into(),
+                body: String::new(),
+                duration: 10000,
+                sound: None,
+                icon: "icon_skills.armorbreak_tex".into(),
+                priority: 0,
+                whisper: String::new(),
+            }, Notify {
+                title: "Whisper: Player".into(),
+                body: String::new(),
                 duration: 10000,
                 sound: None,
                 icon: String::new(),
                 priority: 0,
+                whisper: "Hey, do you want to run Harrowhold with us tonight?".into(),
             }],
             false,
             cx,
@@ -207,8 +237,7 @@ impl Popup {
             .unwrap_or_else(|| preferences.clone());
         let status = &effective_prefs.advanced.popup_notification;
         let scale = status.scale.max(0.5);
-        let n = notifications.len().max(1) as f32;
-        let init_height = (n * 58. + (n - 1.) * 6.) * scale;
+        let init_height = cards_height(notifications.iter(), scale);
         let saved_origin = point(px(status.x as f32), px(status.y as f32));
         let origin = if (status.x != 0. || status.y != 0.)
             && (cx
@@ -284,13 +313,15 @@ impl Popup {
                                     cx.notify();
                                 }
                                 popup.flush_geometry();
+                                let shown = popup.items.len();
                                 popup.items.retain(|(_, n, started)| {
                                     started.elapsed() < Duration::from_millis(n.duration.max(1000))
                                 });
                                 if popup.items.is_empty() {
                                     popup.flush_geometry();
                                     window.remove_window();
-                                } else {
+                                } else if popup.items.len() != shown {
+                                    // Nothing else on it moves, so it is not drawn again over the game.
                                     cx.notify();
                                 }
                             })
@@ -322,12 +353,13 @@ impl Popup {
 }
 impl Render for Popup {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let _ = crate::meter_window::apply(window, &self.preferences, false);
+        let click_through = self.preferences.advanced.popup_click_through;
+        let opacity = 1. - self.preferences.advanced.popup_transparency;
+        let _ = crate::meter_window::apply_overlay(window, self.preferences.topmost, click_through);
         let scale = self.preferences.advanced.popup_notification.scale.max(0.5);
         let a = &self.preferences.appearance;
         let width = popup_width(scale);
-        let n = self.items.len().max(1) as f32;
-        let height = (n * 58. + (n - 1.) * 6.) * scale;
+        let height = cards_height(self.items.iter().map(|(_, item, _)| item), scale);
         self.rendered_size = (width, height);
         let mut root = div()
             .id("shinra-popup-notifications")
@@ -340,10 +372,8 @@ impl Render for Popup {
                 cx.stop_propagation();
                 let _ = crate::meter_window::start_drag(window);
             });
-        for (item_id, notification, started) in &self.items {
+        for (item_id, notification, _) in &self.items {
             let card_id = *item_id;
-            let lasts = Duration::from_millis(notification.duration.max(1000));
-            let left = 1. - (started.elapsed().as_secs_f32() / lasts.as_secs_f32()).clamp(0., 1.);
             let tile = if notification.icon.is_empty() {
                 div()
                     .size(px(34. * scale))
@@ -357,28 +387,17 @@ impl Render for Popup {
             } else {
                 skill_image(&notification.icon, 34. * scale)
             };
-            let body = if notification.body.is_empty() {
-                None
-            } else {
-                Some(
-                    div()
-                        .truncate()
-                        .text_size(px(12.5 * scale))
-                        .line_height(px(16. * scale))
-                        .text_color(rgb(theme::MUTED))
-                        .child(notification.body.clone()),
-                )
-            };
+
             root = root.child(
                 div()
                     .w_full()
-                    .h(px(58. * scale))
+                    .h(px(card_height(notification) * scale))
                     .flex_shrink_0()
                     .overflow_hidden()
                     .rounded(px(10. * scale))
-                    .bg(color(a.background, a.main_opacity))
+                    .bg(color(a.background, opacity))
                     .border_1()
-                    .border_color(color(a.border, a.main_opacity))
+                    .border_color(color(a.border, opacity))
                     .text_color(rgb(theme::INK))
                     .flex()
                     .flex_col()
@@ -410,7 +429,7 @@ impl Render for Popup {
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                                     .text_size(px(13.5 * scale))
                                                     .line_height(px(18. * scale))
-                                                    .child(notification.title.clone()),
+                                                    .child(line(notification).to_owned()),
                                             )
                                             .when(notification.sound.is_some(), |title| {
                                                 title.child(icon(
@@ -420,9 +439,19 @@ impl Render for Popup {
                                                 ))
                                             }),
                                     )
-                                    .children(body),
+                                    .when(!notification.whisper.is_empty(), |text| {
+                                        text.child(
+                                            div()
+                                                .line_clamp(2)
+                                                .text_size(px(12.5 * scale))
+                                                .line_height(px(16. * scale))
+                                                .text_color(rgb(theme::MUTED))
+                                                .child(notification.whisper.clone()),
+                                        )
+                                    }),
                             )
-                            .child(
+                            // Nothing can press it while clicks go to the game.
+                            .children((!click_through).then(|| {
                                 theme::icon_button(("popup-dismiss", card_id), scale)
                                     .size(px(26. * scale))
                                     .child(theme::glyph("close", 13. * scale, theme::MUTED))
@@ -437,21 +466,8 @@ impl Render for Popup {
                                         } else {
                                             cx.notify();
                                         }
-                                    })),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .h(px(2. * scale))
-                            .w_full()
-                            .flex_shrink_0()
-                            .bg(theme::alpha(0xffffff, 0.08))
-                            .child(
-                                div()
-                                    .h_full()
-                                    .w(px((width - 2.) * left))
-                                    .bg(theme::alpha(theme::ACCENT, 0.9)),
-                            ),
+                                    }))
+                            })),
                     ),
             );
         }
@@ -539,7 +555,7 @@ pub fn show_in_volume_mixer() {
 pub fn test_alert() -> Notify {
     Notify {
         title: "Test alert".into(),
-        body: "Your alerts will look and sound like this.".into(),
+        body: String::new(),
         duration: 4000,
         sound: Some(Sound::Speech {
             text: "Test alert".into(),
@@ -550,8 +566,10 @@ pub fn test_alert() -> Notify {
             volume: 80,
             rate: 0,
         }),
-        icon: String::new(),
+        // Adrenaline Rush, so that the sample has a picture like a real alert.
+        icon: "icon_skills.fightingwill_tex".into(),
         priority: 0,
+        whisper: String::new(),
     }
 }
 fn play(sound: Sound, resources: PathBuf, preferences: Preferences) -> anyhow::Result<()> {

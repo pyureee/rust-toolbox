@@ -2,6 +2,7 @@
 mod app_icon;
 mod desktop_ui;
 mod elevation;
+mod game_menu;
 mod gear;
 mod launcher_assets;
 mod lazy_row;
@@ -25,6 +26,8 @@ mod meter_details;
 mod meter_encounter;
 #[cfg(feature = "shinra-preview")]
 mod meter_events_editor;
+#[cfg(feature = "shinra-preview")]
+mod meter_events_names;
 #[cfg(feature = "shinra-preview")]
 mod meter_geometry;
 #[cfg(feature = "shinra-preview")]
@@ -124,6 +127,14 @@ fn main() {
                 render_page = format!("settings:{}", args.get(at).and_then(|v| v.parse::<usize>().ok()).unwrap_or(0).min(12));
                 if args.get(at).is_some_and(|v| v.parse::<usize>().is_ok()) { at += 1; }
             }
+            // The window over the game, with the mod named after the file ("fps-utils:players+game").
+            #[cfg(all(feature = "ui-verify", feature = "shinra-preview"))]
+            "--render-game-menu" => {
+                render = args.get(at + 1).map(PathBuf::from);
+                render_meter = true;
+                render_page = format!("game-menu:{}", args.get(at + 2).map_or("fps-utils:main+game", String::as_str));
+                at += 3;
+            }
             "--render-player" => {
                 render = args.get(at + 1).map(PathBuf::from);
                 render_meter = true;
@@ -198,13 +209,44 @@ fn main() {
             let exercise = render_page == "exercise";
             let mut compact_handle = None;
             let mut settings_handle = None;
-            let popup_controller = controller.clone();
+            let popup_controller = render_notification.then(|| controller.clone());
             if render_notification {
                 // The app would quit when the check closes the only window.
                 crate::meter_settings::MeterSettings::open_page(controller.clone(), 0, 0, false, cx)
                     .expect("Opening settings preview");
             }
-            let handle: gpui::AnyWindowHandle = if let Some(page) = render_page.strip_prefix("settings:") {
+            // SHINRA_VERIFY_EVENTS=<class>:<rule> draws the alerts window instead, and
+            // SHINRA_VERIFY_SEARCH opens its options and searches for a buff;
+            // SHINRA_VERIFY_HEIGHT shows what is below the fold.
+            let events = std::env::var("SHINRA_VERIFY_EVENTS").ok().and_then(|at| {
+                let (class, rule) = at.split_once(':')?;
+                Some((class.parse().ok()?, rule.parse().ok()?))
+            });
+            let handle: gpui::AnyWindowHandle = if let Some((class, rule)) = events {
+                let handle = crate::meter_events_editor::Editor::open_at(controller, class, rule, false, cx)
+                    .expect("Opening alerts preview");
+                if let Ok(text) = std::env::var("SHINRA_VERIFY_SEARCH") {
+                    let _ = handle.update(cx, |view, window, cx| view.preview_search(text, window, cx));
+                }
+                let height = std::env::var("SHINRA_VERIFY_HEIGHT")
+                    .ok()
+                    .and_then(|height| height.parse::<f32>().ok())
+                    .unwrap_or(700.);
+                let _ = handle.update(cx, |_, window, _| window.resize(size(px(1000.), px(height))));
+                handle.into()
+            } else if let Some(page) = render_page.strip_prefix("game-menu:") {
+                let (id, page) = page.split_once(':').unwrap_or((page, ""));
+                let controller = std::sync::Arc::try_unwrap(controller).ok().expect("Only this uses the profile").into_inner().unwrap();
+                let launcher = cx.new(|cx| desktop_ui::Launcher::new(controller, true, cx));
+                let ask = launcher.update(cx, |launcher, cx| launcher.game_menu(id, None, cx));
+                let handle = crate::game_menu::GameMenu::open_at(ask, 0, false, cx)
+                    .expect("Opening game menu preview");
+                let _ = handle.update(cx, |view, window, cx| {
+                    view.preview(page, cx);
+                    window.resize(size(px(1000.), px(680.)));
+                });
+                handle.into()
+            } else if let Some(page) = render_page.strip_prefix("settings:") {
                 let handle = crate::meter_settings::MeterSettings::open_page(controller, 0, page.parse().unwrap_or(0), false, cx).expect("Opening settings preview");
                 settings_handle=Some(handle);
                 handle.into()
@@ -226,11 +268,20 @@ fn main() {
                 handle.into()
             };
             cx.spawn(async move |cx| {
+                if render_notification || std::env::var_os("SHINRA_VERIFY_EVENTS").is_some() {
+                    // The names take a while to read, and the icons load once they were drawn.
+                    for wait in [5000, 1500] {
+                        cx.background_executor().timer(std::time::Duration::from_millis(wait)).await;
+                        let _ = cx.update_window(handle, |_, window, cx| {
+                            let _ = window.draw(cx);
+                        });
+                    }
+                }
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(500))
                     .await;
                 if render_notification && std::env::var_os("SHINRA_VERIFY_PLACES").is_some() {
-                    let result = crate::meter_notify::exercise_places(popup_controller, cx).await;
+                    let result = crate::meter_notify::exercise_places(popup_controller.expect("Set for notifications"), cx).await;
                     std::fs::write(output.with_extension("places.txt"), format!("{result:?}")).unwrap();
                 }
                 if let Some(settings) = settings_handle.filter(|_| std::env::var_os("SHINRA_VERIFY_CONTROLS").is_some()) {

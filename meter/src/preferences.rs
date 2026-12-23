@@ -80,6 +80,9 @@ pub struct Advanced {
     pub debuffs: WindowStatus,
     pub history: WindowStatus,
     pub popup_notification: WindowStatus,
+    /// How see-through the background of the alert notifications is, from 0 to 1.
+    pub popup_transparency: f32,
+    pub popup_click_through: bool,
     pub no_abnormals_in_hud: bool,
     pub graph: GraphOptions,
     pub ui_language: String,
@@ -159,6 +162,8 @@ impl Default for Advanced {
                 visible: true,
                 scale: 1.,
             },
+            popup_transparency: 0.15,
+            popup_click_through: false,
             no_abnormals_in_hud: false,
             graph: Default::default(),
             ui_language: "Auto".into(),

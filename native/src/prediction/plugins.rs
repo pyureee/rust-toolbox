@@ -971,8 +971,10 @@ struct Fight {
     used: BTreeMap<u32, f64>,
     /// By skill and the buffs that change its cooldown.
     known: BTreeMap<(u32, Vec<u32>), Known>,
-    /// The server answers for the used skill first and then for every other version of it.
+    /// The server answers for every version of the used skill at once, in any order.
     answer: Option<Answer>,
+    /// Answers for versions, which can come before the one for the used skill.
+    versions: Vec<(u32, f64, f64)>,
 }
 struct Known {
     /// Without the buffs, so that one more stack of a buff does not make it unknown.
@@ -998,10 +1000,18 @@ impl Fight {
         let full = cooldown / left;
         let key = (skill, buffs);
         let changed = self.known.get(&key).is_some_and(|known| (known.full - full).abs() > full * 0.02);
-        self.known.insert(key.clone(), Known { full, changed, skills: vec![skill] });
+        let mut skills = vec![skill];
+        for &(version, same, time) in &self.versions {
+            if version / 10000 == skill / 10000 && same == cooldown && now - time <= 20. && !skills.contains(&version) {
+                skills.push(version);
+            }
+        }
+        self.known.insert(key.clone(), Known { full, changed, skills });
         self.answer = Some(Answer { key, cooldown, time: now });
     }
     fn learn_version(&mut self, skill: u32, cooldown: f64, now: f64) {
+        self.versions.retain(|(_, _, time)| now - time <= 20.);
+        self.versions.push((skill, cooldown, now));
         let Some(answer) = self.answer.as_ref().filter(|answer| {
             answer.key.0 / 10000 == skill / 10000 && answer.cooldown == cooldown && now - answer.time <= 20.
         }) else {
@@ -1404,8 +1414,8 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
             };
             let elapsed = host.now() as f64 - active.time;
             let raw_dur = n(&data["time"]);
-            let expected = if !active.fake
-                && active.duration.is_finite()
+            // The game is told a shorter time than the server gives, because of the ping.
+            let expected = if active.duration.is_finite()
                 && active.duration >= 0.
                 && active.duration < raw_dur
             {

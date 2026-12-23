@@ -37,6 +37,7 @@ pub struct Chat {
     state: Mutex<State>,
     has_unread_console: AtomicBool,
     control: Mutex<Option<Control>>,
+    windows: std::sync::OnceLock<std::sync::Weak<crate::settings::Bank>>,
     publisher: String,
     environment: String,
 }
@@ -98,6 +99,7 @@ impl Chat {
             }),
             has_unread_console: AtomicBool::new(false),
             control: Mutex::new(None),
+            windows: Default::default(),
             publisher: publisher.into(),
             environment: environment.into(),
         });
@@ -353,13 +355,24 @@ impl Chat {
             }
         }
     }
+    pub fn set_windows(&self, bank: &Arc<crate::settings::Bank>) {
+        let _ = self.windows.set(Arc::downgrade(bank));
+    }
+    /// Runs a typed command. `None` means there is no such command.
+    pub(crate) fn execute(&self, dispatch: &mut Dispatch, args: &[String]) -> Result<Option<Value>> {
+        let bank = self.windows.get().and_then(std::sync::Weak::upgrade);
+        if bank.is_some_and(|bank| crate::mod_windows::run(&bank, args)) {
+            return Ok(Some(Value::Null));
+        }
+        self.runtime.clone().execute(dispatch, args)
+    }
     fn input(&self, dispatch: &mut Dispatch, line: &str) -> Option<String> {
         let args = match parse_args(&strip_outer_html(line)) {
             Ok(args) => args,
             Err(error) => return Some(format!("Syntax error: {error}")),
         };
         let name = args.first().map(String::as_str).unwrap_or("undefined");
-        match self.runtime.clone().execute(dispatch, &args) {
+        match self.execute(dispatch, &args) {
             Ok(Some(_)) => None,
             Ok(None) => Some(format!("Unknown command \"{name}\"")),
             Err(error) => {

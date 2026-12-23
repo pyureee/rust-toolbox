@@ -499,6 +499,14 @@ impl Catalog {
             }
         }
     }
+    /// Every skill number of a class, with one of its records.
+    pub fn class_skills(&self, class: &str) -> impl Iterator<Item = (u32, &Skill)> {
+        let class = self.skill_atom_ids.get(class).copied();
+        self.skill_by_class
+            .iter()
+            .filter(move |((of, _), _)| Some(*of) == class)
+            .filter_map(|((_, id), key)| Some((*id, self.skills.get(key)?)))
+    }
     pub fn skill_for_template(&self, template: u32, skill: u32) -> Option<&Skill> {
         let class = match template % 100 {
             1 => "Warrior",
@@ -765,6 +773,13 @@ impl Catalog {
         if short.exists() {
             value.short_names_with_intern(&std::fs::read_to_string(short)?, &mut intern)?;
         }
+        // Players know it by its short name.
+        if let Some(buff) = value.entries.get_mut(&27120) {
+            if buff.name.as_str() == "United Thrall of Protection" {
+                buff.name = SharedStr::intern("Thrall of Protection", &mut intern);
+                buff.short_name = buff.name.clone();
+            }
+        }
         Ok(value)
     }
     fn load_skills(root: &Path, region: &str) -> Result<Self> {
@@ -889,6 +904,7 @@ mod tests {
             assert_eq!(catalog.npcs[&(zone, id)].name.as_str(), boss);
         }
         assert_eq!(catalog.npc_area(3400, 1000), "Catalepticon (Easy)");
+        assert_eq!(catalog.hotdots.get(27120).name.as_str(), "Thrall of Protection");
     }
 
     #[test]

@@ -101,7 +101,8 @@ impl Settings {
         );
         anyhow::ensure!(
             (0.0..=1.0).contains(&appearance.main_opacity)
-                && (0.0..=1.0).contains(&appearance.detail_opacity),
+                && (0.0..=1.0).contains(&appearance.detail_opacity)
+                && (0.0..=1.0).contains(&self.advanced.popup_transparency),
             "Invalid meter opacity"
         );
         Ok(())

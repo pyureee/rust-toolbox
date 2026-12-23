@@ -15,6 +15,11 @@ pub(super) fn ids(map: &indexmap::IndexMap<u64, Cached>) -> Vec<u64> {
     );
     keys
 }
+/// The number someone typed for an item, buff, skill or NPC.
+fn number_typed(text: &str) -> Option<f64> {
+    let number = crate::js_number::number_string(text);
+    (number.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&number)).then_some(number)
+}
 fn remove(values: &mut Value, key: &str) {
     if let Some(values) = values.as_array_mut() {
         let mut at = 0;
@@ -50,70 +55,6 @@ impl Engine {
             if enabled { on } else { off }
         )
     }
-    pub(super) fn hide_player(self: &Arc<Self>, dispatch: &mut Dispatch, name: &str) -> Result<()> {
-        let effect = {
-            let mut state = self.state.lock().unwrap();
-            let found = ids(&state.users).into_iter().find(|id| {
-                string(&state.users[id].lock().unwrap(), "name").to_lowercase()
-                    == name.to_lowercase()
-            });
-            found.map(|id| {
-                let cache = state.users[&id].clone();
-                state.hidden_users.insert(id, cache);
-                Effect::Packet("S_DESPAWN_USER".into(), 3, json!({"gameId":id,"type":1}))
-            })
-        };
-        if let Some(effect) = effect {
-            self.run(dispatch, vec![effect])?;
-        }
-        Ok(())
-    }
-    pub(super) fn show_player(self: &Arc<Self>, dispatch: &mut Dispatch, name: &str) -> Result<()> {
-        let cfg = self.settings.data_shared();
-        let effect = {
-            let mut state = self.state.lock().unwrap();
-            let found = ids(&state.hidden_users).into_iter().find(|id| {
-                string(&state.hidden_users[id].lock().unwrap(), "name").to_lowercase()
-                    == name.to_lowercase()
-            });
-            found.map(|id| {
-                let cache = state.hidden_users.shift_remove(&id).unwrap();
-                let mut event = cache.lock().unwrap();
-                self.appearance(&mut event, &cfg);
-                Effect::Cached("S_SPAWN_USER".into(), self.user_version(), event.clone())
-            })
-        };
-        if let Some(effect) = effect {
-            self.run(dispatch, vec![effect])?;
-        }
-        Ok(())
-    }
-    pub(super) fn players(self: &Arc<Self>, dispatch: &mut Dispatch, hide: bool) -> Result<()> {
-        let cfg = self.settings.data_shared();
-        if hide && flag(&cfg, "OnlyParty") {
-            return Ok(());
-        }
-        let names = {
-            let state = self.state.lock().unwrap();
-            let map = if hide {
-                &state.users
-            } else {
-                &state.hidden_users
-            };
-            ids(map)
-                .into_iter()
-                .map(|id| string(&map[&id].lock().unwrap(), "name"))
-                .collect::<Vec<_>>()
-        };
-        for name in names {
-            if hide {
-                self.hide_player(dispatch, &name)?;
-            } else {
-                self.show_player(dispatch, &name)?;
-            }
-        }
-        Ok(())
-    }
     fn one_npc(self: &Arc<Self>, dispatch: &mut Dispatch, id: u64, hide: bool) -> Result<()> {
         let effect = {
             let mut state = self.state.lock().unwrap();
@@ -146,137 +87,52 @@ impl Engine {
         };
         self.run(dispatch, vec![effect])
     }
-    fn npc_type(
-        self: &Arc<Self>,
-        dispatch: &mut Dispatch,
-        zone: f64,
-        template: f64,
-        hide: bool,
-    ) -> Result<()> {
-        let found = {
-            let state = self.state.lock().unwrap();
-            let map = if hide {
-                &state.npcs
-            } else {
-                &state.hidden_npcs
-            };
-            ids(map).into_iter().find(|id| {
-                let event = map[id].lock().unwrap();
-                number(&event, "huntingZoneId") == zone && number(&event, "templateId") == template
-            })
-        };
-        if let Some(id) = found {
-            self.one_npc(dispatch, id, hide)?;
-        }
-        Ok(())
-    }
-    pub(super) fn npcs(
-        self: &Arc<Self>,
-        dispatch: &mut Dispatch,
-        kind: &str,
-        whose: &str,
-        hide: bool,
-    ) -> Result<()> {
-        let cfg = self.settings.data_shared();
-        if kind == "pet" {
-            // Only the pets being changed. Marking your own pet as hidden along
-            // with the others would stop it from moving.
-            let entries = {
-                let mut state = self.state.lock().unwrap();
-                let map = if hide {
-                    &state.pets
-                } else {
-                    &state.hidden_pets
-                };
-                let entries = ids(map)
-                    .into_iter()
-                    .map(|id| (id, map[&id].clone()))
-                    .filter(|(_, cache)| {
-                        let owner = gid(&cache.lock().unwrap(), "ownerId");
-                        (state.me == Some(owner)) == (whose == "own")
-                    })
-                    .collect::<Vec<_>>();
-                for (id, cache) in &entries {
-                    if hide {
-                        state.hidden_pets.insert(*id, cache.clone());
-                    } else {
-                        state.hidden_pets.shift_remove(id);
-                    }
-                }
-                entries
-            };
-            for (_, cache) in entries {
-                let event = cache.lock().unwrap().clone();
-                let own = self.me(gid(&event, "ownerId"));
-                if own && whose == "own" {
-                    self.pet_location(
-                        dispatch,
-                        &Value::Object(crate::game_model::packet(&event)),
-                        if hide { -100.0 } else { 0.0 },
-                    )?;
-                } else if !own && whose == "others" {
-                    if hide {
-                        crate::packet::send(
-                            dispatch,
-                            "S_REQUEST_DESPAWN_SERVANT",
-                            1,
-                            json!({"gameId":value(&event,"gameId"),"despawnType":1}),
-                        )?;
-                    } else {
-                        dispatch.write_message(
-                            false,
-                            "S_REQUEST_SPAWN_SERVANT",
-                            Some(4),
-                            &event,
-                        )?;
-                    }
-                }
-            }
-            return Ok(());
-        }
-        // Preserve the source's own-only ShowNpcs condition. Existing other
-        // summons stay hidden until a new spawn, while new spawns use the flag.
-        if !hide && kind == "others" {
-            return Ok(());
-        }
+    /// Shows or hides your own pet, or everyone else's.
+    fn pets(self: &Arc<Self>, dispatch: &mut Dispatch, own: bool, hide: bool) -> Result<()> {
+        // Only the pets being changed. Marking your own pet as hidden along
+        // with the others would stop it from moving.
         let entries = {
-            let state = self.state.lock().unwrap();
-            let map = if hide {
-                &state.npcs
-            } else {
-                &state.hidden_npcs
-            };
-            ids(map)
+            let mut state = self.state.lock().unwrap();
+            let map = if hide { &state.pets } else { &state.hidden_pets };
+            let entries = ids(map)
                 .into_iter()
                 .map(|id| (id, map[&id].clone()))
-                .collect::<Vec<_>>()
-        };
-        for (id, cache) in entries {
-            let event = cache.lock().unwrap().clone();
-            if kind == "bl" {
-                for listed in super::ui::array(&cfg["NpcsBlacklist"]) {
-                    if number(&event, "huntingZoneId") == crate::js_number::number(&listed["zone"])
-                        && number(&event, "templateId")
-                            == crate::js_number::number(&listed["templateId"])
-                    {
-                        self.one_npc(dispatch, id, hide)?;
-                    }
+                .filter(|(_, cache)| {
+                    (state.me == Some(gid(&cache.lock().unwrap(), "ownerId"))) == own
+                })
+                .collect::<Vec<_>>();
+            for (id, cache) in &entries {
+                if hide {
+                    state.hidden_pets.insert(*id, cache.clone());
+                } else {
+                    state.hidden_pets.shift_remove(id);
                 }
-            } else if ((kind == "own" && self.me(gid(&event, "owner")))
-                || (hide && kind == "others" && !self.me(gid(&event, "owner"))))
-                && has(&self.data.spawns["UserNpcs"], &value(&event, "templateId"))
-                && super::ui::strict(
-                    &value(&event, "huntingZoneId"),
-                    &self.data.spawns["UserNpcsHzId"],
-                )
-            {
-                self.one_npc(dispatch, id, hide)?;
+            }
+            entries
+        };
+        for (_, cache) in entries {
+            let event = cache.lock().unwrap().clone();
+            if own {
+                self.pet_location(
+                    dispatch,
+                    &Value::Object(crate::game_model::packet(&event)),
+                    if hide { -100.0 } else { 0.0 },
+                )?;
+            } else if hide {
+                crate::packet::send(
+                    dispatch,
+                    "S_REQUEST_DESPAWN_SERVANT",
+                    1,
+                    json!({"gameId":value(&event,"gameId"),"despawnType":1}),
+                )?;
+            } else {
+                dispatch.write_message(false, "S_REQUEST_SPAWN_SERVANT", Some(4), &event)?;
             }
         }
         Ok(())
     }
     /// Show and hide what is already on screen so it matches the settings.
-    /// Used when they changed somewhere other than this game's chat commands.
+    /// Used however they were changed: on the page, or in chat in any game.
     pub(super) fn apply_settings(
         self: &Arc<Self>,
         dispatch: &mut Dispatch,
@@ -331,9 +187,9 @@ impl Engine {
         for (id, hide) in shown_npcs {
             self.one_npc(dispatch, id, hide)?;
         }
-        for (key, whose) in [("HideMyServants", "own"), ("HideOthersServants", "others")] {
+        for (key, own) in [("HideMyServants", true), ("HideOthersServants", false)] {
             if changed(key) {
-                self.npcs(dispatch, "pet", whose, flag(next, key))?;
+                self.pets(dispatch, own, flag(next, key))?;
             }
         }
         if ["ShowStyle", "Hideguildlogos", "MuteOthersVoice"].into_iter().any(changed) {
@@ -393,11 +249,21 @@ impl Engine {
             })?;
         Ok(())
     }
+    /// Runs a chat command, then shows and hides what it changed.
     pub(super) fn command(
         self: &Arc<Self>,
         dispatch: &mut Dispatch,
         args: &[String],
     ) -> Result<()> {
+        let prev = self.settings.data_shared();
+        let result = self.run_command(dispatch, args);
+        let next = self.settings.data_shared();
+        if prev == next {
+            return result;
+        }
+        result.and(self.apply_settings(dispatch, &prev, &next))
+    }
+    fn run_command(self: &Arc<Self>, dispatch: &mut Dispatch, args: &[String]) -> Result<()> {
         let args: Vec<_> = args.iter().map(|arg| arg.to_lowercase()).collect();
         let key = args.first().map(String::as_str).unwrap_or("undefined");
         let arg = args.get(1).map(String::as_str).unwrap_or("undefined");
@@ -406,11 +272,18 @@ impl Engine {
         let present = |at: usize| args.get(at).is_some_and(|value| !value.is_empty());
         let cfg = self.settings.data_shared();
         let mut message = None;
+        let say = |text: String| {
+            Some(format!("<font color=\"{}\">{text}</font>.", self.color("GryC")))
+        };
+        let not_a_number = |text: &str| say(format!("'{text}' is not a number"));
         match key {
-            "b" => return self.command(dispatch, &["skills".into(), "blacklist".into()]),
-            "p" => return self.command(dispatch, &["party".into()]),
+            "b" => return self.run_command(dispatch, &["skills".into(), "blacklist".into()]),
+            "p" => return self.run_command(dispatch, &["party".into()]),
+            "g" | "gui" if !present(1) => return self.open_menu(dispatch),
             "g" | "gui" => return self.gui(dispatch, arg, arg2),
-            "0" | "1" | "2" | "3" => return self.command(dispatch, &["mode".into(), key.into()]),
+            // The menu that TERA draws itself.
+            "old" => return self.gui(dispatch, "undefined", "undefined"),
+            "0" | "1" | "2" | "3" => return self.run_command(dispatch, &["mode".into(), key.into()]),
             "m" | "mod" | "mode" | "state" => {
                 let mode = match arg {
                     "0" | "off" | "zero" => Some(0),
@@ -420,11 +293,6 @@ impl Engine {
                     _ => None,
                 };
                 if let Some(mode) = mode {
-                    if mode == 3 {
-                        self.players(dispatch, true)?;
-                    } else if super::ui::strict(&cfg["Mode"], &json!(3)) {
-                        self.players(dispatch, false)?;
-                    }
                     self.change(|cfg| {
                         cfg["Mode"] = json!(mode);
                         cfg["HideAllAbnormalities"] = json!(mode >= 2);
@@ -456,10 +324,7 @@ impl Engine {
             }
             "hide" => {
                 if !present(1) {
-                    message = Some(format!(
-                        "<font color=\"{}\">Invalid {arg2}</font>.",
-                        self.color("GryC")
-                    ));
+                    message = say("Type a player, class or role to hide".into());
                 } else if has(&cfg["PlayersBlacklist"], &json!(arg)) {
                     message = Some(format!(
                         "Player '{arg}' <font color=\"{}\">Already hidden</font>.",
@@ -497,21 +362,6 @@ impl Engine {
                                     .push(json!(arg));
                             }
                         })?;
-                        let names = {
-                            let state = self.state.lock().unwrap();
-                            ids(&state.users)
-                                .into_iter()
-                                .filter_map(|id| {
-                                    let event = state.users[&id].lock().unwrap();
-                                    (number(&event, "templateId") % 100.0
-                                        == crate::js_number::number(&data["model"]))
-                                    .then(|| string(&event, "name"))
-                                })
-                                .collect::<Vec<_>>()
-                        };
-                        for name in names {
-                            self.hide_player(dispatch, &name)?;
-                        }
                     }
                     message = Some(format!(
                         "Class/Role {arg} <font color=\"{}\">Hidden</font>.",
@@ -538,13 +388,11 @@ impl Engine {
                             self.color("GrnC")
                         ),
                     )?;
-                    self.hide_player(dispatch, arg)?;
                 }
             }
             "show" => {
                 if present(1) {
                     if has(&cfg["PlayersBlacklist"], &json!(arg)) {
-                        self.show_player(dispatch, arg)?;
                         self.change(|cfg| remove(&mut cfg["PlayersBlacklist"], arg))?;
                         message = Some(format!(
                             "Player '{arg}' <font color=\"{}\">Shown</font>.",
@@ -575,21 +423,6 @@ impl Engine {
                                 }
                                 cfg["ClassesData"][&id]["isHidden"] = json!(false);
                             })?;
-                            let names = {
-                                let state = self.state.lock().unwrap();
-                                ids(&state.hidden_users)
-                                    .into_iter()
-                                    .filter_map(|id| {
-                                        let event = state.hidden_users[&id].lock().unwrap();
-                                        (number(&event, "templateId") % 100.0
-                                            == crate::js_number::number(&data["model"]))
-                                        .then(|| string(&event, "name"))
-                                    })
-                                    .collect::<Vec<_>>()
-                            };
-                            for name in names {
-                                self.show_player(dispatch, &name)?;
-                            }
                         }
                         message = Some(format!(
                             "Class '{arg}' <font color=\"{}\">Shown</font>.",
@@ -597,10 +430,12 @@ impl Engine {
                         ));
                     } else {
                         message = Some(format!(
-                            "Class/Role '{arg}' <font color=\"{}\">Already shown</font>.",
+                            "'{arg}' <font color=\"{}\">Already shown</font>.",
                             self.color("RedC")
                         ));
                     }
+                } else {
+                    message = say("Type a player, class or role to show".into());
                 }
             }
             "party" => {
@@ -611,28 +446,6 @@ impl Engine {
                     ));
                 } else {
                     let hidden = self.toggle("OnlyParty")?;
-                    if hidden {
-                        let entries = {
-                            let state = self.state.lock().unwrap();
-                            ids(&state.users)
-                                .into_iter()
-                                .map(|id| {
-                                    let name = string(&state.users[&id].lock().unwrap(), "name");
-                                    let member = state.party.contains(&name);
-                                    (name, member)
-                                })
-                                .collect::<Vec<_>>()
-                        };
-                        for (name, member) in entries {
-                            if member {
-                                self.show_player(dispatch, &name)?;
-                            } else {
-                                self.hide_player(dispatch, &name)?;
-                            }
-                        }
-                    } else {
-                        self.players(dispatch, false)?;
-                    }
                     message = Some(format!(
                         "Everyone but party {}.",
                         self.status(hidden, "Hidden", "Shown")
@@ -699,7 +512,6 @@ impl Engine {
                 } else {
                     "HideOthersSummons"
                 })?;
-                self.npcs(dispatch, if own { "own" } else { "others" }, "", hidden)?;
                 message = Some(format!(
                     "{} summoned NPCs are {}.",
                     if own { "Own" } else { "Others" },
@@ -720,8 +532,9 @@ impl Engine {
                             .map(|(id, _)| id.clone())
                     });
                     if let Some(id) = found {
-                        let numeric = crate::js_number::number_string(arg3);
-                        if present(3) && !numeric.is_nan() && numeric < 50.0 {
+                        if present(3) && number_typed(arg3).is_none_or(|skill| skill >= 50.0) {
+                            message = say(format!("Skill numbers go from 0 to 49, not '{arg3}'"));
+                        } else if present(3) {
                             let existed =
                                 has(&cfg["ClassesData"][&id]["CD_SkillsBlacklist"], &json!(arg3));
                             self.change(|cfg| {
@@ -757,21 +570,19 @@ impl Engine {
                             self.color("RedC")
                         ));
                     }
+                } else {
+                    message = say("Type 'skill blacklist', or 'skill class' and a class".into());
                 }
             }
             "npcs" | "npc" => {
-                if arg == "hide" && present(2) && present(3) {
+                if let Some(bad) = [arg2, arg3].into_iter().enumerate().find_map(|(at, text)| {
+                    (arg == "hide" && present(at + 2) && number_typed(text).is_none()).then_some(text)
+                }) {
+                    message = not_a_number(bad);
+                } else if arg == "hide" && present(2) && present(3) {
                     let existed = super::ui::array(&cfg["NpcsBlacklist"])
                         .iter()
                         .any(|v| v["zone"] == arg2 && v["templateId"] == arg3);
-                    if flag(&cfg, "HideBlacklistedNpcs") {
-                        self.npc_type(
-                            dispatch,
-                            crate::js_number::number_string(arg2),
-                            crate::js_number::number_string(arg3),
-                            !existed,
-                        )?;
-                    }
                     self.change(|cfg| {
                         let list = cfg["NpcsBlacklist"].as_array_mut().unwrap();
                         if existed {
@@ -790,9 +601,6 @@ impl Engine {
                     ));
                 } else {
                     let hidden = self.toggle("HideBlacklistedNpcs")?;
-                    if arg != "hide" {
-                        self.npcs(dispatch, "bl", "", hidden)?;
-                    }
                     message = Some(format!(
                         "Blacklisted NPCs {}.",
                         self.status(hidden, "Hidden", "Shown")
@@ -869,7 +677,11 @@ impl Engine {
                         ))
                     }
                     "blacklist" => {
-                        if present(2) && present(3) {
+                        if present(2) && !(matches!(arg2, "add" | "remv") && present(3)) {
+                            message = say("Type 'add' or 'remv', then a number".into());
+                        } else if present(2) && present(3) && number_typed(arg3).is_none() {
+                            message = not_a_number(arg3);
+                        } else if present(2) && present(3) {
                             let item = crate::js_number::number_string(arg3);
                             let entry = json!(item);
                             let existed = has(&cfg[list], &entry);
@@ -965,28 +777,15 @@ impl Engine {
                 }
             }
             "guildlogo" | "costume" | "style" => {
-                if self.state.lock().unwrap().switch {
-                    message = Some(format!(
-                        "<font color=\"{}\">Try again in 3 seconds</font>.",
-                        self.color("PnkC")
-                    ));
+                let (field, label) = if key == "guildlogo" {
+                    ("Hideguildlogos", "Guild Logos")
                 } else {
-                    let enabled = self.toggle(if key == "guildlogo" {
-                        "Hideguildlogos"
-                    } else {
-                        "ShowStyle"
-                    })?;
-                    self.refresh(dispatch)?;
-                    message = Some(format!(
-                        "{} {}.",
-                        if key == "guildlogo" {
-                            "Guild Logos"
-                        } else {
-                            "Style of NPCs & others"
-                        },
-                        self.status(enabled, "Hidden", "Shown")
-                    ));
-                }
+                    ("ShowStyle", "Style of NPCs & others")
+                };
+                message = Some(format!(
+                    "{label} {}.",
+                    self.status(self.toggle(field)?, "Hidden", "Shown")
+                ));
             }
             "quicklink" => {
                 let pair = match arg {
@@ -1022,7 +821,9 @@ impl Engine {
                 } else {
                     ("DropBlacklist", "HideBlacklistedDrop", "Drops")
                 };
-                if arg == "hide" && present(2) {
+                if arg == "hide" && present(2) && number_typed(arg2).is_none() {
+                    message = not_a_number(arg2);
+                } else if arg == "hide" && present(2) {
                     let item = json!(crate::js_number::number_string(arg2));
                     let existed = has(&cfg[list], &item);
                     self.change(|cfg| {
@@ -1045,14 +846,9 @@ impl Engine {
                     ));
                 } else {
                     let hidden = self.toggle(toggle)?;
-                    let displayed = if own && arg == "hide" {
-                        crate::settings::truthy(&cfg[list])
-                    } else {
-                        hidden
-                    };
                     message = Some(format!(
                         "Blacklisted {label} {}.",
-                        self.status(displayed, "Hidden", "Shown")
+                        self.status(hidden, "Hidden", "Shown")
                     ));
                 }
             }
@@ -1063,7 +859,6 @@ impl Engine {
                 } else {
                     "HideOthersServants"
                 })?;
-                self.npcs(dispatch, "pet", if own { "own" } else { "others" }, hidden)?;
                 message = Some(format!(
                     "{} {}.",
                     if own {
@@ -1114,7 +909,7 @@ impl Engine {
                 self.chat.log(if enabled{"\x1b[94mINFO\x1b[34m [FPS-UTILS]\x1b[39m - Steam Mode has been enabled, No messages will be sent in-game messages until its disabled."}else{"\x1b[94mINFO\x1b[34m [FPS-UTILS]\x1b[39m - Steam Mode has been disabled."});
             }
             "help" | "h" => return self.gui(dispatch, "help", "undefined"),
-            _ => return self.gui(dispatch, "undefined", "undefined"),
+            _ => return self.open_menu(dispatch),
         }
         if let Some(message) = message {
             self.message(dispatch, &message)?;

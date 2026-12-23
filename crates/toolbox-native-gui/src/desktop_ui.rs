@@ -837,8 +837,34 @@ impl Launcher {
     /// Opens the settings page a chat command asked for.
     fn open_asked_page(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         if let Some(id) = id.filter(|_| !self.closing) {
+            if let Some((id, game)) = toolbox_native::mod_windows::requested(&id) {
+                let ask = self.game_menu(id, (game != 0).then_some(game), cx);
+                // Drawing the Dynamic Day page needs this view, so open the window after this.
+                cx.defer(move |cx| {
+                    let (controller, name) = (ask.controller.clone(), ask.name.clone());
+                    if let Err(error) = crate::game_menu::GameMenu::open(ask, cx) {
+                        controller.lock().unwrap().note("ERR", format!("[{name}] Opening the window: {error:#}"));
+                    }
+                });
+                return;
+            }
             self.mod_settings(&id, cx);
             cx.activate(true);
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn controller(&self) -> Arc<Mutex<Controller>> {
+        self.controller.clone()
+    }
+    /// What the window over the game needs to show a mod's page.
+    pub(crate) fn game_menu(&self, id: &str, game: Option<u64>, cx: &mut Context<Self>) -> crate::game_menu::Ask {
+        crate::game_menu::Ask {
+            id: id.into(),
+            name: self.state.details.get(id).map_or_else(|| id.into(), |detail| detail.name.clone()),
+            game,
+            look: Self::game_menu_look(&self.state.theme_color),
+            controller: self.controller.clone(),
+            launcher: cx.entity(),
         }
     }
     fn adopt_state(&mut self, state: ViewState) {

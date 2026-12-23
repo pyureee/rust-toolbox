@@ -593,6 +593,20 @@ impl Launcher {
             self.preview_transparency.unwrap_or(self.state.transparency),
         )
     }
+    /// The launcher's colors for the menu that opens over the game.
+    pub(crate) fn game_menu_look(theme_color: &str) -> crate::game_menu::Look {
+        let p = Palette::new(theme_color, 0);
+        // Black themes get the dark gray they have in the launcher.
+        let back = if p.tint & 0xf0f0f0 == 0 { 0x14161a } else { p.tint };
+        crate::game_menu::Look {
+            back,
+            panel: p.well(),
+            edge: p.soft_edge(),
+            ink: p.ink(),
+            muted: p.muted(),
+            accent: p.accent(),
+        }
+    }
     fn sync_colors(&mut self, cx: &mut Context<Self>) {
         let tint = self.palette().tint;
         for (input, value) in self.colors.iter().zip([

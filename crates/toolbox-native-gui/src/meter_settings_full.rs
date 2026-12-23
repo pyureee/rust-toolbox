@@ -72,7 +72,7 @@ const PAGE_NOTES: [(&str, &str); 13] = [
     ("Detection", "What the meter counts, and how it finds bosses."),
     ("Meter window", "How the meter window behaves and looks."),
     ("Row layout", "Pick the columns each role shows on the meter."),
-    ("Text to speech", "Spoken alerts from your event rules."),
+    ("Text to speech", "How your spoken alerts sound."),
     ("Boss HP bar", "The boss health window shown during fights."),
     ("Realtime graph", "The damage graph under the meter rows."),
     ("Upload servers", "Fights are sent to every server that's on."),
@@ -386,7 +386,20 @@ impl MeterSettings {
                         "Show AFK events in game",
                         enabled,
                     ),
-                    Action("events", "Edit event rules", enabled),
+                    Toggle(
+                        "advanced.popup_click_through",
+                        "Click through notifications",
+                        enabled,
+                    ),
+                    Number(
+                        "advanced.popup_transparency",
+                        "Notification transparency",
+                        0.,
+                        1.,
+                        0.01,
+                        enabled,
+                    ),
+                    Action("events", "Edit alerts", enabled),
                     Action("test-alert", "Test alert", enabled),
                 ]
             }
@@ -543,6 +556,8 @@ impl MeterSettings {
                 .update_meter_preferences(self.id, self.draft.clone(), false)
                 .err()
                 .map(|error| format!("{error:#}"));
+            // One that is on screen changes along, also without a game.
+            crate::meter_notify::Popup::sync_preferences(&self.draft, cx);
         }
         cx.notify();
     }
@@ -562,7 +577,7 @@ impl MeterSettings {
     ) -> impl IntoElement {
         let weak = cx.weak_entity();
         let ratio = ((value - min) / (max - min)).clamp(0., 1.) as f32;
-        let formatted = if path.ends_with("opacity") {
+        let formatted = if path.ends_with("opacity") || path.ends_with("transparency") {
             format!("{:.0}%", value * 100.)
         } else {
             let plain = format!("{value:.2}")

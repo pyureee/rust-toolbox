@@ -183,6 +183,11 @@ fn evaluator_handles_afk_ingame_toggle_multi_id_and_crystalbind_types() {
     let shown = evaluator.evaluate_with_options(&meter, &catalog, &afk_signal, now + 10_000_000, true, false, true);
     assert_eq!(shown.len(), 1);
     assert_eq!(shown[0].title, "Whisper: Ally");
+    assert_eq!(shown[0].whisper, "hi");
+    // Only a whisper brings its text along.
+    let ready = [Signal::Afk { title: "Combat ready check".into(), body: "Combat ready check".into() }];
+    let shown = evaluator.evaluate_with_options(&meter, &catalog, &ready, now + 10_000_000, true, false, true);
+    assert_eq!(shown[0].whisper, "");
 
     // Food with 10s remaining (< 30s) triggers Ending with formatted hh:mm:ss time_left.
     meter.buff(1, 70221, 1, 1, Some(200_000_000), now);
