@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 use toolbox_native::{
-    frontend::{Controller, ViewState},
+    frontend::{Controller, ModFilter, ViewState},
     profile::Module,
 };
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -21,21 +21,7 @@ enum Tab {
     Settings,
     ModSettings,
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ModFilter {
-    All,
-    Enabled,
-    Disabled,
-}
-impl ModFilter {
-    fn shows(self, active: bool) -> bool {
-        match self {
-            Self::All => true,
-            Self::Enabled => active,
-            Self::Disabled => !active,
-        }
-    }
-}
+
 /// Which log levels the Log page shows. Matches, selection and copying
 /// follow the same set of rows.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -758,6 +744,7 @@ impl Launcher {
                 mods_news.next(Duration::from_secs(1), &executor).await;
             }
         }).detach();
+        let mod_filter = controller.lock().unwrap().mod_filter();
         let mut view = Self {
             saved_features,
             live_modules: None,
@@ -765,7 +752,7 @@ impl Launcher {
             state,
             filter,
             filter_text: String::new(),
-            mod_filter: ModFilter::All,
+            mod_filter,
             mod_index: std::cell::OnceCell::new(),
             mod_filter_cache: None,
             mod_rows: Default::default(),

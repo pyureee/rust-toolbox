@@ -659,6 +659,52 @@ mod news_tests {
         page.close();
     }
 
+    #[test]
+    fn my_mods_opens_with_the_filter_that_was_last_picked() {
+        let root = std::env::temp_dir().join(format!("toolbox-mod-filter-{}", std::process::id()));
+        toolbox_native::profile::init_demo(&root).unwrap();
+        // Starts the app, opens My Mods, and returns the filter it starts with after clicking another.
+        let pick = |button: &'static str| {
+            let controller = Controller::open(&root).unwrap();
+            let app = gpui::TestAppContext::single();
+            let window = app
+                .update(|cx| {
+                    let bounds = gpui::Bounds { origin: gpui::point(px(0.), px(0.)), size: gpui::size(px(1295.), px(708.)) };
+                    let options = gpui::WindowOptions {
+                        window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
+                        ..Default::default()
+                    };
+                    cx.open_window(options, |_, cx| cx.new(|cx| Launcher::new(controller, true, cx)))
+                })
+                .unwrap();
+            let mut view = gpui::VisualTestContext::from_window(window.into(), &app);
+            let started = window
+                .update(&mut view.cx, |view, _, cx| {
+                    view.tab = Tab::Mods;
+                    cx.notify();
+                    view.mod_filter
+                })
+                .unwrap();
+            view.run_until_parked();
+            view.update(|window, cx| {
+                let _ = window.draw(cx);
+            });
+            let bounds = view.debug_bounds(button).unwrap_or_else(|| panic!("{button} is not on the page"));
+            view.simulate_click(bounds.center(), gpui::Modifiers::default());
+            window.update(&mut view.cx, |_, window, _| window.remove_window()).unwrap();
+            view.run_until_parked();
+            // The launcher's own timers notice that it is gone, and let go of the profile.
+            view.executor().advance_clock(Duration::from_secs(2));
+            view.run_until_parked();
+            started
+        };
+        assert_eq!(pick("mod-filter-enabled"), ModFilter::All);
+        assert_eq!(pick("mod-filter-disabled"), ModFilter::Enabled);
+        assert_eq!(pick("mod-filter-all"), ModFilter::Disabled);
+        assert_eq!(pick("mod-filter-all"), ModFilter::All);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     /// Closed cards that cannot be seen are not built, so they must all be as tall as each other.
     #[test]
     fn my_mods_cards_open_and_close_the_same_when_only_the_visible_ones_are_built() -> anyhow::Result<()> {

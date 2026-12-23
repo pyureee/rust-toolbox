@@ -226,8 +226,10 @@ fn segments(p: Palette) -> gpui::Div {
 }
 
 fn segment(id: impl Into<gpui::ElementId>, selected: bool, ink: u32, p: Palette) -> gpui::Stateful<gpui::Div> {
+    let id = id.into();
     div()
-        .id(id)
+        .debug_selector(|| id.to_string())
+        .id(id.clone())
         .h(px(30.))
         .px(px(12.))
         .flex()
@@ -1445,6 +1447,15 @@ impl Launcher {
             .child(list)
             .into_any_element()
     }
+    /// Picks which mods are listed, also for the next time the app starts.
+    fn show_mods(&mut self, filter: ModFilter, cx: &mut Context<Self>) {
+        self.mod_filter = filter;
+        let mut controller = self.controller.lock().unwrap();
+        if let Err(error) = controller.set_mod_filter(filter) {
+            controller.note("WARN", format!("[launcher] Could not save the My Mods filter: {error:#}"));
+        }
+        cx.notify();
+    }
     fn mods_page(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let modules: Vec<usize> = self.mod_filter_cache.as_ref().map_or_else(
             || {
@@ -1469,10 +1480,9 @@ impl Launcher {
                         .child("Show all mods")
                         .on_click(cx.listener(|view, _, _, cx| {
                             view.filter_text.clear();
-                            view.mod_filter = ModFilter::All;
                             view.filter
                                 .update(cx, |input, cx| input.set_text(String::new(), cx));
-                            cx.notify();
+                            view.show_mods(ModFilter::All, cx);
                         })),
                 )
                 .into_any_element()
@@ -1504,26 +1514,17 @@ impl Launcher {
                     .child(
                         segment("mod-filter-all", self.mod_filter == ModFilter::All, p.muted(), p)
                             .child("All")
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.mod_filter = ModFilter::All;
-                                cx.notify();
-                            })),
+                            .on_click(cx.listener(|view, _, _, cx| view.show_mods(ModFilter::All, cx))),
                     )
                     .child(
                         segment("mod-filter-enabled", self.mod_filter == ModFilter::Enabled, p.muted(), p)
                             .child("Enabled")
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.mod_filter = ModFilter::Enabled;
-                                cx.notify();
-                            })),
+                            .on_click(cx.listener(|view, _, _, cx| view.show_mods(ModFilter::Enabled, cx))),
                     )
                     .child(
                         segment("mod-filter-disabled", self.mod_filter == ModFilter::Disabled, p.muted(), p)
                             .child("Disabled")
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.mod_filter = ModFilter::Disabled;
-                                cx.notify();
-                            })),
+                            .on_click(cx.listener(|view, _, _, cx| view.show_mods(ModFilter::Disabled, cx))),
                     ),
             );
         div()

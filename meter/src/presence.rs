@@ -171,7 +171,8 @@ impl State {
 
     pub fn activity(&self, ctx: Context<'_>) -> Option<Value> {
         let p = ctx.settings;
-        if !p.rich_presence || !p.notifications || self.phase == Phase::Disconnected {
+        // The original meter also hid this with its chat and notifications switch off.
+        if !p.rich_presence || self.phase == Phase::Disconnected {
             return None;
         }
         let strings = Strings::get(&p.ui_language, ctx.system_ui_locale);

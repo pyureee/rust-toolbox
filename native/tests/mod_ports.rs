@@ -3471,6 +3471,63 @@ fn mod_switch_commands_save_before_disconnect() {
 }
 
 #[test]
+fn pinger_report_sums_up_the_connection_without_loading_screens() {
+    let temp = tempfile::tempdir().unwrap();
+    let time = Arc::new(AtomicU64::new(1_000_000));
+    let Some(mut game) = session(temp.path(), "pinger.js", time.clone()) else { return; };
+    // Answers this many pings, one a second, each after `ms`.
+    let answer = |game: &mut ModSession, count: usize, ms: u64| {
+        for _ in 0..count {
+            time.fetch_add(ms, Ordering::Relaxed);
+            packet(game, "S_RESPONSE_GAMESTAT_PONG", 1, json!({}));
+            time.fetch_add(1000 - ms, Ordering::Relaxed);
+            game.tick().unwrap();
+        }
+    };
+    let say = |game: &mut ModSession, line: &str| {
+        game.connection().dispatch.emitted_packets.clear();
+        assert!(game.execute(line).unwrap(), "{line}");
+        let d = &mut game.connection().dispatch;
+        let said: Vec<_> = std::mem::take(&mut d.emitted_packets)
+            .into_iter()
+            .filter(|p| d.name_for_opcode(p.opcode) == Some("S_PRIVATE_CHAT"))
+            .collect();
+        assert_eq!(said.len(), 1, "{line}");
+        let fields = d.parse_packet("S_PRIVATE_CHAT", Some(1), &said[0].data).unwrap();
+        toolbox_native::game_model::value(&fields["message"]).as_str().unwrap().to_owned()
+    };
+    let spawn = |game: &mut ModSession| packet(game, "S_SPAWN_ME", 3, json!({"gameId":111,"alive":true}));
+    let good = "average ping 50 ms, average jitter <font color=\"#00FF00\">0 ms</font>, no ping spikes. \
+        Connection: <font color=\"#00FF00\">Excellent</font>";
+
+    packet(&mut game, "S_LOGIN", 14, json!({"gameId":111,"name":"Hero","templateId":10101,"alive":true}));
+    spawn(&mut game);
+    // Slow while the game loads: not part of the report.
+    answer(&mut game, 14, 900);
+    assert!(say(&mut game, "pinger report").contains("Not enough pings measured yet."));
+    answer(&mut game, 31, 50);
+    let report = say(&mut game, "Pinger REPORT");
+    assert!(report.contains("Last 30 sec: ") && report.ends_with(good), "{report}");
+    // The same goes for a later loading screen.
+    packet(&mut game, "S_LOAD_TOPO", 3, json!({"zone":13}));
+    answer(&mut game, 5, 900);
+    spawn(&mut game);
+    answer(&mut game, 14, 900);
+    answer(&mut game, 300, 50);
+    let report = say(&mut game, "pinger report");
+    assert!(report.contains("Last 5 min: ") && report.ends_with(good), "{report}");
+    // Asking for a report leaves the switch alone.
+    assert!(say(&mut game, "pinger").ends_with("Pinger disabled."));
+    assert!(say(&mut game, "pinger report").contains("Pinger is off."));
+    assert!(say(&mut game, "pinger").ends_with("Pinger enabled."));
+    // Switched on in the middle of the game, it doesn't know yet that you are in it.
+    game.execute("toolbox unload pinger.js").unwrap();
+    game.execute("toolbox load pinger.js").unwrap();
+    assert!(say(&mut game, "pinger report").ends_with("Pinger starts measuring after your next loading screen."));
+    assert!(game.runtime_errors().is_empty(), "{:?}", game.runtime_errors());
+}
+
+#[test]
 fn auto_pot_follows_list_edits_live_and_saves_chat_switches() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();

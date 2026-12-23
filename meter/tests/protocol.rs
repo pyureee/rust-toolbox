@@ -180,8 +180,9 @@ fn presence_replay_matches_asura_dll_frames_and_clears_on_the_same_events() {
         state.presence.show_party = true;
     }
     check("lobby", &settings);
+    // Only its own switch hides it, unlike "chat_off" in the original meter.
     settings.notifications = false;
-    check("chat_off", &settings);
+    check("lobby", &settings);
     settings.notifications = true;
     settings.rich_presence = false;
     check("rich_presence_off", &settings);

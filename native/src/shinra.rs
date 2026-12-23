@@ -1370,9 +1370,14 @@ mod tests {
         changed.appearance.tank_metrics[2] = presentation::Metric::Deaths;
         changed.advanced.notifications = false;
         registry.configure(id, changed).unwrap();
+        assert!(registry.discord_activity().is_some(), "alerts and the Discord status are separate switches");
+        let mut changed = registry.snapshot()[0].preferences.to_owned_preferences();
+        changed.advanced.rich_presence = false;
+        registry.configure(id, changed).unwrap();
         assert!(registry.discord_activity().is_none(), "live preferences must clear a connected session");
         let mut changed = registry.snapshot()[0].preferences.to_owned_preferences();
         changed.advanced.notifications = true;
+        changed.advanced.rich_presence = true;
         registry.configure(id, changed).unwrap();
         assert!(registry.discord_activity().is_some());
         registry.action(id, "pause").unwrap();

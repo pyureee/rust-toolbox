@@ -88,6 +88,25 @@ pub struct PollToken {
     engine: Option<Snapshot>,
     loggers: Arc<[crate::logger::registry::View]>,
 }
+/// Which mods My Mods lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ModFilter {
+    Enabled,
+    Disabled,
+    #[default]
+    #[serde(other)]
+    All,
+}
+impl ModFilter {
+    pub fn shows(self, active: bool) -> bool {
+        match self {
+            Self::All => true,
+            Self::Enabled => active,
+            Self::Disabled => !active,
+        }
+    }
+}
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(default)]
 struct Preferences {
@@ -98,6 +117,8 @@ struct Preferences {
     clean_start: bool,
     #[serde(rename = "turnOffAutoUpdates")]
     auto_updates_off: bool,
+    #[serde(rename = "modFilter")]
+    mod_filter: ModFilter,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -106,6 +127,7 @@ impl Default for Preferences {
             transparency: 37,
             clean_start: true,
             auto_updates_off: false,
+            mod_filter: ModFilter::All,
         }
     }
 }
@@ -873,6 +895,19 @@ impl Controller {
         self.touch();
         Ok(())
     }
+    pub fn mod_filter(&self) -> ModFilter {
+        self.preferences.mod_filter
+    }
+    pub fn set_mod_filter(&mut self, filter: ModFilter) -> Result<()> {
+        if self.preferences.mod_filter == filter {
+            return Ok(());
+        }
+        let mut preferences = self.preferences.clone();
+        preferences.mod_filter = filter;
+        crate::desktop::write_json(&self.root.join("desktop-ui.json"), &preferences)?;
+        self.preferences = preferences;
+        Ok(())
+    }
     pub fn set_clean_start(&mut self, enabled: bool) -> Result<()> {
         let mut preferences = self.preferences.clone();
         preferences.clean_start = enabled;
@@ -1606,8 +1641,18 @@ mod tests {
         assert!(state.clean_start);
         assert!(state.auto_updates_off);
         ui.set_auto_updates_off(false).unwrap();
+        assert_eq!(ui.mod_filter(), ModFilter::All);
+        ui.set_mod_filter(ModFilter::Enabled).unwrap();
         drop(ui);
-        assert!(!Controller::open(&root).unwrap().snapshot().auto_updates_off);
+        let ui = Controller::open(&root).unwrap();
+        assert!(!ui.snapshot().auto_updates_off);
+        assert_eq!(ui.mod_filter(), ModFilter::Enabled);
+        drop(ui);
+        // A filter this version doesn't know leaves the other preferences alone.
+        std::fs::write(root.join("desktop-ui.json"), r#"{"transparency":17,"modFilter":"favorites"}"#).unwrap();
+        let ui = Controller::open(&root).unwrap();
+        assert_eq!((ui.mod_filter(), ui.snapshot().transparency), (ModFilter::All, 17));
+        drop(ui);
         assert!(
             !root.join("logs").exists(),
             "Launcher logs must stay in memory"
