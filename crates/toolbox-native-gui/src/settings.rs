@@ -94,6 +94,7 @@ fn field_label(module: &str, key: &str) -> String {
         "true-everful-nostrum" => &[nostrum::SWITCHES],
         "achievement-tracker" => &[achievements::SWITCHES],
         "warrior-scythe-counter" => &[scythe::SWITCHES],
+        "pinger.js" => &[pinger::SWITCHES],
         _ => &[],
     };
     let switch = switches.iter().copied().flatten().find(|(name, ..)| *name == key);
@@ -760,7 +761,7 @@ impl SettingsWindow {
     ) -> gpui::AnyElement {
         let p = self.colors;
         let skill_key = key.starts_with("macro.key.");
-        let compact = matches!(self.id.as_str(), "ping-remover-legacy" | "fps-utils" | "tera-guide" | "ngsp_100" | "true-everful-nostrum" | "translate-chat" | "achievement-tracker" | "warrior-scythe-counter")
+        let compact = matches!(self.id.as_str(), "ping-remover-legacy" | "fps-utils" | "tera-guide" | "ngsp_100" | "true-everful-nostrum" | "translate-chat" | "achievement-tracker" | "warrior-scythe-counter" | "pinger.js")
             || skill_key
             || key.starts_with("macro.repeat.")
             || key.starts_with("macro.active.");
@@ -1081,6 +1082,7 @@ mod ngsp;
 mod ninja;
 mod nostrum;
 mod notify;
+mod pinger;
 mod priest;
 #[cfg(all(test, feature = "ui-verify"))]
 mod page_test;
@@ -1265,6 +1267,7 @@ impl Render for SettingsWindow {
                                 "warrior-scythe-counter" => "Warrior Scythe Counter".to_string(),
                                 "warrior-edge-ui" => "Warrior Edge UI".to_string(),
                                 "battle-notify" => "Battle Notify".to_string(),
+                                "pinger.js" => "Pinger".to_string(),
                                 "tera-guide" => "TERA Guide".to_string(),
                                 _ => self.name.clone(),
                             }),
@@ -1310,6 +1313,7 @@ impl Render for SettingsWindow {
                 "achievement-tracker" => "Tells you each time you get closer to finishing an achievement.",
                 "warrior-scythe-counter" => "Counts how many of your Scythes and Aerial Scythes hit during Deadly Gamble.",
                 "battle-notify" => "Tells you in game when a skill is ready, a buff runs out, and more. Changes work right away.",
+                "pinger.js" => "Shows your ping in game, and tells you how good your connection is.",
                 "warrior-edge-ui" => "Shows your Warrior's edge in a small window over the game. Changes show in game right away.",
                 "priest-colors" => "Gives the Priest's skills new colors. Only you see them.",
                 "emulator-swapper" => "Turns on Ping Remover or NGSP for you, depending on the class you log in to.",
@@ -1341,6 +1345,7 @@ impl Render for SettingsWindow {
             "warrior-scythe-counter" => Some(self.scythe_section(on, cx)),
             "warrior-edge-ui" => Some(self.edge_section(loaded(&self.id), cx)),
             "battle-notify" => Some(self.notify_section(loaded(&self.id), cx)),
+            "pinger.js" => Some(self.pinger_section(on, by_chat, cx)),
             "emulator-swapper" => {
                 let installed = |id: &str| modules.iter().any(|module| module.id == id);
                 Some(self.swapper_section(on, installed, cx))

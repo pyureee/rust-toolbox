@@ -52,6 +52,7 @@ mod negotiate;
 mod ngsp;
 pub mod packet;
 pub mod ping;
+mod boss_fight;
 mod pinger;
 mod party_deaths;
 pub mod edge_ui;

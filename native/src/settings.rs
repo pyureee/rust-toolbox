@@ -282,7 +282,8 @@ impl Settings {
                 Some(3.0),
                 json!({"silent_mode":false,"login_message":true,"private_channel_name":"Toolbox","public_enable":true,"hide_module_names":false}),
             ),
-            "anti-bodyblock" | "pinger.js" => (None, json!({"enabled":true})),
+            "anti-bodyblock" => (None, json!({"enabled":true})),
+            "pinger.js" => (None, json!({"enabled":true, crate::pinger::AFTER_BOSS:false})),
             "barsetrum.js" => (None, json!({"enabled":false})),
             "afker" => (Some(81.3), json!({"enabled":true,"logs":false})),
             "auto-wine" => (Some(1.0), json!({"enabled":true})),
@@ -493,6 +494,10 @@ impl Settings {
             ensure!(document.is_object(), "Invalid native configuration");
             if matches!(id, "anti-bodyblock" | "pinger.js" | "barsetrum.js") && document.get("enabled").is_none() {
                 document["enabled"] = json!(id != "barsetrum.js");
+            }
+            // Files from before this setting don't have it.
+            if id == "pinger.js" && !document[crate::pinger::AFTER_BOSS].is_boolean() {
+                document[crate::pinger::AFTER_BOSS] = json!(false);
             }
             if id == "broker-watcher" {
                 crate::broker_watcher::validate_settings_value(&document)?;

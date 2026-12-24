@@ -249,7 +249,7 @@
                       "name":  "pinger.js",
                       "author":  "",
                       "version":  "",
-                      "settings":  false
+                      "settings":  true
                   },
     "resistance-tracker":  {
                                "name":  "Boss True Resistance",

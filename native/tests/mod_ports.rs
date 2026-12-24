@@ -297,7 +297,7 @@ fn session_input_settings(
         ("SMT_OTHER".into(), 124),
     ]));
     let camera = CameraStore::load(&root.join("camera-control.json")).unwrap();
-    let needs_model = (matches!(id, "fps-utils" | "broker-watcher") && bank.is_some()) || matches!(
+    let needs_model = (matches!(id, "fps-utils" | "broker-watcher" | "pinger.js") && bank.is_some()) || matches!(
         id,
         "translate-chat"
             | "battle-notify"
@@ -3468,6 +3468,92 @@ fn mod_switch_commands_save_before_disconnect() {
             assert_eq!(game.module_settings(id).unwrap()[if id == "auto-cutscene" { "enable" } else { "enabled" }], expected, "{command}");
         }
     }
+}
+
+#[test]
+fn pinger_reports_the_connection_after_each_boss_fight() {
+    let temp = tempfile::tempdir().unwrap();
+    let time = Arc::new(AtomicU64::new(1_000_000));
+    let bank = toolbox_native::settings::Bank::new(temp.path());
+    let Some(mut game) = session_input_settings(temp.path(), "pinger.js", time.clone(), None, Some(bank.clone())) else { return; };
+    let settings = bank.get("pinger.js").unwrap();
+    // Answers this many pings, one a second, and returns the reports.
+    let answer = |game: &mut ModSession, count: usize, ms: u64| {
+        game.connection().dispatch.emitted_packets.clear();
+        for _ in 0..count {
+            time.fetch_add(ms, Ordering::Relaxed);
+            packet(game, "S_RESPONSE_GAMESTAT_PONG", 1, json!({}));
+            time.fetch_add(1000 - ms, Ordering::Relaxed);
+            game.tick().unwrap();
+        }
+        let d = &mut game.connection().dispatch;
+        std::mem::take(&mut d.emitted_packets)
+            .into_iter()
+            .filter_map(|p| {
+                if d.name_for_opcode(p.opcode) != Some("S_PRIVATE_CHAT") { return None; }
+                let fields = d.parse_packet("S_PRIVATE_CHAT", Some(1), &p.data).unwrap();
+                Some(toolbox_native::game_model::value(&fields["message"]).as_str().unwrap().to_owned())
+            })
+            .filter(|text| text.contains("Connection:"))
+            .collect::<Vec<_>>()
+    };
+    let spawn = |game: &mut ModSession| packet(game, "S_SPAWN_ME", 3, json!({"gameId":111,"alive":true}));
+    let combat = |game: &mut ModSession, id: u64, on: bool| {
+        packet(game, "S_USER_STATUS", 3, json!({"gameId":id,"status":i32::from(on)}));
+    };
+    let boss = |game: &mut ModSession, hp: i64| {
+        packet(game, "S_BOSS_GAGE_INFO", 3, json!({"id":7,"huntingZoneId":3105,"templateId":1000,"curHp":hp,"maxHp":1000}));
+    };
+    let is_one = |said: Vec<String>, start: &str| assert!(said.len() == 1 && said[0].contains(start), "{start}: {said:?}");
+
+    packet(&mut game, "S_LOGIN", 14, json!({"gameId":111,"name":"Hero","templateId":10101,"alive":true}));
+    spawn(&mut game);
+    answer(&mut game, 20, 900);
+    // It is off until you turn it on.
+    assert_eq!(settings.data()["reportAfterBoss"], false);
+    combat(&mut game, 111, true);
+    boss(&mut game, 900);
+    answer(&mut game, 30, 50);
+    boss(&mut game, 0);
+    assert!(answer(&mut game, 30, 50).is_empty());
+
+    settings.change("reportAfterBoss", json!(true), true).unwrap();
+    // Longer than five minutes. Slow pings before and after it don't count.
+    boss(&mut game, 1000);
+    assert!(answer(&mut game, 5, 900).is_empty());
+    boss(&mut game, 999);
+    for hp in (100..500).rev() {
+        boss(&mut game, hp);
+        assert!(answer(&mut game, 1, 50).is_empty());
+    }
+    boss(&mut game, 0);
+    is_one(answer(&mut game, 30, 900), "Boss fight (6 min 40 sec): average ping 5");
+
+    // A party member's combat is not yours, and a wipe is told after the loading screen.
+    combat(&mut game, 111, false);
+    combat(&mut game, 222, true);
+    boss(&mut game, 900);
+    assert!(answer(&mut game, 60, 50).is_empty());
+    combat(&mut game, 111, true);
+    boss(&mut game, 800);
+    assert!(answer(&mut game, 60, 50).is_empty());
+    combat(&mut game, 111, false);
+    packet(&mut game, "S_LOAD_TOPO", 3, json!({"zone":13}));
+    assert!(answer(&mut game, 5, 900).is_empty());
+    spawn(&mut game);
+    is_one(answer(&mut game, 5, 900), "Boss fight (1 min): average ping 50 ms, ");
+    assert!(answer(&mut game, 60, 50).is_empty());
+
+    // Turned off in the middle of a fight.
+    combat(&mut game, 111, true);
+    boss(&mut game, 700);
+    answer(&mut game, 30, 50);
+    settings.change("reportAfterBoss", json!(false), true).unwrap();
+    boss(&mut game, 0);
+    assert!(answer(&mut game, 30, 50).is_empty());
+    assert!(game.runtime_errors().is_empty(), "{:?}", game.runtime_errors());
+    let saved: Value = serde_json::from_slice(&fs::read(temp.path().join("modules/pinger.js/config.json")).unwrap()).unwrap();
+    assert_eq!(saved["reportAfterBoss"], false);
 }
 
 #[test]

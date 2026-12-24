@@ -1341,6 +1341,7 @@ impl Launcher {
                 | "warrior-scythe-counter"
                 | "warrior-edge-ui"
                 | "battle-notify"
+                | "pinger.js"
                 | "preset-switch"
                 | "emulator-swapper"
                 | "tcc"
@@ -1732,6 +1733,7 @@ mod mod_index_tests {
             "warrior-scythe-counter",
             "warrior-edge-ui",
             "battle-notify",
+            "pinger.js",
             "preset-switch",
             "emulator-swapper",
             "tcc",
