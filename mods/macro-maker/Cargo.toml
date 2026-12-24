@@ -1,0 +1,27 @@
+[package]
+name = "toolbox-mod-macro-maker"
+# Raise this to give people an update of this mod.
+version = "1.0.1"
+edition.workspace = true
+publish = false
+license.workspace = true
+description = "Repeats keys while you hold them, and plays your own key macros."
+
+[features]
+# Without it there is only what the settings page in the app uses.
+default = ["mod"]
+mod = []
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+indexmap.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+toolbox-input = { path = "../../crates/toolbox-input" }
+toolbox-plugin.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+toolbox-core.workspace = true
+toolbox-native.workspace = true

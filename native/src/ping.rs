@@ -63,7 +63,7 @@ fn only_matched_game_pongs_establish_the_jitter_baseline() {
 }
 
 impl Ping {
-    #[cfg(test)]
+    #[doc(hidden)]
     pub fn prediction_fixture(
         library: Arc<Library>,
         runtime: Runtime,

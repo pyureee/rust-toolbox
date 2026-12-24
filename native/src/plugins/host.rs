@@ -139,7 +139,7 @@ impl api::Bank for Bank {
     }
 }
 
-struct Queries(Arc<Broker>);
+pub struct Queries(pub Arc<Broker>);
 impl api::Broker for Queries {
     fn request(&self, client: u64, owner: &Owner, request: api::Request, timeout_ms: u64) -> Result<Box<dyn api::Ticket>> {
         guarded(|| Ok(Box::new(self.0.request(client, owner, request, timeout_ms)?) as _))
@@ -258,10 +258,13 @@ impl api::Library for Library {
     fn location(&self, game_id: u64) -> Option<Value> { self.location(game_id) }
     fn direction(&self, game_id: u64) -> Option<f64> { self.direction(game_id) }
     fn in_group(&self, kind: &str, game_id: u64) -> bool { self.in_group(kind, game_id) }
-    fn group(&self, kind: &str) -> Value { self.group(kind) }
+    fn group(&self, kind: &str) -> Value {
+        // The party isn't one of the kinds of entities: its members may be out of sight.
+        if kind == "party" { self.party() } else { self.group(kind) }
+    }
 }
 
-fn game_model(model: &Arc<model::Model>) -> Arc<api::Model> {
+pub fn game_model(model: &Arc<model::Model>) -> Arc<api::Model> {
     let start = model.clone();
     Arc::new(api::Model {
         me: model.me.clone(),
@@ -286,6 +289,9 @@ where
 pub fn services(id: &str, services: &Services) -> api::Services {
     // Each mod knows its own name for when none is saved.
     let label = services.labels.get(id).cloned().unwrap_or_default();
+    if let Some(input) = services.client.as_ref().and_then(|client| client.input.clone()) {
+        crate::input::use_instead(&services.wake, input);
+    }
     api::Services {
         wake: services.wake.clone(),
         publisher: services.publisher.clone(),

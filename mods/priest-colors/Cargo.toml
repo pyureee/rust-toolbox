@@ -1,0 +1,26 @@
+[package]
+name = "toolbox-mod-priest-colors"
+# Raise this to give people an update of this mod.
+version = "1.0.1"
+edition.workspace = true
+publish = false
+license.workspace = true
+description = "Two new looks for the Priest's skill effects. Restart TERA to see changes."
+
+[features]
+# Without it there is only what the app needs to know of the mod.
+default = ["mod"]
+mod = []
+# A made-up game for tests.
+fixtures = ["mod"]
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toolbox-gpk = { path = "../../crates/toolbox-gpk" }
+toolbox-plugin.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+toolbox-native.workspace = true

@@ -299,6 +299,10 @@ impl Hub {
         }))
     }
     pub fn production() -> Result<Arc<Self>> {
+        if cfg!(test) {
+            // Another toolbox may be open on this PC.
+            return Self::bind("127.0.0.1:0".parse()?, "127.0.0.1:0".parse()?);
+        }
         Self::bind("127.0.0.61:5300".parse()?, "127.0.0.60:5301".parse()?)
     }
     pub fn http_address(&self) -> Option<SocketAddr> {

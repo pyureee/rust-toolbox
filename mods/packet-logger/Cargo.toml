@@ -1,0 +1,27 @@
+[package]
+name = "toolbox-mod-packet-logger"
+# Raise this to give people an update of this mod.
+version = "1.0.1"
+edition.workspace = true
+publish = false
+license.workspace = true
+description = "Shows what the game and the server send each other. For people who make mods."
+
+[features]
+# Without it there is only what the window in the app uses.
+default = ["mod"]
+mod = ["dep:anyhow", "dep:crossbeam-channel", "dep:indexmap", "dep:serde", "dep:tempfile", "dep:toolbox-core"]
+
+[dependencies]
+anyhow = { workspace = true, optional = true }
+chrono.workspace = true
+crossbeam-channel = { version = "0.5", optional = true }
+indexmap = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json.workspace = true
+tempfile = { workspace = true, optional = true }
+toolbox-core = { workspace = true, optional = true }
+toolbox-plugin.workspace = true
+
+[dev-dependencies]
+toolbox-native.workspace = true

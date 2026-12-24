@@ -20,8 +20,11 @@ pub mod commands;
 pub mod desk;
 #[cfg(feature = "host")]
 pub mod host;
+pub mod inspector;
 pub mod js_number;
+pub mod launch;
 pub mod library;
+pub mod windows;
 
 pub use api::{
     Connection, CowHookOutcome, Customize, Dispatch, EventMetadata, FieldValue, FlatArray, FlatField, FlatLayout,
@@ -216,7 +219,7 @@ impl api::Port {
 }
 
 /// A panic must not leave the DLL: the app has its own copy of Rust and couldn't handle it.
-fn caught<T>(work: impl FnOnce() -> T) -> api::Caught<T> {
+pub fn caught<T>(work: impl FnOnce() -> T) -> api::Caught<T> {
     catch_unwind(AssertUnwindSafe(work)).map_err(|panic| {
         let text = panic.downcast_ref::<&str>().map(|text| (*text).to_owned());
         text.or_else(|| panic.downcast_ref::<String>().cloned()).unwrap_or_else(|| "panicked".into())

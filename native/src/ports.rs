@@ -147,9 +147,16 @@ impl Port {
         Self { owner: owner.clone(), settings: None, save: false, cleanup: None, poll: None, save_state: None, restore_state: None }
     }
 }
+/// What the app's windows show of all connections of one run.
+#[derive(Default)]
+pub struct Shared {
+    #[cfg(feature = "shinra-preview")]
+    pub meter: Arc<crate::shinra::Registry>,
+    pub logger: crate::plugins::inspector::Logger,
+}
 #[derive(Clone)]
 pub struct Services {
-    pub logger: Arc<crate::logger::registry::Registry>,
+    pub shared: Arc<Shared>,
     pub wake: crate::transport::WakeSlot,
     pub ping: Arc<Mutex<Option<Arc<crate::ping::Ping>>>>,
     pub tcp_stats: Arc<Mutex<crate::tcp_stats::Sampler>>,
@@ -247,7 +254,6 @@ impl Manager {
                         self.services.model.is_some(),
                         "{id} requires native game state"
                     ),
-                    "camera-control" => {}
                     _ => {
                         ensure!(
                             implemented(dependency),
@@ -357,7 +363,7 @@ impl Manager {
                 let id = name.to_lowercase();
                 if matches!(
                     id.as_str(),
-                    "command" | "tera-game-state" | "camera-control" | "ninja-skill-effects" | "priest-colors"
+                    "command" | "tera-game-state" | "ninja-skill-effects" | "priest-colors"
                 ) {
                     return Ok(false);
                 }

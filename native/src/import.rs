@@ -215,7 +215,7 @@ fn tcc(staging: &Path, info: &toolbox_core::ModInfo, source: &Path) -> Result<(M
     let mut files_seen = vec![];
     for path in files(source)? {
         let relative = path.strip_prefix(source)?.to_string_lossy().replace('\\', "/");
-        let own = relative == toolbox_tcc::settings::FILE || relative.starts_with("resources/config/") || relative == "resources/data/dungeon-defs.tsv"
+        let own = relative == crate::tcc::FILE || relative.starts_with("resources/config/") || relative == "resources/data/dungeon-defs.tsv"
             || relative == "resources/data/monsters/monsters-override.xml";
         if !own {
             continue;
@@ -549,14 +549,14 @@ pub fn install_local_native(
     }
     fs::rename(&assets, &target)?;
     if id == crate::ninja_skill_effects::ID {
-        // The session map anchor (see ninja_skill_effects::ANCHOR) is Instant Everything's card
+        // The session map anchor (see toolbox_gpk::ANCHOR) is Instant Everything's card
         // window GPK, taken from the same mods folder as in the original Toolbox.
-        let file = format!("{}.gpk", crate::ninja_skill_effects::ANCHOR);
+        let file = format!("{}.gpk", toolbox_gpk::ANCHOR);
         let anchor = source
             .parent()
             .map(|mods| mods.join("instant-everything/client").join(&file))
             .and_then(|path| fs::read(path).ok())
-            .filter(|bytes| format!("{:x}", Sha256::digest(bytes)) == crate::ninja_skill_effects::ANCHOR_SHA256);
+            .filter(|bytes| format!("{:x}", Sha256::digest(bytes)) == toolbox_gpk::ANCHOR_SHA256);
         if let Some(bytes) = anchor {
             write(&target.join("data").join(file), &bytes)?;
         }
@@ -1082,7 +1082,8 @@ mod tests {
         for file in ["config.json", "data/NinjaSkillColors.gpk", "data/extra.bin", "data/palette.json", "data/routes.json"] {
             assert_eq!(fs::read(installed.join(file)).unwrap(), fs::read(reference.join(file)).unwrap(), "{file}");
         }
-        assert!(crate::ninja_skill_effects::Packages::load(&root, &profile.modules).unwrap().enabled());
+        crate::built_in::use_mods();
+        assert!(crate::packages::Packages::load(&root, &profile.modules).unwrap().enabled());
         // config.json opens in the settings editor.
         assert!(crate::desktop::catalog(&root, &profile.modules).unwrap()[&id].settings);
         // A changed script is not this port.

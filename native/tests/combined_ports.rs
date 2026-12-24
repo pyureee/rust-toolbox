@@ -10,7 +10,6 @@ use std::sync::{
 };
 use toolbox_core::{Dispatch, PaddingTable, ProtocolCatalog, ProxyConnection, Session};
 use toolbox_native::{
-    camera::CameraStore,
     client_data::ClientData,
     profile::Profile,
     query::Broker,
@@ -124,7 +123,6 @@ fn complete_import_preserves_flags_and_all_supported_ports_coexist_in_one_sessio
             .unwrap();
         data.poll().unwrap();
     }
-    let camera = CameraStore::load(&root.join("camera-control.json")).unwrap();
     let bank = toolbox_native::settings::Bank::new(&root);
     let clock = Arc::new(AtomicU64::new(0));
     let elapsed = clock.clone();
@@ -133,14 +131,13 @@ fn complete_import_preserves_flags_and_all_supported_ports_coexist_in_one_sessio
         &root,
         &profile,
         connection,
-        camera,
         Arc::new(|_| Ok(())),
         "eme",
         "live",
         Arc::new(move || elapsed.load(Ordering::Acquire)),
         Arc::new(move || 1700000000000 + wall.load(Ordering::Acquire)),
         ClientServices {
-            logger: None,
+            shared: None,
             game_pid: 0,
             input: Some(Arc::new(support::InputRecorder::default())),
             web: Some(Arc::new(support::Translator)),
@@ -172,7 +169,7 @@ fn complete_import_preserves_flags_and_all_supported_ports_coexist_in_one_sessio
             (module.enabled || module.id == "dynamic-day")
                 && !matches!(
                     module.id.as_str(),
-                    "camera-control" | "command" | "tera-game-state"
+                    "command" | "tera-game-state"
                 )
         })
         .count();

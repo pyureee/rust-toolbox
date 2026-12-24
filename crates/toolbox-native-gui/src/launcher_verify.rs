@@ -554,8 +554,12 @@ mod news_tests {
     }
     impl Fixture {
         fn open(name: &str) -> Self {
+            Self::open_with(name, |_| ())
+        }
+        fn open_with(name: &str, prepare: impl FnOnce(&std::path::Path)) -> Self {
             let root = std::env::temp_dir().join(format!("toolbox-{name}-{}", std::process::id()));
             toolbox_native::profile::init_demo(&root).unwrap();
+            prepare(&root);
             let controller = Controller::open(&root).unwrap();
             let app = gpui::TestAppContext::single();
             let view = app.update(|cx| cx.new(|cx| Launcher::new(controller, true, cx)));
@@ -614,6 +618,66 @@ mod news_tests {
             assert_eq!(page.app.windows().len(), 1, "{id}: one window for every page");
             assert!(page.read(|view| view.tab == Tab::Logs));
         }
+        page.close();
+    }
+
+    /// TCC draws its windows by itself. This one only writes down what the app tells it, in its own thread for each test.
+    struct ToldTcc;
+    thread_local! { static TOLD: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) }; }
+    fn tell(what: impl Into<String>) { TOLD.with_borrow_mut(|told| told.push(what.into())); }
+    fn told() -> Vec<String> { TOLD.take() }
+    impl toolbox_plugin::windows::Own for ToldTcc {
+        fn start(_: &std::path::Path, _: toolbox_plugin::windows::Say) -> anyhow::Result<()> { tell("start"); Ok(()) }
+        fn open(window: &str) -> bool { tell(format!("open {window}")); true }
+        fn rest(resting: bool) { tell(if resting { "hide" } else { "show" }); }
+        fn end() { tell("end"); }
+        fn packages(_: &std::path::Path) -> anyhow::Result<Vec<toolbox_plugin::windows::Package>> { Ok(vec![]) }
+    }
+
+    #[test]
+    fn tcc_windows_follow_its_switch_and_the_toolbox() {
+        static TCC: toolbox_native::plugins::Windows = toolbox_native::plugins::Windows::of::<ToldTcc>();
+        toolbox_native::plugins::use_built_in_entries(&[(toolbox_plugin::windows::symbol("tcc"), &TCC)]);
+        let page = Fixture::open_with("tcc-ui", |root| {
+            let shipped: toolbox_native::profile::Profile = serde_json::from_str(include_str!("../../../release/defaults/profile.json")).unwrap();
+            let mut tcc = shipped.modules.into_iter().find(|module| module.id == "tcc").unwrap();
+            tcc.enabled = true;
+            tcc.dependencies.clear();
+            let mut profile = toolbox_native::profile::Profile::load(root).unwrap();
+            profile.modules.push(tcc);
+            toolbox_native::desktop::write_json(&root.join("profile.json"), &profile).unwrap();
+        });
+        let settle = || { page.app.run_until_parked(); page.pass(2000); };
+        assert_eq!(told(), ["start", "hide"], "Its tables are read before the toolbox runs");
+        page.update(|view, cx| view.mod_settings("tcc", cx));
+        assert_eq!(told(), ["start", "open settings"], "without a game");
+        page.update(|view, cx| view.toggle_engine(cx));
+        settle();
+        assert_eq!(told(), ["start", "show"]);
+        page.update(|view, cx| view.toggle_engine(cx));
+        assert_eq!(told(), ["hide"], "before the connection has ended");
+        settle();
+        assert_eq!(told(), ["start", "hide"]);
+        let switch = |on| page.update(|view, cx| view.perform(move |controller| controller.set_module_enabled("tcc", on), cx));
+        switch(false);
+        settle();
+        assert_eq!(told(), ["hide"]);
+        page.update(|view, cx| view.tcc_window("dashboard", cx));
+        assert_eq!(told(), ["start", "open dashboard"], "also while it is off");
+        switch(true);
+        settle();
+        assert_eq!(told(), ["start", "hide"]);
+        page.update(|view, cx| view.remove_mod("tcc".into(), cx));
+        assert_eq!(told(), ["hide"], "before its files are gone");
+        settle();
+        assert_eq!(told(), ["end"]);
+        assert!(page.read(|view| view.state.modules.iter().all(|module| module.id != "tcc")));
+        page.update(|view, cx| view.tcc_window("settings", cx));
+        told();
+        page.update(|view, cx| view.close(cx));
+        assert_eq!(told(), ["hide"], "before the connection has ended");
+        settle();
+        assert_eq!(told(), ["end"]);
         page.close();
     }
 
@@ -707,6 +771,9 @@ mod news_tests {
 
     #[test]
     fn a_new_install_picks_its_mods_with_a_click() {
+        toolbox_native::plugins::use_built_in(&[
+            &toolbox_mod_afker::PLUGIN, &toolbox_mod_macro_maker::PLUGIN, &toolbox_mod_packet_logger::PLUGIN, &toolbox_mod_yarm::PLUGIN,
+        ]);
         let root = std::env::temp_dir().join(format!("toolbox-get-mods-{}", std::process::id()));
         let packaged = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../release");
         toolbox_native::profile::init_demo(&root).unwrap();
@@ -750,12 +817,12 @@ mod news_tests {
             view.run_until_parked();
         };
         window.update(&mut view.cx, |view, _, cx| { view.tab = Tab::Store; cx.notify(); }).unwrap();
-        search(&mut view, "camera");
-        click(&mut view, "get-camera-control");
-        assert!(has(&mut view, "camera-control") && root.join("modules/camera-control").is_dir());
+        search(&mut view, "macro");
+        click(&mut view, "get-macro-maker");
+        assert!(has(&mut view, "macro-maker") && root.join("modules/macro-maker").is_dir());
         let shown = window.update(&mut view.cx, |view, _, _| view.offers_shown().len()).unwrap();
         assert_eq!(shown, window.update(&mut view.cx, |view, _, _| {
-            view.offers_shown().iter().filter(|&&at| view.state.offers[at].id != "camera-control").count()
+            view.offers_shown().iter().filter(|&&at| view.state.offers[at].id != "macro-maker").count()
         }).unwrap());
         // Nothing can be added while the engine runs.
         search(&mut view, "Packet Logger");
@@ -803,14 +870,16 @@ mod news_tests {
         window.update(&mut view.cx, |view, _, cx| { view.tab = Tab::Mods; cx.notify(); }).unwrap();
         click(&mut view, "open-get-mods");
         assert!(window.update(&mut view.cx, |view, _, _| view.tab == Tab::Store).unwrap());
-        // Every small mod at once, in a queue. Big files that can't be had leave a message.
-        window.update(&mut view.cx, |view, _, _| view.state.offers = view.state.offers.iter().filter(|offer| offer.download == 0 && !offer.plugin).cloned().collect()).unwrap();
+        // Every mod at once, in a queue. Files that can't be had leave a message.
+        window.update(&mut view.cx, |view, _, _| view.state.offers = view.state.offers.iter().filter(|offer| ["afker", "yarm"].contains(&offer.id.as_str()) && offer.download == 0).cloned().collect()).unwrap();
+        assert_eq!(window.update(&mut view.cx, |view, _, _| view.state.offers.len()).unwrap(), 2);
         click(&mut view, "get-all-mods");
+        assert!(has(&mut view, "afker") && has(&mut view, "yarm"));
         let left = window.update(&mut view.cx, |view, _, _| {
             assert!(!view.store.busy());
-            view.state.offers.iter().map(|offer| (offer.id.clone(), offer.download > 0 || offer.plugin)).collect::<Vec<_>>()
+            view.state.offers.iter().map(|offer| offer.id.clone()).collect::<Vec<_>>()
         }).unwrap();
-        assert!(!left.is_empty() && left.iter().all(|(_, big)| *big), "{left:?}");
+        assert!(!left.is_empty() && !left.iter().any(|id| id == "afker" || id == "yarm"), "{left:?}");
         window.update(&mut view.cx, |_, window, _| window.remove_window()).unwrap();
         view.run_until_parked();
         view.executor().advance_clock(Duration::from_secs(2));

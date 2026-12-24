@@ -137,11 +137,9 @@ fn known_camera_import_preserves_custom_settings_and_recognizes_source_without_a
     assert!(!destination
         .join("modules/camera-control/.gitignore")
         .exists());
-    let settings =
-        toolbox_native::camera::CameraStore::load(&destination.join("camera-control.json"))
-            .unwrap();
-    assert_eq!(settings.snapshot().1["fovValue"], 92);
-    assert_eq!(settings.snapshot().1["extra"], "BI/-9007199254740993");
+    let settings = toolbox_native::settings::Bank::new(&destination).get("camera-control").unwrap().data();
+    assert_eq!(settings["fovValue"], 92);
+    assert_eq!(settings["extra"], "BI/-9007199254740993");
     assert!(!destination.join("node_modules").exists());
     assert!(!destination.join("modules/camera-control/index.js").exists());
 }

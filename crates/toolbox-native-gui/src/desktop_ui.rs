@@ -331,6 +331,7 @@ pub struct Launcher {
     ping_ms: Option<u64>,
     /// Whether TCC is on and the toolbox runs, as last seen.
     tcc: (bool, bool),
+    tcc_windows: crate::tcc_windows::TccWindows,
     #[cfg(feature = "ui-verify")]
     preview_ping: Option<u64>,
     filter: Entity<text_field::TextField>,
@@ -523,8 +524,8 @@ impl Launcher {
                             match action {
                                 TrayAction::Restore => view.hide(false, cx),
                                 TrayAction::ToggleVisibility => view.hide(!view.hidden, cx),
-                                TrayAction::TccDashboard => view.tcc_window(toolbox_tcc::WindowId::Dashboard, cx),
-                                TrayAction::TccSettings => view.tcc_window(toolbox_tcc::WindowId::Settings, cx),
+                                TrayAction::TccDashboard => view.tcc_window("dashboard", cx),
+                                TrayAction::TccSettings => view.tcc_window("settings", cx),
                                 TrayAction::Quit => {
                                     view.close(cx);
                                     return true;
@@ -713,7 +714,7 @@ impl Launcher {
                                     view.mods_bell.ring();
                                 }
                                 view.adopt_state(state);
-                                view.sync_tcc(cx);
+                                view.sync_tcc();
                                 if !view.hidden {
                                     cx.notify();
                                 }
@@ -834,10 +835,11 @@ impl Launcher {
             preview_ping: None,
             ping_ms: None,
             tcc: (false, false),
+            tcc_windows: Default::default(),
         };
         view.start_updates(verification, cx);
 
-        view.sync_tcc(cx);
+        view.sync_tcc();
         view
     }
     /// Opens the settings page a chat command asked for.
@@ -912,7 +914,7 @@ impl Launcher {
         }
         self.closing = true;
         // Right away: ending the connection can take a moment.
-        crate::tcc_windows::stop(cx);
+        self.tcc_windows.stop();
         crate::mod_overlays::close(cx);
         #[cfg(feature = "shinra-preview")]
         if let Some(presence) = &mut self.presence {
@@ -921,10 +923,12 @@ impl Launcher {
         self.busy = true;
         let controller = self.controller.clone();
         let tray = self.tray.clone();
+        let tcc = self.tcc_windows.clone();
         cx.spawn(async move |view, cx| {
             cx.background_executor()
                 .spawn(async move {
                     let _ = controller.lock().unwrap().stop();
+                    tcc.end();
                     if let Some(tray) = tray {
                         tray.shutdown();
                     }
@@ -1005,7 +1009,7 @@ impl Launcher {
                     }
                 }
                 view.adopt_state(state);
-                view.sync_tcc(cx);
+                view.sync_tcc();
                 #[cfg(feature = "shinra-preview")]
                 if !was_running && view.state.engine.is_some() && view.shinra_enabled()
                 {
@@ -1028,21 +1032,49 @@ impl Launcher {
         })
         .detach();
     }
-    fn tcc_window(&mut self, window: toolbox_tcc::WindowId, cx: &mut Context<Self>) {
-        let (host, root) = { let controller = self.controller.lock().unwrap(); (controller.tcc(), controller.root().to_owned()) };
-        crate::tcc_windows::open(window, &host, &root, cx);
+    fn tcc_window(&mut self, window: &str, cx: &mut Context<Self>) {
+        if self.closing { return; }
+        if let Err(error) = self.tcc_windows.open(window, &self.controller) {
+            self.controller.lock().unwrap().note("ERR", format!("[TCC] Opening its {window}: {error:#}"));
+            self.mod_settings_error = Some(format!("TCC: {error:#}."));
+            cx.notify();
+        }
+    }
+    fn remove_mod(&mut self, id: String, cx: &mut Context<Self>) {
+        // Its windows go right away. What it still has to save goes with its settings.
+        let tcc = (id == toolbox_native::tcc::ID).then(|| self.tcc_windows.clone());
+        if let Some(tcc) = &tcc {
+            tcc.stop();
+        }
+        self.perform(
+            move |controller| {
+                if let Some(tcc) = tcc {
+                    tcc.end();
+                }
+                controller.remove_module(&id)
+            },
+            cx,
+        );
     }
     /// Follow TCC's switch in My Mods, and the toolbox when it starts and stops.
-    fn sync_tcc(&mut self, cx: &mut Context<Self>) {
+    fn sync_tcc(&mut self) {
         let on = self.state.modules.iter().any(|m| m.enabled && m.id == toolbox_native::tcc::ID);
         let now = (on, self.state.engine.is_some());
         if self.closing || std::mem::replace(&mut self.tcc, now) == now { return; }
         tray::TCC_ON.store(on, std::sync::atomic::Ordering::Relaxed);
-        if !on { return crate::tcc_windows::stop(cx); }
+        if !on { return self.tcc_windows.stop(); }
         // Its tables are read before the game starts, so that they are there in time.
-        let (host, root) = { let controller = self.controller.lock().unwrap(); (controller.tcc(), controller.root().to_owned()) };
-        crate::tcc_windows::start(&host, &root, cx);
-        if now.1 { crate::tcc_windows::resume(cx) } else { crate::tcc_windows::stop(cx) }
+        match self.tcc_windows.start(&self.controller) {
+            Ok(windows) => (windows.rest)(!now.1),
+            Err(error) => {
+                self.tcc_windows.stop();
+                let controller = self.controller.lock().unwrap();
+                // Without its file My Mods says what to do. It only matters once the toolbox runs.
+                if now.1 || toolbox_native::plugins::is_ready(controller.root(), toolbox_native::tcc::ID) {
+                    controller.note("ERR", format!("[TCC] Its windows can't be shown: {error:#}"));
+                }
+            }
+        }
     }
     #[cfg(feature = "shinra-preview")]
     fn shinra_enabled(&self) -> bool {
@@ -1073,7 +1105,7 @@ impl Launcher {
         }
         self.store.then_start = false;
         if active {
-            crate::tcc_windows::stop(cx);
+            self.tcc_windows.stop();
             crate::mod_overlays::close(cx);
         }
         #[cfg(feature = "shinra-preview")]
@@ -1390,7 +1422,7 @@ impl Launcher {
             return;
         }
         if id == toolbox_native::tcc::ID {
-            self.tcc_window(toolbox_tcc::WindowId::Settings, cx);
+            self.tcc_window("settings", cx);
             return;
         }
         // Its settings belong to a character, so its own window needs a game.
@@ -1478,7 +1510,7 @@ impl Launcher {
     }
     fn mod_loaded(&self, module: &Module) -> bool {
         if self.state.engine.is_some() && !matches!(module.id.as_str(),
-            "command" | "tera-game-state" | "camera-control" | "ninja-skill-effects" | "priest-colors") {
+            "command" | "tera-game-state" | "ninja-skill-effects" | "priest-colors") {
             if let Some(live) = &self.live_modules {
                 return live.contains(&module.id);
             }
@@ -1735,7 +1767,7 @@ mod mod_index_tests {
             })).collect();
         let state = ViewState {
             details: Arc::new(details), modules: modules.into(), logs: Arc::default(),
-            loggers: Arc::default(), engine: None, settings: serde_json::Value::Null,
+            loggers: Arc::default(), engine: None,
             total_logs: 0, transparency: 0, theme_color: String::new(), clean_start: false, auto_updates_off: false,
             last_change: None, startup_blocker: None, profile: Default::default(),
             offers: Arc::from([]), incomplete: Default::default(), mod_updates: Default::default(),

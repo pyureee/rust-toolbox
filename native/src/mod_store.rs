@@ -18,8 +18,8 @@ use std::{
 mod files {
     include!(concat!(env!("OUT_DIR"), "/mod_files.rs"));
 }
-/// Mods that only help other ones. They come along by themselves, so nobody has to know them.
-const HELPERS: [&str; 1] = ["tera-guide-core"];
+/// Mods that were only there for another one and are part of it now, and what they needed.
+const MERGED: [(&str, &str); 1] = [("tera-guide-core", "library")];
 /// Mods a new install comes with, switched on, next to the core ones. People can turn them
 /// off or remove them, and get them back in Get Mods.
 const STARTERS: [&str; 2] = ["ping", "ping-remover-legacy"];
@@ -212,7 +212,7 @@ pub fn offers(root: &Path, profile: &Profile) -> Vec<Offer> {
     let mut offers: Vec<Offer> = SHIPPED
         .modules
         .iter()
-        .filter(|module| !is_core(&module.id) && !HELPERS.contains(&module.id.as_str()) && !has(profile, &module.id) && module.is_ported())
+        .filter(|module| !is_core(&module.id) && !has(profile, &module.id) && module.is_ported())
         .map(|module| {
             let details = DETAILS.get(&module.id);
             Offer {
@@ -253,6 +253,17 @@ pub(crate) fn keep_core(root: &Path, profile: &mut Profile) -> Result<bool> {
         return Ok(false);
     }
     let mut next = profile.clone();
+    for (old, need) in MERGED {
+        next.modules.retain(|module| module.id != old);
+        for module in &mut next.modules {
+            if let Some(at) = module.dependencies.iter().position(|id| id == old) {
+                module.dependencies.remove(at);
+                if !module.dependencies.iter().any(|id| id == need) {
+                    module.dependencies.insert(at, need.into());
+                }
+            }
+        }
+    }
     for module in SHIPPED.modules.iter().filter(|module| is_core(&module.id) && module.is_ported()) {
         if !has(&next, &module.id) {
             bring_back(root, &module.id)?;
@@ -445,7 +456,7 @@ mod tests {
     fn every_mod_is_offered_with_a_description_and_the_packs_are_known() {
         let tmp = tempfile::tempdir().unwrap();
         let offers = offers(tmp.path(), &core_profile());
-        let known: Vec<&str> = offers.iter().map(|offer| offer.id.as_str()).chain(HELPERS).collect();
+        let known: Vec<&str> = offers.iter().map(|offer| offer.id.as_str()).collect();
         for module in &SHIPPED.modules {
             assert_ne!(known.contains(&module.id.as_str()), is_core(&module.id), "{}", module.id);
         }
@@ -569,7 +580,7 @@ mod tests {
         let mut ui = Controller::open(root).unwrap();
         ui.add_mod("tera-guide").unwrap();
         let (mut now, mut wanted) = (ids(root), core());
-        wanted.extend(["tera-guide".into(), "tera-guide-core".into()]);
+        wanted.push("tera-guide".into());
         now.sort();
         wanted.sort();
         assert_eq!(now, wanted);
@@ -580,6 +591,28 @@ mod tests {
         // A mod with big files waits for them.
         assert!(ui.add_mod("ninja-skill-effects").is_err());
         assert!(!ids(root).contains(&"ninja-skill-effects".to_owned()));
+    }
+
+    #[test]
+    fn tera_guide_core_becomes_part_of_tera_guide() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        new_install(root);
+        for on in [true, false] {
+            let mut old = SHIPPED.clone();
+            let at = old.modules.iter().position(|module| module.id == "tera-guide").unwrap();
+            old.modules[at].enabled = on;
+            old.modules[at].dependencies = vec!["tera-guide-core".into()];
+            let core = Module { id: "tera-guide-core".into(), dependencies: vec!["library".into()], ..old.modules[at].clone() };
+            old.modules.insert(at + 1, core);
+            assert!(keep_core(root, &mut old).unwrap());
+            let mut expected = SHIPPED.clone();
+            expected.modules[at].enabled = on;
+            expected.modules.iter_mut().filter(|module| is_core(&module.id)).for_each(|module| module.enabled = true);
+            assert_eq!(old, expected);
+            assert_eq!(Profile::load(root).unwrap(), expected);
+            assert!(!keep_core(root, &mut old).unwrap());
+        }
     }
 
     #[test]

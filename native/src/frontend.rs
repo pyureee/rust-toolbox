@@ -7,8 +7,6 @@ mod macro_settings;
 pub mod saved_features;
 pub mod block_settings;
 use crate::{
-    camera::CameraStore,
-    commands::parse_args,
     engine::{Engine, Snapshot},
     profile::{Module, Profile},
 };
@@ -36,10 +34,9 @@ pub struct ViewState {
     pub auto_updates_off: bool,
     pub last_change: Option<String>,
     #[serde(serialize_with = "serialize_arc")]
-    pub loggers: Arc<[crate::logger::registry::View]>,
+    pub loggers: Arc<[crate::logger::View]>,
     pub profile: PathBuf,
     pub engine: Option<Snapshot>,
-    pub settings: Value,
     #[serde(serialize_with = "serialize_arc")]
     pub modules: Arc<[Module]>,
     /// The mods that can still be added.
@@ -89,12 +86,11 @@ struct Logs {
 pub struct PollToken {
     revision: u64,
     log_version: u64,
-    camera_generation: u64,
     has_engine: bool,
     engine_gen: (u64, u64, u64),
     logger_gen: u64,
     engine: Option<Snapshot>,
-    loggers: Arc<[crate::logger::registry::View]>,
+    loggers: Arc<[crate::logger::View]>,
 }
 /// Which mods My Mods lists.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -170,8 +166,6 @@ pub struct Controller {
     root: PathBuf,
     profile: Profile,
     engine: Option<Engine>,
-    tcc: Arc<crate::tcc::Host>,
-    editor: Option<Arc<CameraStore>>,
     details: Arc<std::collections::BTreeMap<String, crate::desktop::ModDetails>>,
     // Rebuilt only on profile replacement; active UI polls share immutable metadata.
     view_modules: Arc<[Module]>,
@@ -207,7 +201,7 @@ impl Controller {
         self.engine
             .as_ref()
             .context("Start the engine first")?
-            .logger
+            .shared
             .meter
             .chat(id)
     }
@@ -216,14 +210,14 @@ impl Controller {
         &self, id: u64, previous: (usize, Option<u64>),
     ) -> Result<Option<Vec<crate::shinra::chat::Message>>> {
         self.engine.as_ref().context("Start the engine first")?
-            .logger.meter.chat_if_changed(id, Some(previous))
+            .shared.meter.chat_if_changed(id, Some(previous))
     }
     #[cfg(feature = "shinra-preview")]
     pub fn prepare_meter_uploads(&self, id: u64) -> Result<Vec<crate::shinra::UploadTask>> {
         self.engine
             .as_ref()
             .context("Start the engine first")?
-            .logger
+            .shared
             .meter
             .prepare_uploads(id)
     }
@@ -235,7 +229,7 @@ impl Controller {
         self.engine
             .as_ref()
             .context("Start the engine first")?
-            .logger
+            .shared
             .meter
             .prepare_glyph_uploads(id)
     }
@@ -265,7 +259,7 @@ impl Controller {
         }
         std::fs::write(path, text)?;
         if let Some(engine) = &self.engine {
-            engine.logger.meter.reload_rules();
+            engine.shared.meter.reload_rules();
         }
         Ok(())
     }
@@ -276,7 +270,6 @@ impl Controller {
     pub fn open(root: &Path) -> Result<Self> {
         let mut profile = Profile::load(root)?;
         let core = crate::desktop::lock(root).and_then(|_lock| crate::mod_store::keep_core(root, &mut profile));
-        let editor = Some(CameraStore::load(&root.join(&profile.camera_settings))?);
         let details = crate::desktop::catalog(root, &profile.modules)?;
         let preferences = std::fs::read(root.join("desktop-ui.json"))
             .ok()
@@ -294,8 +287,6 @@ impl Controller {
             mod_updates: Arc::new(crate::mod_store::updates(root, &profile)),
             profile,
             engine: None,
-            tcc: Default::default(),
-            editor,
             details: Arc::new(details),
             logs: Mutex::new(Logs::default()),
             log_version: AtomicU64::new(0),
@@ -409,24 +400,11 @@ impl Controller {
         self.log_version.store(version, Ordering::Release);
         version
     }
-    fn camera_generation(&self) -> u64 {
-        self.engine
-            .as_ref()
-            .map(|engine| engine.camera.generation())
-            .or_else(|| self.editor.as_ref().map(|editor| editor.generation()))
-            .unwrap_or(0)
-    }
     fn build_view_state(
         &self,
         snapshot: Option<Snapshot>,
-        loggers: Arc<[crate::logger::registry::View]>,
+        loggers: Arc<[crate::logger::View]>,
     ) -> ViewState {
-        let settings = self
-            .engine
-            .as_ref()
-            .map(|engine| engine.camera.snapshot().1)
-            .or_else(|| self.editor.as_ref().map(|editor| editor.snapshot().1))
-            .unwrap_or(Value::Null);
         let (entries, total) = {
             let mut logs = self.logs.lock().unwrap();
             if logs.published.is_none() {
@@ -446,7 +424,6 @@ impl Controller {
             loggers,
             profile: self.root.clone(),
             engine: snapshot,
-            settings,
             modules: self.view_modules.clone(),
             offers: self.offers.clone(),
             incomplete: self.incomplete.clone(),
@@ -454,8 +431,8 @@ impl Controller {
             startup_blocker: self.startup_blocker.clone(),
         }
     }
-    fn logger_snapshot(&self) -> Arc<[crate::logger::registry::View]> {
-        self.engine.as_ref().map(|engine| engine.logger.snapshot().into()).unwrap_or_default()
+    fn logger_snapshot(&self) -> Arc<[crate::logger::View]> {
+        self.engine.as_ref().map(|engine| engine.shared.logger.snapshot().into()).unwrap_or_default()
     }
     /// Latest sample from the existing native pinger, not a new probe.
     pub fn display_ping_ms(&self) -> Option<u64> {
@@ -480,14 +457,13 @@ impl Controller {
         let logger_gen = self
             .engine
             .as_ref()
-            .map_or(0, |engine| engine.logger.generation());
+            .map_or(0, |engine| engine.shared.logger.generation());
         let snapshot = self.engine.as_ref().map(Engine::snapshot);
         let log_version = self.sync_engine_logs(&snapshot);
         let loggers = self.logger_snapshot();
         let token = PollToken {
             revision: self.revision,
             log_version,
-            camera_generation: self.camera_generation(),
             has_engine,
             engine_gen,
             logger_gen,
@@ -505,8 +481,7 @@ impl Controller {
         let logger_gen = self
             .engine
             .as_ref()
-            .map_or(0, |engine| engine.logger.generation());
-        let camera_generation = self.camera_generation();
+            .map_or(0, |engine| engine.shared.logger.generation());
         let has_console = self
             .engine
             .as_ref()
@@ -514,7 +489,6 @@ impl Controller {
         let cur_log_version = self.log_version.load(Ordering::Acquire);
         if token.revision == self.revision
             && token.log_version == cur_log_version
-            && token.camera_generation == camera_generation
             && token.has_engine == has_engine
             && token.engine_gen == engine_gen
             && token.logger_gen == logger_gen
@@ -541,7 +515,6 @@ impl Controller {
         };
         let same = token.revision == self.revision
             && token.log_version == log_version
-            && token.camera_generation == camera_generation
             && token.engine == snapshot
             && token.loggers == loggers;
         token.has_engine = has_engine;
@@ -552,7 +525,6 @@ impl Controller {
         }
         token.revision = self.revision;
         token.log_version = log_version;
-        token.camera_generation = camera_generation;
         token.engine = snapshot.clone();
         token.loggers = loggers.clone();
         Some(self.build_view_state(snapshot, loggers))
@@ -591,8 +563,7 @@ impl Controller {
                 )?;
             }
         }
-        self.editor.take();
-        match Engine::start_with(&self.root, self.tcc.clone()) {
+        match Engine::start(&self.root) {
             Ok(engine) => {
                 if let Some((changed, page)) = &self.news {
                     engine.on_news(changed.clone(), page.clone());
@@ -605,12 +576,7 @@ impl Controller {
                 );
                 Ok(())
             }
-            Err(error) => {
-                self.editor = Some(CameraStore::load(
-                    &self.root.join(&self.profile.camera_settings),
-                )?);
-                Err(error)
-            }
+            Err(error) => Err(error),
         }
     }
     #[cfg(feature = "shinra-preview")]
@@ -623,7 +589,7 @@ impl Controller {
         let batch = self
             .engine
             .as_ref()
-            .map(|engine| engine.logger.meter.poll_batch(prev_keys, foreground_pid))
+            .map(|engine| engine.shared.meter.poll_batch(prev_keys, foreground_pid))
             .unwrap_or_else(|| crate::shinra::PollBatch {
                 keys: Vec::new(),
                 views: (!prev_keys.is_empty()).then(Vec::new),
@@ -652,12 +618,12 @@ impl Controller {
     pub fn meters(&self) -> Vec<crate::shinra::View> {
         self.engine
             .as_ref()
-            .map(|engine| engine.logger.meter.snapshot())
+            .map(|engine| engine.shared.meter.snapshot())
             .unwrap_or_default()
     }
     #[cfg(feature = "shinra-preview")]
     pub fn meter_view(&self, id: u64) -> Option<crate::shinra::View> {
-        self.engine.as_ref()?.logger.meter.snapshot_one(id)
+        self.engine.as_ref()?.shared.meter.snapshot_one(id)
     }
     #[cfg(feature = "shinra-preview")]
     pub fn meter_view_with_key(
@@ -665,12 +631,12 @@ impl Controller {
         id: u64,
     ) -> Option<(crate::shinra::View, crate::shinra::SessionPollKey, u64)> {
         let prefs_seq = self.meter_prefs_seq.load(Ordering::Acquire);
-        let (view, key) = self.engine.as_ref()?.logger.meter.snapshot_one_with_key(id)?;
+        let (view, key) = self.engine.as_ref()?.shared.meter.snapshot_one_with_key(id)?;
         Some((view, key, prefs_seq))
     }
     #[cfg(feature = "shinra-preview")]
     pub fn meter_session_poll_key(&self, id: u64) -> Option<crate::shinra::SessionPollKey> {
-        self.engine.as_ref()?.logger.meter.session_poll_key(id)
+        self.engine.as_ref()?.shared.meter.session_poll_key(id)
     }
     #[cfg(feature = "shinra-preview")]
     pub fn meter_prefs_seq(&self) -> u64 {
@@ -680,18 +646,18 @@ impl Controller {
     pub fn discord_presence_seq(&self) -> u64 {
         self.engine
             .as_ref()
-            .map_or(0, |engine| engine.logger.meter.presence_seq())
+            .map_or(0, |engine| engine.shared.meter.presence_seq())
     }
     #[cfg(feature = "shinra-preview")]
     pub fn discord_activity(&self) -> Option<Value> {
-        self.engine.as_ref()?.logger.meter.discord_activity()
+        self.engine.as_ref()?.shared.meter.discord_activity()
     }
     #[cfg(feature = "shinra-preview")]
     pub fn meter_action(&self, id: u64, action: &str) -> Result<()> {
         self.engine
             .as_ref()
             .context("Start the engine first")?
-            .logger
+            .shared
             .meter
             .action(id, action)
     }
@@ -732,7 +698,7 @@ impl Controller {
         self.engine
             .as_ref()
             .context("Start the engine first")?
-            .logger
+            .shared
             .meter
             .player_report_with_key(id, server, player)
     }
@@ -741,7 +707,7 @@ impl Controller {
         self.engine
             .as_ref()
             .context("Start the engine first")?
-            .logger
+            .shared
             .meter
             .encounter_report(id)
     }
@@ -759,7 +725,7 @@ impl Controller {
         self.engine
             .as_ref()
             .context("Start the engine first")?
-            .logger
+            .shared
             .meter
             .player_logs(id, server, player, received, offset, limit, mask)
     }
@@ -780,7 +746,7 @@ impl Controller {
         self.engine
             .as_ref()
             .context("Start the engine first")?
-            .logger
+            .shared
             .meter
             .prepare_export(id, kind)
     }
@@ -794,7 +760,7 @@ impl Controller {
         self.engine
             .as_ref()
             .context("Start the engine first")?
-            .logger
+            .shared
             .meter
             .copy(id, index, measure)
     }
@@ -827,10 +793,10 @@ impl Controller {
         if let Some(engine) = self
             .engine
             .as_ref()
-            .filter(|engine| !engine.logger.meter.is_empty())
+            .filter(|engine| !engine.shared.meter.is_empty())
         {
             engine
-                .logger
+                .shared
                 .meter
                 .configure_live(id, settings.clone(), save)?;
         }
@@ -848,7 +814,7 @@ impl Controller {
     /// it in the mod list, so My Mods and the next start show the same.
     pub fn sync_emulator(&mut self) {
         let emulator = self.engine.as_ref().and_then(|engine| engine.settings.emulator());
-        let on = |module: &Module| crate::emulator_swapper::is_on(module, emulator);
+        let on = |module: &Module| crate::plugins::emulators::is_on(module, emulator);
         if self.profile.modules.iter().all(|module| module.enabled == on(module)) {
             return;
         }
@@ -872,40 +838,10 @@ impl Controller {
         } else {
             return Ok(());
         }
-        self.editor = Some(CameraStore::load(
-            &self.root.join(&self.profile.camera_settings),
-        )?);
         self.touch();
         self.logs.lock().unwrap().status = None;
         self.note("INFO", "[engine] Proxy stopped");
         Ok(())
-    }
-    pub fn set(&mut self, key: &str, value: Value) -> Result<()> {
-        if let Some(engine) = &self.engine {
-            engine.control(json!({"command":"set","key":key,"value":value}))?;
-        } else {
-            self.editor
-                .as_ref()
-                .context("Native settings editor is closed")?
-                .set(key, value)?;
-        }
-        Ok(())
-    }
-    pub fn command(&mut self, line: &str) -> Result<Value> {
-        let args = parse_args(line)?;
-        anyhow::ensure!(
-            args.first()
-                .is_some_and(|name| name.eq_ignore_ascii_case("camera")),
-            "Unknown native command"
-        );
-        if let Some(engine) = &self.engine {
-            engine.control(json!({"command":"camera","args":&args[1..]}))
-        } else {
-            self.editor
-                .as_ref()
-                .context("Native settings editor is closed")?
-                .command(&args[1..])
-        }
     }
     pub fn note(&self, level: &str, message: impl Into<String>) {
         let mut logs = self.logs.lock().unwrap();
@@ -1004,9 +940,6 @@ impl Controller {
     /// The running games' ends of the mods' own windows.
     pub fn mod_screens(&self) -> ModScreens {
         self.engine.as_ref().map(|engine| ModScreens::of(&engine.settings, &self.root)).unwrap_or_default()
-    }
-    pub fn tcc(&self) -> Arc<crate::tcc::Host> {
-        self.tcc.clone()
     }
     pub fn module_settings_dir(&self) -> PathBuf {
         self.root.join("modules")
@@ -1312,7 +1245,7 @@ impl Controller {
     pub fn can_reload_module(&self, id: &str) -> bool {
         !matches!(
             id,
-            "command" | "tera-game-state" | "camera-control" | "ninja-skill-effects" | "priest-colors"
+            "command" | "tera-game-state" | "ninja-skill-effects" | "priest-colors"
         ) && self
             .profile
             .modules
@@ -1338,7 +1271,7 @@ impl Controller {
         anyhow::ensure!(
             !matches!(
                 id,
-                "command" | "tera-game-state" | "camera-control" | "ninja-skill-effects" | "priest-colors"
+                "command" | "tera-game-state" | "ninja-skill-effects" | "priest-colors"
             ),
             "{id} cannot be reloaded while Toolbox is running"
         );
@@ -1383,21 +1316,9 @@ impl Controller {
 
     pub fn read_settings(&self, id: &str) -> Result<Value> {
         anyhow::ensure!(
-            self.profile.modules.iter().any(|module| module.id == id) || id == "camera-control",
+            self.profile.modules.iter().any(|module| module.id == id),
             "Module is not installed"
         );
-        if id == "camera-control" {
-            return Ok(self
-                .editor
-                .as_ref()
-                .map(|editor| editor.snapshot().1)
-                .or_else(|| {
-                    self.engine
-                        .as_ref()
-                        .map(|engine| engine.camera.snapshot().1)
-                })
-                .context("Camera editor is unavailable")?);
-        }
         if id == crate::battle::config::ID {
             return crate::battle::config::read_all(&self.alert_folder());
         }
@@ -1416,13 +1337,10 @@ impl Controller {
     }
     pub fn set_setting(&mut self, id: &str, key: &str, value: Value) -> Result<Value> {
         anyhow::ensure!(
-            self.profile.modules.iter().any(|module| module.id == id)
-                || id == "camera-control" && self.profile.modules.is_empty(),
+            self.profile.modules.iter().any(|module| module.id == id),
             "Module is no longer installed; close this settings tab"
         );
-        if id == "camera-control" {
-            self.set(key, value)?;
-        } else if Self::has_separate_mod_config(id) {
+        if Self::has_separate_mod_config(id) {
             let _lock = if self.engine.is_none() {
                 Some(crate::desktop::lock(&self.root)?)
             } else {
@@ -1464,7 +1382,9 @@ impl Controller {
                 let data = settings.data();
                 let old = data.get(key).context("Unknown settings field")?;
                 anyhow::ensure!(std::mem::discriminant(old) == std::mem::discriminant(&value), "Keep the field's existing JSON type");
-                if id == "broker-watcher" {
+                if id == crate::camera_control::ID {
+                    crate::camera_control::set(&*settings, key, value)?;
+                } else if id == "broker-watcher" {
                     settings.mutate(true, |raw| {
                         raw[key] = value.clone();
                         crate::broker_watcher::validate_settings_value(raw)
@@ -1491,7 +1411,9 @@ impl Controller {
                     std::mem::discriminant(old) == std::mem::discriminant(&value),
                     "Keep the field's existing JSON type"
                 );
-                if id == "broker-watcher" {
+                if id == crate::camera_control::ID {
+                    crate::camera_control::set(&*settings, key, value)?;
+                } else if id == "broker-watcher" {
                     settings.mutate(true, |raw| {
                         raw[key] = value.clone();
                         crate::broker_watcher::validate_settings_value(raw)
@@ -2060,23 +1982,36 @@ mod tests {
         assert_eq!(Controller::open(&root).unwrap().read_settings(pr).unwrap()["zerk_auto_block"]["skills"],
             config["zerk_auto_block"]["skills"]);
     }
+    const CAMERA: &str = "camera-control";
+    fn demo_with_camera(root: &std::path::Path) {
+        crate::profile::init_demo(root).unwrap();
+        let mut profile = Profile::load(root).unwrap();
+        let release: Profile = serde_json::from_str(include_str!("../../release/defaults/profile.json")).unwrap();
+        profile.modules.extend(release.modules.into_iter().filter(|module| module.id == CAMERA));
+        crate::desktop::write_json(&root.join("profile.json"), &profile).unwrap();
+    }
     #[test]
-    fn frontend_uses_native_engine_and_releases_editor_locks_between_starts() {
+    fn frontend_uses_native_engine_and_keeps_settings_between_starts() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("native");
-        crate::profile::init_demo(&root).unwrap();
+        demo_with_camera(&root);
         let mut ui = Controller::open(&root).unwrap();
-        ui.set("fovValue", json!(88)).unwrap();
+        ui.set_setting(CAMERA, "fovValue", json!(88)).unwrap();
+        assert!(ui.set_setting(CAMERA, "fovValue", json!(500)).is_err());
         ui.start().unwrap();
+        assert_eq!(ui.read_settings(CAMERA).unwrap()["fovValue"], 88);
+        assert!(ui.set_setting(CAMERA, "fovValue", json!(500)).is_err());
+        ui.set_setting(CAMERA, "fovEnabled", json!(true)).unwrap();
         let first = ui.snapshot().engine.unwrap();
         assert_eq!(first.status, "Ready");
-        ui.command("CAMERA fov '95'").unwrap();
-        assert_eq!(ui.snapshot().settings["fovValue"], 95.0);
+        ui.engine.as_ref().unwrap().control(json!({"command":"camera","args":["fov","95"]})).unwrap();
+        assert_eq!(ui.read_settings(CAMERA).unwrap()["fovValue"], 95.0);
         ui.stop().unwrap();
         ui.stop().unwrap();
         assert!(ui.snapshot().engine.is_none());
+        assert_eq!(ui.read_settings(CAMERA).unwrap()["fovValue"], 95.0);
         ui.start().unwrap();
-        assert_eq!(ui.snapshot().settings["fovValue"], 95.0);
+        assert_eq!(ui.read_settings(CAMERA).unwrap()["fovValue"], 95.0);
         ui.stop().unwrap();
         assert!(std::net::TcpStream::connect(first.interface_address.unwrap()).is_err());
     }
@@ -2101,19 +2036,10 @@ mod tests {
         let after_clear = ui.poll_snapshot(&mut token).expect("clear_logs must trigger poll");
         assert!(after_clear.logs.is_empty());
         assert!(ui.poll_snapshot(&mut token).is_none());
-        // Camera editor setting mutation is detected.
-        ui.set("fovValue", json!(91)).unwrap();
-        let after_cam = ui.poll_snapshot(&mut token).expect("camera set must trigger poll");
-        assert_eq!(after_cam.settings["fovValue"], 91.0);
-        assert!(ui.poll_snapshot(&mut token).is_none());
-        // Engine start & live camera change & stop are all detected, and idle polls return None.
+        // Engine start & stop are both detected, and idle polls return None.
         ui.start().unwrap();
         let started = ui.poll_snapshot(&mut token).expect("start must trigger poll");
         assert_eq!(started.engine.as_ref().unwrap().status, "Ready");
-        assert!(ui.poll_snapshot(&mut token).is_none());
-        ui.command("CAMERA fov '97'").unwrap();
-        let after_cmd = ui.poll_snapshot(&mut token).expect("live camera command must trigger poll");
-        assert_eq!(after_cmd.settings["fovValue"], 97.0);
         assert!(ui.poll_snapshot(&mut token).is_none());
         ui.stop().unwrap();
         let stopped = ui.poll_snapshot(&mut token).expect("stop must trigger poll");

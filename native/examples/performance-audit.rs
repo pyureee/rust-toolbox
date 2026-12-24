@@ -14,7 +14,7 @@ use toolbox_native::input::{Binding, Gesture};
 #[allow(dead_code)]
 #[path = "../src/compact_attributes.rs"]
 mod compact_attributes;
-#[path = "../src/input/repeat.rs"]
+#[path = "../../crates/toolbox-input/src/repeat.rs"]
 mod repeat;
 #[path = "../src/snapshot_value.rs"]
 mod snapshot_value;

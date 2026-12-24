@@ -1,8 +1,8 @@
 # Copies the Priest Colors packages from the release inputs, checked against
-# the list the app is built with (native\src\priest_colors\index.json).
+# the list the app is built with (mods\priest-colors\assets\index.json).
 function Copy-PriestColorsData {
     param([string]$From, [string]$To)
-    $index = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..\native\src\priest_colors\index.json') | ConvertFrom-Json
+    $index = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..\mods\priest-colors\assets\index.json') | ConvertFrom-Json
     $expected = [ordered]@{
         'celestial-gold.gpk' = $index.palettes.'celestial-gold'.sha256
         'sakura.gpk' = $index.palettes.sakura.sha256

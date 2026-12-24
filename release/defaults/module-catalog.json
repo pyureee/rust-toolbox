@@ -323,12 +323,6 @@
                        "version":  "8/12/2026",
                        "settings":  true
                    },
-    "tera-guide-core":  {
-                            "name":  "tera-guide-core",
-                            "author":  "HSDN",
-                            "version":  "",
-                            "settings":  false
-                        },
     "tera-swear-words":  {
                              "name":  "Tera Swear/Curse Words",
                              "author":  "",

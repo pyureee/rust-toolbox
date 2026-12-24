@@ -116,7 +116,7 @@ impl Harness {
         .unwrap();
 
         let services = Services {
-            logger: Arc::new(toolbox_native::logger::registry::Registry::default()),
+            shared: Default::default(),
             wake: Arc::new(Mutex::new(None)),
             ping: Arc::new(Mutex::new(None)),
             tcp_stats: Arc::new(Mutex::new(toolbox_native::tcp_stats::Sampler::default())),
@@ -125,7 +125,7 @@ impl Harness {
             game: game.clone(),
             model: Some(model.clone()),
             client: Some(ClientServices {
-                logger: None,
+                shared: None,
                 game_pid: 0,
                 input: None,
                 web: None,

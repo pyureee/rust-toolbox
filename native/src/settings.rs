@@ -74,11 +74,7 @@ impl Bank {
         if let Some(settings) = stores.get(id) {
             return Ok(settings.clone());
         }
-        let revisions = crate::ports::revisions_shared();
-        let filename = revisions[id]["options"]["settingsFile"]
-            .as_str()
-            .unwrap_or("config.json");
-        let settings = Settings::load(&self.root.join("modules").join(id).join(filename), id)?;
+        let settings = Settings::load(&crate::desktop::settings_path(&self.root, id)?, id)?;
         stores.insert(id.into(), settings.clone());
         Ok(settings)
     }
@@ -271,7 +267,7 @@ impl Settings {
             "afker" => (Some(81.3), json!({"enabled":true,"logs":false})),
             "auto-wine" => (Some(1.0), json!({"enabled":true})),
             "true-everful-nostrum" => (Some(3.0), crate::everful_nostrum::defaults()),
-            "ngsp_100" => (None, crate::ngsp::defaults()),
+            "ngsp_100" => (None, crate::mods::ngsp::defaults()),
             "auto-boss-cards" => (Some(3.0), crate::auto_boss_cards::defaults()),
             "resistance-tracker" => (Some(3.0), crate::resistance_tracker::defaults()),
             "tera-guide" => (Some(1.19), crate::guide::defaults()),
@@ -283,6 +279,9 @@ impl Settings {
                 json!({"enabled":true,"sourceLang":"auto","targetLang":"en","sendMode":false,"sendLang":"en"}),
             ),
             "dynamic-day" => (Some(3.0), crate::dynamic_day::defaults()),
+            crate::camera_control::ID => {
+                (Some(crate::camera_control::VERSION), crate::camera_control::defaults())
+            }
             "auto-loot" => (
                 None,
                 json!({"enable":true,"enableAuto":true,"interval":30,"throttleMax":45,"scanInterval":60,"radius":180,"blacklist":[]}),
@@ -382,6 +381,9 @@ impl Settings {
                                         saved["data"].take(),
                                     );
                                 }
+                                crate::camera_control::ID => {
+                                    saved["data"] = crate::camera_control::migrate(previous, saved["data"].take())?;
+                                }
                                 "auto-pet" => saved["data"] = defaults.clone(),
                                 "auto-banker" => {
                                     let previous = saved["data"].as_object().unwrap();
@@ -473,6 +475,9 @@ impl Settings {
         };
         if version.is_some() {
             ensure!(document["data"].is_object(), "Invalid native settings data");
+            if id == crate::camera_control::ID {
+                crate::camera_control::validate(&document["data"])?;
+            }
         } else {
             ensure!(document.is_object(), "Invalid native configuration");
             if matches!(id, "anti-bodyblock" | "pinger.js" | "barsetrum.js") && document.get("enabled").is_none() {

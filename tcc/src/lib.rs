@@ -288,6 +288,8 @@ impl Tcc {
         self.settings_changed_at = None;
         if let Err(error) = self.settings.save(&self.folder.join(settings::FILE)) { self.log(format!("Could not save the settings: {error:#}")); }
     }
+    /// TCC ends: don't wait any longer with settings that changed just now.
+    pub fn finish(&mut self) { if self.settings_changed_at.is_some() { self.save_settings(); } }
     /// Write everything that has to survive a restart.
     pub fn save_all(&mut self) {
         self.save_settings();

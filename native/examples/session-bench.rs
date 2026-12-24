@@ -17,7 +17,6 @@ use std::{
 };
 use toolbox_core::{PaddingTable, ProtocolCatalog, ProxyConnection, Session};
 use toolbox_native::{
-    camera::CameraStore,
     client_data::ClientData,
     profile::Profile,
     query::Broker,
@@ -186,13 +185,12 @@ fn main() -> anyhow::Result<()> {
     let data = ClientData::start(1, profile.major_patch_version, broker.clone())?;
     let game = data.clone();
     let talk = broker.clone();
-    let camera = CameraStore::load(&root.join(&profile.camera_settings))?;
     let bank = toolbox_native::settings::Bank::new(root);
     let clock = Arc::new(AtomicU64::new(0));
     let (elapsed, wall) = (clock.clone(), clock.clone());
     let recorder = Arc::new(support::InputRecorder::default());
     let services = ClientServices {
-        logger: None, game_pid: 0, input: Some(recorder.clone()),
+        shared: None, game_pid: 0, input: Some(recorder.clone()),
         web: Some(Arc::new(support::Translator)),
         external: Some(toolbox_native::external::Connection {
             hub: toolbox_native::external::Hub::bind("127.0.0.1:0".parse()?, "127.0.0.1:0".parse()?)?,
@@ -202,7 +200,7 @@ fn main() -> anyhow::Result<()> {
         queries: broker, data: Some(data), settings: bank, random: Arc::new(|| 0.5),
     };
     let mut session = step("login: load every mod", || {
-        ModSession::with_clock_services(root, &profile, connection, camera, Arc::new(|_| Ok(())), "eme", "live",
+        ModSession::with_clock_services(root, &profile, connection, Arc::new(|_| Ok(())), "eme", "live",
             Arc::new(move || elapsed.load(Ordering::Acquire)),
             Arc::new(move || 1700000000000 + wall.load(Ordering::Acquire)), services)
     })?;

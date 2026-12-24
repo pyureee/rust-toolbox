@@ -8,7 +8,7 @@ use std::{
     collections::HashSet,
     sync::{Arc, Mutex},
 };
-use toolbox_native::{frontend::Controller, logger::registry::View};
+use toolbox_native::{frontend::Controller, logger::View};
 #[derive(Clone, Copy)]
 enum Effect {
     None,

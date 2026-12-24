@@ -191,7 +191,7 @@ pub fn init_demo(destination: &Path) -> Result<()> {
         major_patch_version: 100,
         minor_patch_version: 0,
         platform: "pc".into(),
-        camera_enabled: true,
+        camera_enabled: false,
         modules: vec![],
         camera_settings: camera_path(),
         check_integrity: false,
@@ -204,7 +204,9 @@ pub fn init_demo(destination: &Path) -> Result<()> {
         staging.path().join("data/data.json"),
         serde_json::to_vec_pretty(&json!({"maps":{"1":{
             "S_PING":1,"C_PONG":2,"VALUE":3,"S_LOGIN":4,"S_LOAD_TOPO":5,"S_SPAWN_ME":6,
-            "S_STEER_DEBUG_COMMAND":7,"S_DUNGEON_CAMERA_SET":8
+            "S_STEER_DEBUG_COMMAND":7,"S_DUNGEON_CAMERA_SET":8,
+            "S_JOIN_PRIVATE_CHANNEL":9,"C_LEAVE_PRIVATE_CHANNEL":10,"C_REQUEST_PRIVATE_CHANNEL_INFO":11,
+            "S_REQUEST_PRIVATE_CHANNEL_INFO":12,"C_CHAT":13,"C_WHISPER":14,"S_PRIVATE_CHAT":15
         }}}))?,
     )?;
     for (name, source) in [
@@ -226,6 +228,18 @@ pub fn init_demo(destination: &Path) -> Result<()> {
                 .join(format!("data/definitions/{name}.1.def")),
             source,
         )?;
+    }
+    // The chat, so that mods can run in it.
+    for (name, source) in [
+        ("S_JOIN_PRIVATE_CHANNEL.2", "int32 index\nint32 channelId\narray<uint32> unk\nstring name"),
+        ("C_LEAVE_PRIVATE_CHANNEL.1", "uint16 index"),
+        ("C_REQUEST_PRIVATE_CHANNEL_INFO.2", "int32 channelId"),
+        ("S_REQUEST_PRIVATE_CHANNEL_INFO.2", "bool owner\nuint16 password\narray<uint32> members\narray<uint32> friends"),
+        ("C_CHAT.1", "uint32 channel\nstring message"),
+        ("C_WHISPER.1", "string target\nstring message"),
+        ("S_PRIVATE_CHAT.1", "uint32 channel\nuint64 authorID\nstring authorName\nstring message"),
+    ] {
+        fs::write(staging.path().join(format!("data/definitions/{name}.def")), source)?;
     }
     // No replacement of existing profiles, even if another initializer raced us.
     ensure!(

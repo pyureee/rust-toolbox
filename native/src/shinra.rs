@@ -1074,7 +1074,7 @@ pub(crate) fn install(
     } else {
         &settings.language
     };
-    let registry = services.logger.meter.clone();
+    let registry = services.shared.meter.clone();
     let catalog = registry.catalog(&module.join("resources/data"), region)?;
     let poll_catalog = catalog.clone();
     let time = clock.clone();
@@ -1292,7 +1292,6 @@ mod tests {
     #[test]
     fn preview_module_attaches_owned_hooks_and_releases_registry_on_session_drop() {
         use crate::{
-            camera::CameraStore,
             profile::{Module, Profile},
             session::ModSession,
             transport::ConnectionHandler,
@@ -1344,13 +1343,12 @@ mod tests {
             &root,
             &profile,
             connection,
-            CameraStore::load(&root.join("camera-control.json")).unwrap(),
             Arc::new(|_| Ok(())),
             "eme",
             "live",
         )
         .unwrap();
-        let registry = session.logger.meter.clone();
+        let registry = session.shared.meter.clone();
         assert_eq!(registry.snapshot().len(), 1);
         assert!(registry.discord_activity().is_none(), "allocated sessions must wait for upstream connect");
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1404,7 +1402,6 @@ mod tests {
     #[test]
     fn default_allowed_areas_inspect_and_glyph_upload_tasks() {
         use crate::{
-            camera::CameraStore,
             profile::{Module, Profile},
             session::ModSession,
         };
@@ -1456,13 +1453,12 @@ mod tests {
             &root,
             &profile,
             connection,
-            CameraStore::load(&root.join("camera-control.json")).unwrap(),
             Arc::new(|_| Ok(())),
             "eme",
             "live",
         )
         .unwrap();
-        let registry = session.logger.meter.clone();
+        let registry = session.shared.meter.clone();
         let id = registry.snapshot()[0].id;
         assert!(registry.prepare_glyph_uploads(id).is_err());
 
@@ -1505,7 +1501,6 @@ mod tests {
     #[test]
     fn finished_boss_upload_uses_frozen_timer_and_survives_reset() {
         use crate::{
-            camera::CameraStore,
             profile::{Module, Profile},
             session::ModSession,
         };
@@ -1565,13 +1560,12 @@ mod tests {
             &root,
             &profile,
             connection,
-            CameraStore::load(&root.join("camera-control.json")).unwrap(),
             Arc::new(|_| Ok(())),
             "eme",
             "live",
         )
         .unwrap();
-        let registry = session.logger.meter.clone();
+        let registry = session.shared.meter.clone();
         let id = registry.snapshot()[0].id;
         let mut prefs = registry.snapshot()[0].preferences.to_owned_preferences();
         prefs.advanced.aggro_timer = true;
@@ -1747,7 +1741,6 @@ mod tests {
     #[test]
     fn atomic_snapshot_and_report_keys_match_state_and_detect_subsequent_mutations() {
         use crate::{
-            camera::CameraStore,
             profile::{Module, Profile},
             session::ModSession,
         };
@@ -1802,13 +1795,12 @@ mod tests {
             &root,
             &profile,
             connection,
-            CameraStore::load(&root.join("camera-control.json")).unwrap(),
             Arc::new(|_| Ok(())),
             "eme",
             "live",
         )
         .unwrap();
-        let registry = session.logger.meter.clone();
+        let registry = session.shared.meter.clone();
         let id = registry.snapshot()[0].id;
         let state = registry.sessions.lock().unwrap().get(&id).cloned().unwrap();
         {

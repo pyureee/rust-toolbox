@@ -1,0 +1,23 @@
+[package]
+name = "toolbox-mod-camera-control"
+# Raise this to give people an update of this mod.
+version = "1.0.1"
+edition.workspace = true
+publish = false
+license.workspace = true
+description = "Zoom out further, change your field of view and turn off camera shaking."
+
+[features]
+# Without it there is only what the settings page in the app uses.
+default = ["mod"]
+mod = []
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+toolbox-plugin.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+toolbox-core.workspace = true
+toolbox-native.workspace = true

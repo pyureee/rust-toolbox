@@ -6,6 +6,6 @@ Guide always starts **off** after game login, relogging or restarting Toolbox. O
 
 Settings: `config.json` (version 1.19). My Mods loads the module so its command is available; that loaded state does not mean guide hints are enabled.
 
-Depends on native `tera-guide-core`, which depends on `library`. Keep both installed. All 111 pinned guide files, including Asura/vanilla variants, are compiled into the native Rust bytecode image inside `bin\electron.exe`. New guide logic requires a rebuilt Rust executable. No JavaScript runtime or automatic updater is used.
+Needs only the Library core mod; what used to be the separate `tera-guide-core` is part of it. All 111 pinned guide files, including Asura/vanilla variants, are compiled into the mod. No JavaScript runtime is used.
 
-Source: HSDN's installed tera-guide, version 11/25/2026, pinned 2026-12-07. License: MIT, included. Offline parity passed (13,683 events / 490,415 packets, 5,820 custom-hook probes / 519,440 packets, 44 UI/command checks); live rendering and speech still need gameplay qualification.
+Source: HSDN's installed tera-guide, version 11/25/2026, pinned 2026-12-07. License: MIT, included (`LICENSE`, and `CORE-LICENSE` for the core). Offline parity passed (13,683 events / 490,415 packets, 5,820 custom-hook probes / 519,440 packets, 44 UI/command checks); live rendering and speech still need gameplay qualification.

@@ -1,0 +1,27 @@
+[package]
+name = "toolbox-mod-ninja-skill-effects"
+# Raise this to give people an update of this mod.
+version = "1.0.1"
+edition.workspace = true
+publish = false
+license.workspace = true
+description = "Colors the Ninja's skill effects the way you like. Restart TERA to see changes."
+
+[features]
+# Without it there is only what the app needs to know of the mod.
+default = ["mod"]
+mod = []
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+indexmap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toolbox-gpk = { path = "../../crates/toolbox-gpk" }
+toolbox-plugin.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+toolbox-native.workspace = true
+toolbox-mod-priest-colors = { path = "../priest-colors", features = ["fixtures"] }

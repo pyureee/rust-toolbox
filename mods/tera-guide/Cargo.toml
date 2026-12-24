@@ -1,0 +1,30 @@
+[package]
+name = "toolbox-mod-tera-guide"
+# Raise this to give people an update of this mod.
+version = "1.0.1"
+edition.workspace = true
+publish = false
+license.workspace = true
+description = "Warns you about boss attacks in dungeons, on screen or by voice."
+
+[features]
+# Without it there is only what the settings page in the app uses.
+default = ["mod"]
+mod = []
+
+[dependencies]
+anyhow.workspace = true
+crossbeam-channel = "0.5"
+indexmap.workspace = true
+regex.workspace = true
+serde_json.workspace = true
+toolbox-plugin.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "=0.62.2", features = ["Win32_Media_Speech", "Win32_System_Com", "Win32_Globalization"] }
+windows-sys = { workspace = true, features = ["Win32_Globalization"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+toolbox-core.workspace = true
+toolbox-native.workspace = true

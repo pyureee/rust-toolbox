@@ -52,7 +52,7 @@ impl Game {
         let game = GameState::install(&mut runtime, &owner, dispatch, Arc::new(std::time::Instant::now)).unwrap();
         let chat = Chat::install(&mut runtime, dispatch, bank.get("command").unwrap(), "eme", "live").unwrap();
         let services = Services {
-            logger: Default::default(),
+            shared: Default::default(),
             wake: Default::default(),
             ping: Default::default(),
             tcp_stats: Default::default(),

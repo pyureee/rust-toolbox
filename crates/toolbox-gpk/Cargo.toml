@@ -1,0 +1,11 @@
+[package]
+name = "toolbox-gpk"
+version = "0.1.0"
+edition.workspace = true
+publish = false
+license.workspace = true
+description = "TERA's package maps, for the app and for mods that change effects. Each mod has its own copy in its DLL."
+
+[dependencies]
+anyhow.workspace = true
+sha2 = "0.10"

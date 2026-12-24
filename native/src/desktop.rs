@@ -92,6 +92,10 @@ pub fn settings_path(root: &Path, id: &str) -> Result<PathBuf> {
             && !id.starts_with('.'),
         "Invalid module ID"
     );
+    // It was part of the app first. An older version still finds its settings there.
+    if id == crate::camera_control::ID {
+        return Ok(root.join("camera-control.json"));
+    }
     let revisions = crate::ports::revisions_shared();
     let name = revisions[id]["options"]["settingsFile"]
         .as_str()

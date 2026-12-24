@@ -5,6 +5,8 @@ members = [
     "native",
     "meter",
     "crates/toolbox-core",
+    "crates/toolbox-gpk",
+    "crates/toolbox-input",
     "crates/toolbox-native-gui",
     "crates/toolbox-plugin",
     "crates/toolbox-tcc-gui",
@@ -13,7 +15,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.4.0-beta.4"
+version = "0.4.0-beta.5"
 edition = "2021"
 license = "MIT"
 

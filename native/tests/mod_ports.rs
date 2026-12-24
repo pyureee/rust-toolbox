@@ -12,7 +12,6 @@ use std::{
 };
 use toolbox_core::{FieldValue, PaddingTable, ProtocolCatalog, ProxyConnection};
 use toolbox_native::{
-    camera::CameraStore,
     profile::{Module, Profile},
     session::ModSession,
     transport::ConnectionHandler,
@@ -85,7 +84,7 @@ fn client_services(
     settings: Arc<toolbox_native::settings::Bank>,
 ) -> toolbox_native::session::ClientServices {
     toolbox_native::session::ClientServices {
-        logger: None,
+        shared: None,
         game_pid: 0,
         input: None,
         web: None,
@@ -299,7 +298,6 @@ fn session_input_settings(
         ("SMT_ITEM_USED".into(), 123),
         ("SMT_OTHER".into(), 124),
     ]));
-    let camera = CameraStore::load(&root.join("camera-control.json")).unwrap();
     let needs_model = (matches!(id, "fps-utils" | "broker-watcher" | "pinger.js") && bank.is_some()) || matches!(
         id,
         "translate-chat"
@@ -331,9 +329,8 @@ fn session_input_settings(
         modules[1].enabled = false;
     }
     if id=="tera-guide" {
-        modules[1].dependencies=vec!["tera-guide-core".into()];
-        let mut core=module("tera-guide-core");core.dependencies=vec!["library".into()];
-        modules.push(core);modules.push(module("library"));
+        modules[1].dependencies=vec!["library".into()];
+        modules.push(module("library"));
     }
     if matches!(id, "ping" | "macro-maker") {
         modules.push(module("library"));
@@ -419,7 +416,6 @@ fn session_input_settings(
             root,
             &config,
             connection,
-            camera,
             Arc::new(|_| Ok(())),
             "eme",
             "live",
@@ -433,7 +429,6 @@ fn session_input_settings(
             root,
             &config,
             connection,
-            camera,
             Arc::new(|_| Ok(())),
             "eme",
             "live",
@@ -448,7 +443,8 @@ fn logger_network_scope_drives_capture_commands_requests_and_releases_every_old_
     let directory = tempfile::tempdir().unwrap();
     let time = Arc::new(AtomicU64::new(0));
     let Some(mut session) = session(directory.path(), "packet-logger", time.clone()) else { return; };
-    let registry = session.logger.clone();
+    let shared = session.shared.clone();
+    let registry = &shared.logger;
     let views = registry.snapshot();
     assert_eq!(views.len(), 1);
     let id = views[0].id;
@@ -469,16 +465,16 @@ fn logger_network_scope_drives_capture_commands_requests_and_releases_every_old_
     ready
         .recv_timeout(std::time::Duration::from_secs(1))
         .unwrap();
-    let endpoint = registry.clone();
-    let request = std::thread::spawn(move || endpoint.request(id, "pause", Value::Null));
+    let endpoint = shared.clone();
+    let request = std::thread::spawn(move || endpoint.logger.request(id, "pause", Value::Null));
     ready
         .recv_timeout(std::time::Duration::from_secs(1))
         .unwrap();
     session.before_packet().unwrap();
     assert_eq!(request.join().unwrap().unwrap(), json!({}));
     assert!(registry.snapshot()[0].state.paused);
-    let endpoint = registry.clone();
-    let request = std::thread::spawn(move || endpoint.request(id, "pause", Value::Null));
+    let endpoint = shared.clone();
+    let request = std::thread::spawn(move || endpoint.logger.request(id, "pause", Value::Null));
     ready
         .recv_timeout(std::time::Duration::from_secs(1))
         .unwrap();
@@ -2453,7 +2449,7 @@ fn guide_preserves_saved_switch_through_login_relog_and_unload(){
     packet(&mut session,"S_RETURN_TO_LOBBY",1,json!({}));assert_eq!(session.module_settings("tera-guide").unwrap()["enabled"],true);
     packet(&mut session,"S_LOGIN",14,json!({"gameId":111,"templateId":10101,"name":"Hero","alive":true}));assert_eq!(session.module_settings("tera-guide").unwrap()["enabled"],true,"Relog must keep Guide on");
     assert!(toolbox_native::frontend::saved_features::read(&temp.path().join("modules"))["tera-guide"].effective(true));
-    session.execute("toolbox unload tera-guide-core").unwrap();assert!(!session.active_modules().contains(&"tera-guide".to_string()));assert!(!session.execute("guide").unwrap());
+    session.execute("toolbox unload tera-guide").unwrap();assert!(!session.active_modules().contains(&"tera-guide".to_string()));assert!(!session.execute("guide").unwrap());
     assert!(session.runtime_errors().is_empty(),"{:?}",session.runtime_errors());assert!(session.connection().dispatch.hook_errors.is_empty(),"{:?}",session.connection().dispatch.hook_errors);
     assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(temp.path().join("modules/tera-guide/config.json")).unwrap()).unwrap()["data"]["enabled"],true);
 }
@@ -2702,7 +2698,6 @@ fn class_session(
         root,
         &config,
         connection(source),
-        CameraStore::load(&root.join("camera-control.json")).unwrap(),
         Arc::new(|_| Ok(())),
         "eme",
         "live",
@@ -4335,7 +4330,6 @@ impl Achievements {
             root,
             &config,
             connection(&source),
-            CameraStore::load(&root.join("camera-control.json")).unwrap(),
             Arc::new(|_| Ok(())),
             "eme",
             "live",
@@ -4974,7 +4968,6 @@ struct EmulatorGames {
     broker: Arc<toolbox_native::query::Broker>,
     asked: Arc<std::sync::Mutex<Vec<Value>>>,
     time: Arc<AtomicU64>,
-    camera: Arc<CameraStore>,
     /// The emulator that is on in the mod list.
     listed: &'static str,
 }
@@ -5009,7 +5002,6 @@ impl EmulatorGames {
         let games = Self {
             source,
             bank: toolbox_native::settings::Bank::new(root.path()),
-            camera: CameraStore::load(&root.path().join("camera-control.json")).unwrap(),
             root,
             broker,
             asked,
@@ -5086,7 +5078,6 @@ impl EmulatorGames {
             self.root.path(),
             &profile(modules),
             connection(&self.source),
-            self.camera.clone(),
             Arc::new(|_| Ok(())),
             "eme",
             "live",
@@ -5276,6 +5267,25 @@ fn a_missing_emulator_leaves_the_other_one_on() {
     assert!(dispatch.handle(raw, true, false).unwrap().is_some());
     assert_eq!(EmulatorGames::on(&game), [PING_REMOVER]);
     assert!(game.runtime_errors()[0].starts_with("[Emulator Swapper] Could not swap the emulator for this warrior"), "{:?}", game.runtime_errors());
+}
+
+#[test]
+fn an_unloaded_swapper_sees_no_login() {
+    let picks = json!({"enabled":true,"classes":{"warrior":NGSP}});
+    let Some(games) = EmulatorGames::new(PING_REMOVER, Some(picks)) else { return };
+    let mut game = games.open(&EMULATORS);
+    for (command, emulator) in [("unload", PING_REMOVER), ("load", NGSP), ("reload", NGSP)] {
+        assert!(game.execute(&format!("toolbox {command} emulator-swapper")).unwrap());
+        games.login(&mut game, 0);
+        assert_eq!(EmulatorGames::on(&game), [emulator], "{command}");
+        games.lobby(&mut game);
+    }
+    // After an unload the class doesn't matter, and nothing is said about it.
+    game.execute("toolbox unload emulator-swapper").unwrap();
+    games.login(&mut game, 1);
+    assert_eq!(EmulatorGames::on(&game), [NGSP]);
+    let said = game.logs().iter().filter(|line| line.contains("[Emulator Swapper] NGSP is on for this character")).count();
+    assert_eq!(said, 1, "{:?}", game.logs());
 }
 
 #[test]

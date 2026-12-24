@@ -1130,7 +1130,7 @@ fn reload_and_unload_load_while_logged_in_hydrates_tables_and_preserves_state() 
         ..Default::default()
     }));
     let services = Services {
-        logger: Default::default(),
+        shared: Default::default(),
         wake: Default::default(),
         ping: Default::default(),
         tcp_stats: Default::default(),
@@ -1139,7 +1139,7 @@ fn reload_and_unload_load_while_logged_in_hydrates_tables_and_preserves_state() 
         game: Arc::new(GameState::default()),
         model: Some(model),
         client: Some(ClientServices {
-            logger: None,
+            shared: None,
             game_pid: 0,
             input: Some(Arc::new(NoInput)),
             web: None,

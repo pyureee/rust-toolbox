@@ -1,0 +1,32 @@
+[package]
+name = "toolbox-mod-tcc"
+# Raise this to give people an update of this mod.
+version = "1.0.1"
+edition.workspace = true
+publish = false
+license.workspace = true
+description = "New windows over the game: cooldowns, buffs, boss HP, party, chat and more."
+
+[features]
+# Without it there are only the names that the app needs.
+default = ["mod"]
+mod = ["dep:anyhow", "dep:futures", "dep:gpui", "dep:gpui_platform", "dep:reqwest", "dep:serde_json", "dep:tokio", "dep:toolbox-core",
+    "dep:toolbox-plugin", "dep:toolbox-tcc", "dep:toolbox-tcc-gui", "dep:windows-sys", "dep:zip"]
+
+[dependencies]
+anyhow = { workspace = true, optional = true }
+futures = { version = "0.3", optional = true }
+gpui = { git = "https://github.com/zed-industries/zed", rev = "4ce4b7b567acbe9a9f86a027458f8122c626d8a7", optional = true }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "4ce4b7b567acbe9a9f86a027458f8122c626d8a7", optional = true }
+reqwest = { version = "0.12", default-features = false, features = ["native-tls"], optional = true }
+serde_json = { workspace = true, optional = true }
+tokio = { version = "1", features = ["rt", "time", "net", "sync", "macros"], optional = true }
+toolbox-core = { workspace = true, optional = true }
+toolbox-plugin = { workspace = true, optional = true }
+toolbox-tcc = { path = "../../tcc", optional = true }
+toolbox-tcc-gui = { path = "../../crates/toolbox-tcc-gui", optional = true }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_ApplicationInstallationAndServicing", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging"], optional = true }
+zip = { version = "=9.5.1", default-features = false, features = ["deflate-flate2-zlib-rs"], optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true

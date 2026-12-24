@@ -823,29 +823,13 @@
                         "sourceHash":  "a45d472dcacf8f1e5ee0453e23064688a280922e11b483ad865ec14b999a2d43",
                         "settingsHash":  "04334aa36958bd33cb848c61976f979fff5dc77a74994ba70a19f5cef6b3fd86",
                         "dependencies":  [
-                                             "tera-guide-core"
-                                         ],
-                        "conflicts":  [
-
-                                      ],
-                        "reason":  "Pinned complete Guide/Core native port; compiled Rust callbacks, no skipped rules; live qualification pending",
-                        "commandPrefix":  "Guide",
-                        "reloadable":  true
-                    },
-                    {
-                        "id":  "tera-guide-core",
-                        "enabled":  false,
-                        "implementation":  "native-fixture",
-                        "sourceHash":  "35d56e199d4a948e214bbb20742db983795af952fcee9a71ed3050dde955f718",
-                        "settingsHash":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                        "dependencies":  [
                                              "library"
                                          ],
                         "conflicts":  [
 
                                       ],
                         "reason":  "Pinned complete Guide/Core native port; compiled Rust callbacks, no skipped rules; live qualification pending",
-                        "commandPrefix":  "Guide Core",
+                        "commandPrefix":  "Guide",
                         "reloadable":  true
                     },
                     {

@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 // Base skill IDs from the bundled skill tables and original class macro comments.
 // Class availability and user-defined bindings always come from the active profile.
 pub(super) static NAMES: LazyLock<BTreeMap<String, BTreeMap<u32, String>>> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../macro_maker/skill_names.json")).unwrap()
+    serde_json::from_str(crate::macro_maker::SKILL_NAMES).unwrap()
 });
 
 // Existing combat-only profiles already ignore the toggle key at runtime.

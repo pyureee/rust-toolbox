@@ -1,5 +1,4 @@
 use crate::{
-    camera::{CameraBridge, CameraSession, CameraStore},
     interface::InterfaceServer,
     profile::Profile,
     transport::{Event, Listener},
@@ -58,7 +57,7 @@ fn message(state: &mut State, text: String) {
 }
 
 pub struct Engine {
-    pub logger: Arc<crate::logger::registry::Registry>,
+    pub shared: Arc<crate::ports::Shared>,
     external: Option<Arc<crate::external::Hub>>,
     interface: Arc<Mutex<Option<InterfaceServer>>>,
     listeners: Arc<Mutex<Vec<(u64, Listener)>>>,
@@ -66,7 +65,6 @@ pub struct Engine {
     state: Arc<Mutex<State>>,
     snapshot_seq: Arc<AtomicU64>,
     has_console: Arc<AtomicBool>,
-    pub camera: Arc<CameraStore>,
     pub queries: Arc<crate::query::Broker>,
     pub clients: Arc<Mutex<std::collections::HashMap<u64, Arc<crate::client_data::ClientData>>>>,
     pub settings: Arc<crate::settings::Bank>,
@@ -77,16 +75,12 @@ impl Engine {
     /// Demo/imported profiles stay in loopback mode. A checksum-pinned game
     /// bridge manifest explicitly enables discovery of newly launched games.
     pub fn start(root: &Path) -> Result<Self> {
-        Self::start_with(root, Default::default())
-    }
-    /// With the TCC whose windows and settings outlive this run.
-    pub fn start_with(root: &Path, tcc: Arc<crate::tcc::Host>) -> Result<Self> {
         let profile = Arc::new(Profile::load(root)?);
         profile.ensure_startable()?;
         let bridge = match crate::bridge::Config::load(root)? {
             Some(config) => Some(crate::bridge::Bridge::new(
                 config,
-                crate::ninja_skill_effects::Packages::load(root, &profile.modules)?,
+                crate::packages::Packages::load(root, &profile.modules)?,
             )),
             None => None,
         };
@@ -125,7 +119,6 @@ impl Engine {
         let padding = Arc::new(padding);
         #[cfg(feature="memory-profile")]
         crate::memory_profile::register(&padding);
-        let camera = CameraStore::load(&root.join(&profile.camera_settings))?;
         let external = if profile
             .modules
             .iter()
@@ -136,8 +129,8 @@ impl Engine {
             None
         };
         let external_routes = external.clone();
-        let logger = Arc::new(crate::logger::registry::Registry::with_tcc(tcc));
-        let logger_routes = logger.clone();
+        let shared = Arc::new(crate::ports::Shared::default());
+        let shared_routes = shared.clone();
         let settings_bank = crate::settings::Bank::new(root);
         let global_settings = settings_bank.clone();
         let random = crate::random::system();
@@ -185,7 +178,6 @@ impl Engine {
         let routes = listeners.clone();
         let route_state = state.clone();
         let endpoint = interface.clone();
-        let settings = camera.clone();
         let selected = profile.clone();
         let root_path = root.to_owned();
         let query_events = queries.clone();
@@ -254,11 +246,10 @@ impl Engine {
             let query_provider = query_routes.clone();
             let module_settings = global_settings.clone();
             let random = random.clone();
-            let settings = settings.clone();
             let metadata = metadata.clone();
             let server_info = server.clone();
             let external = external_routes.clone();
-            let logger = logger_routes.clone();
+            let shared = shared_routes.clone();
             let server_id = server["id"].clone();
             let server_name = server["name"].as_str().unwrap_or("").to_owned();
             let bridge_endpoint = endpoint.clone();
@@ -353,16 +344,12 @@ impl Engine {
                             toolbox_core::RawHookOutcome::Pass
                         })?;
                     diag_hook_id.store(registered_id, std::sync::atomic::Ordering::Release);
-                    let has_mods = profile
-                        .modules
-                        .iter()
-                        .any(|module| module.enabled && module.id != "camera-control");
-                    if profile.camera_enabled || has_mods {
+                    if profile.modules.iter().any(|module| module.enabled) {
                         let endpoint = bridge_endpoint.clone();
                         let client_id = metadata["__nativeClientId"]
                             .as_u64()
                             .context("Missing native client owner")?;
-                        let bridge: CameraBridge = Arc::new(move |data| {
+                        let shake: crate::session::ShakeCamera = Arc::new(move |data| {
                             endpoint
                                 .lock()
                                 .unwrap()
@@ -370,53 +357,44 @@ impl Engine {
                                 .context("Native interface is stopped")?
                                 .send_to(client_id, "camerashake", data)
                         });
-                        if has_mods {
-                            Ok(Box::new(crate::session::ModSession::new_with_services(
-                                &native_root,
-                                &profile,
-                                connection,
-                                settings.clone(),
-                                bridge,
-                                metadata["publisher"].as_str().unwrap_or("eme"),
-                                metadata["environment"].as_str().unwrap_or("live"),
-                                crate::session::ClientServices {
-                                    logger: Some(logger.clone()),
-                                    game_pid: metadata["pid"]
-                                        .as_u64()
-                                        .and_then(|pid| u32::try_from(pid).ok())
-                                        .unwrap_or(0),
-                                    input: None,
-                                    web: None,
-                                    external: external.as_ref().map(|hub| {
-                                        crate::external::Connection {
-                                            hub: hub.clone(),
-                                            language: metadata["language"]
-                                                .as_str()
-                                                .unwrap_or("")
-                                                .into(),
-                                            server: server_info.clone(),
-                                        }
-                                    }),
-                                    client_id,
-                                    server_id: server_id.clone(),
-                                    server_name: server_name.clone(),
-                                    language: metadata["language"]
-                                        .as_str()
-                                        .unwrap_or("")
-                                        .into(),
-                                    queries: query_provider.clone(),
-                                    data: client_data.lock().unwrap().get(&client_id).cloned(),
-                                    settings: module_settings.clone(),
-                                    random: random.clone(),
-                                },
-                            )?))
-                        } else {
-                            Ok(Box::new(CameraSession::new(
-                                connection,
-                                settings.clone(),
-                                bridge,
-                            )?))
-                        }
+                        Ok(Box::new(crate::session::ModSession::new_with_services(
+                            &native_root,
+                            &profile,
+                            connection,
+                            shake,
+                            metadata["publisher"].as_str().unwrap_or("eme"),
+                            metadata["environment"].as_str().unwrap_or("live"),
+                            crate::session::ClientServices {
+                                shared: Some(shared.clone()),
+                                game_pid: metadata["pid"]
+                                    .as_u64()
+                                    .and_then(|pid| u32::try_from(pid).ok())
+                                    .unwrap_or(0),
+                                input: None,
+                                web: None,
+                                external: external.as_ref().map(|hub| {
+                                    crate::external::Connection {
+                                        hub: hub.clone(),
+                                        language: metadata["language"]
+                                            .as_str()
+                                            .unwrap_or("")
+                                            .into(),
+                                        server: server_info.clone(),
+                                    }
+                                }),
+                                client_id,
+                                server_id: server_id.clone(),
+                                server_name: server_name.clone(),
+                                language: metadata["language"]
+                                    .as_str()
+                                    .unwrap_or("")
+                                    .into(),
+                                queries: query_provider.clone(),
+                                data: client_data.lock().unwrap().get(&client_id).cloned(),
+                                settings: module_settings.clone(),
+                                random: random.clone(),
+                            },
+                        )?))
                     } else {
                         Ok(Box::new(connection))
                     }
@@ -655,7 +633,7 @@ impl Engine {
             );
         }
         Ok(Self {
-            logger,
+            shared,
             external,
             interface,
             listeners,
@@ -663,7 +641,6 @@ impl Engine {
             state,
             snapshot_seq,
             has_console,
-            camera,
             queries,
             clients,
             settings: settings_bank,
@@ -721,12 +698,12 @@ impl Engine {
 
     pub fn control(&self, message: Value) -> Result<Value> {
         match message["command"].as_str() {
-            Some("set") => self.camera.set(
-                message["key"]
-                    .as_str()
-                    .context("Missing camera setting key")?,
-                message["value"].clone(),
-            ),
+            Some("set") => {
+                let key = message["key"].as_str().context("Missing camera setting key")?;
+                let settings = self.settings.get(crate::camera_control::ID)?;
+                crate::camera_control::set(&*settings, key, message["value"].clone())?;
+                Ok(settings.data())
+            }
             Some("camera") => {
                 let args = message["args"]
                     .as_array()
@@ -739,10 +716,11 @@ impl Engine {
                             .context("Expected string argument")
                     })
                     .collect::<Result<Vec<_>>>()?;
-                self.camera.command(&args)
+                let settings = self.settings.get(crate::camera_control::ID)?;
+                Ok(json!({"message": crate::camera_control::command(&*settings, &args)?}))
             }
             Some("status") => Ok(serde_json::to_value(self.snapshot())?),
-            Some("logger") => self.logger.request(
+            Some("logger") => self.shared.logger.request(
                 message["session"]
                     .as_u64()
                     .context("Expected logger session")?,
@@ -751,7 +729,7 @@ impl Engine {
                     .context("Expected logger action")?,
                 message["args"].clone(),
             ),
-            Some("settings") => Ok(json!({"camera": self.camera.snapshot().1})),
+            Some("settings") => Ok(json!({"camera": self.settings.get(crate::camera_control::ID)?.data()})),
             _ => anyhow::bail!("Unknown native control command"),
         }
     }
@@ -774,7 +752,7 @@ impl Engine {
         for (_, mut listener) in listeners {
             listener.stop();
         }
-        self.logger.stop();
+        self.shared.logger.stop();
         if let Some(external) = self.external.take() {
             external.stop();
         }

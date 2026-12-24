@@ -1,7 +1,7 @@
 [package]
 name = "toolbox-mod-dynamic-day"
 # Raise this to give people an update of this mod.
-version = "1.0.0"
+version = "1.0.1"
 edition.workspace = true
 publish = false
 license.workspace = true

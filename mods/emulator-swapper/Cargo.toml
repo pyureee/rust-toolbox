@@ -1,0 +1,18 @@
+[package]
+name = "toolbox-mod-emulator-swapper"
+# Raise this to give people an update of this mod.
+version = "1.0.1"
+edition.workspace = true
+publish = false
+license.workspace = true
+description = "Uses Ping Remover or NGSP, whichever you pick for each class."
+
+[features]
+# Without it there is only what the app and the settings page in it use.
+default = ["mod"]
+mod = []
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+toolbox-plugin.workspace = true

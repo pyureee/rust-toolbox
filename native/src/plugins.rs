@@ -12,14 +12,17 @@ use std::{
     sync::{Arc, LazyLock, Mutex},
 };
 use toolbox_core::Dispatch;
-use toolbox_plugin::{api::Plugin, KIT};
+pub use toolbox_plugin::windows::Windows;
+use toolbox_plugin::{api::Plugin, launch, KIT};
 
+pub(crate) mod emulators;
 /// Mods' own tests use this to run them with parts of the app.
 #[doc(hidden)]
 pub mod host;
+pub mod inspector;
 
 /// Mods that are downloaded instead of being part of the app.
-pub const IDS: [&str; 40] = [
+pub const IDS: [&str; 49] = [
     "achievement-tracker",
     "afker",
     "anti-bodyblock",
@@ -37,8 +40,10 @@ pub const IDS: [&str; 40] = [
     "barsetrum.js",
     "battle-notify",
     "broker-watcher",
+    "camera-control",
     "card-fusion",
     "dynamic-day",
+    "emulator-swapper",
     "fps-utils",
     "friendlist-fix",
     "generic-box-opener-item-user",
@@ -46,14 +51,21 @@ pub const IDS: [&str; 40] = [
     "itemcachelight",
     "justspamf",
     "lotus-cycle",
+    "macro-maker",
+    "ngsp_100",
+    "ninja-skill-effects",
     "no-more-delayed-buffs",
     "no-more-motes",
     "nomoreinventorylag-master",
+    "packet-logger",
     "party-deaths-notifier",
     "pinger.js",
     "preset-switch",
+    "priest-colors",
     "resistance-tracker",
     "salt-remover",
+    "tcc",
+    "tera-guide",
     "tera-swear-words",
     "translate-chat",
     "true-everful-nostrum",
@@ -70,6 +82,13 @@ pub fn is_plugin(id: &str) -> bool {
 static LOADED: LazyLock<Mutex<HashMap<(String, String), &'static Plugin>>> = LazyLock::new(Default::default);
 /// Tests run a mod that is linked in, without a file.
 static BUILT_IN: LazyLock<Mutex<HashMap<String, &'static Plugin>>> = LazyLock::new(Default::default);
+/// The same for a mod's further ways in, by their names.
+static BUILT_IN_ENTRIES: LazyLock<Mutex<HashMap<String, Entry>>> = LazyLock::new(Default::default);
+type Entry = &'static (dyn std::any::Any + Send + Sync);
+#[doc(hidden)]
+pub fn use_built_in_entries(entries: &[(String, Entry)]) {
+    BUILT_IN_ENTRIES.lock().unwrap().extend(entries.iter().cloned());
+}
 #[doc(hidden)]
 pub fn use_built_in(plugins: &[&'static Plugin]) {
     let mut built_in = BUILT_IN.lock().unwrap();
@@ -96,21 +115,68 @@ fn find(root: &Path, id: &str) -> Result<&'static Plugin> {
     loaded.insert(key, plugin);
     Ok(plugin)
 }
-/// Loads a mod's DLL. This runs what is in it, so check the file first.
+/// What a mod does to the game's files while it starts.
+pub(crate) fn launch(root: &Path, id: &str) -> Result<&'static launch::Launch> {
+    unsafe { further(root, id, &launch::symbol(id)) }
+}
+/// The windows that a mod draws by itself.
+pub fn windows(root: &Path, id: &str) -> Result<&'static Windows> {
+    unsafe { further(root, id, &toolbox_plugin::windows::symbol(id)) }
+}
+/// Another way into a mod than [`install`], for what happens without a connection.
+///
+/// # Safety
+/// `name` must say which `T` it is, with a number that changes when `T` does.
+pub(crate) unsafe fn further<T: Send + Sync + 'static>(root: &Path, id: &str, name: &str) -> Result<&'static T> {
+    if let Some(entry) = BUILT_IN_ENTRIES.lock().unwrap().get(name) {
+        return entry.downcast_ref().with_context(|| format!("{name} is something else"));
+    }
+    // Checked, and loaded from here on: a loaded file can't change.
+    let checked = find(root, id)?;
+    let installed = crate::updates::plugins::installed(root, id).context("Its file is missing. Press Get Files in My Mods")?;
+    ensure!(checked.version.get() == installed.version, "{id} was updated just now. Try again");
+    load_further(&installed.path, id, name)
+}
+/// Like [`load`], of which this only gets another way in.
+///
+/// # Safety
+/// As for the one that finds the file by itself.
+#[doc(hidden)]
 #[cfg(windows)]
-pub fn load(path: &Path, id: &str) -> Result<&'static Plugin> {
+pub unsafe fn load_further<T: Send + Sync + 'static>(path: &Path, id: &str, name: &str) -> Result<&'static T> {
+    // The kit is the same, so what both sides call T is the same too.
+    load(path, id)?;
+    let found = entry(path, name)?;
+    let found = found.with_context(|| format!("{id} is too old for this version of Rust Toolbox. Update it in My Mods"))?;
+    Ok(&*found.cast::<T>())
+}
+#[doc(hidden)]
+#[cfg(not(windows))]
+pub unsafe fn load_further<T: Send + Sync + 'static>(_: &Path, _: &str, _: &str) -> Result<&'static T> {
+    anyhow::bail!("Downloaded mods need Windows")
+}
+/// Loads a DLL and finds a name in it.
+#[cfg(windows)]
+fn entry(path: &Path, name: &str) -> Result<Option<*const ()>> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
     let wide: Vec<u16> = std::path::absolute(path)?.as_os_str().encode_wide().chain([0]).collect();
-    let name = std::ffi::CString::new(toolbox_plugin::symbol(id))?;
+    let name = std::ffi::CString::new(name)?;
     unsafe {
         // Other DLLs it needs only come from Windows, never from the folder it is in.
         let library = LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
         if library.is_null() {
             return Err(std::io::Error::last_os_error()).with_context(|| format!("Windows couldn't load {}", path.display()));
         }
-        let plugin = GetProcAddress(library, name.as_ptr().cast()).with_context(|| format!("{} isn't {id}", path.display()))?;
-        let plugin: &'static Plugin = &*std::mem::transmute::<_, *const Plugin>(plugin);
+        Ok(GetProcAddress(library, name.as_ptr().cast()).map(|found| found as *const ()))
+    }
+}
+/// Loads a mod's DLL. This runs what is in it, so check the file first.
+#[cfg(windows)]
+pub fn load(path: &Path, id: &str) -> Result<&'static Plugin> {
+    let plugin = entry(path, &toolbox_plugin::symbol(id))?.with_context(|| format!("{} isn't {id}", path.display()))?;
+    unsafe {
+        let plugin: &'static Plugin = &*plugin.cast::<Plugin>();
         // The texts are the same in every kit. Nothing else may be touched before this.
         ensure!(plugin.kit.get() == KIT, "{id} was made for another version of Rust Toolbox");
         ensure!(plugin.id.get() == id, "{} isn't {id}", path.display());
@@ -134,8 +200,16 @@ pub(crate) fn install(
     services: &Services,
 ) -> Result<Port> {
     let plugin = find(root, id)?;
+    if id == crate::logger::ID {
+        services.shared.logger.open(root, id)?;
+    }
     let offered = host::services(id, services);
+    let swaps = id == crate::emulator_swapper::ID;
+    let chat: Arc<toolbox_plugin::chat::Chat> = if swaps { Arc::new(emulators::Swapper::new(root, chat, services)) } else { chat };
     let port = (plugin.install)(root, &mut host::runtime(runtime), owner, dispatch, chat, clock, &offered)?;
+    if swaps {
+        emulators::show_logins(runtime, owner, dispatch)?;
+    }
     host::port(id, port, services)
 }
 /// Whether a downloaded mod's file is here.

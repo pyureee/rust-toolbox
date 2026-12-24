@@ -2069,8 +2069,7 @@ impl Launcher {
                         if remove_locked {
                             return;
                         }
-                        let id = remove_id.clone();
-                        view.perform(move |controller| controller.remove_module(&id), cx);
+                        view.remove_mod(remove_id.clone(), cx);
                     })),
             );
             let can_reload = disabled

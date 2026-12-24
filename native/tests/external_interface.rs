@@ -8,7 +8,6 @@ use std::{
 };
 use toolbox_core::{PaddingTable, ProtocolCatalog, ProxyConnection};
 use toolbox_native::{
-    camera::CameraStore,
     external::{Connection, Hub},
     profile::{Module, Profile},
     query::Broker,
@@ -52,17 +51,15 @@ fn session(root: &std::path::Path, hub: Arc<Hub>, server: Value) -> Option<ModSe
         camera_settings: "camera-control.json".into(),
         check_integrity: false,
     };
-    let camera = CameraStore::load(&root.join("camera-control.json")).unwrap();
     Some(ModSession::new_with_services(
         root,
         &profile,
         connection,
-        camera,
         Arc::new(|_| Ok(())),
         "eme",
         "live",
         ClientServices {
-            logger: None,
+            shared: None,
             game_pid: 0,
             input: None,
             web: None,

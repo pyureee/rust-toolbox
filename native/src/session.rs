@@ -1,7 +1,7 @@
 //! Native network-module composition and owned teardown.
 use crate::{
-    camera::{CameraBridge, CameraSession, CameraStore},
     chat::Chat,
+    connection::GameConnection,
     ports::{Manager, Millis},
     profile::Profile,
     transport::ConnectionHandler,
@@ -13,9 +13,11 @@ use std::{
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 use toolbox_core::ProxyConnection;
+/// Tells the part of Toolbox inside the game how the camera may shake.
+pub type ShakeCamera = Arc<dyn Fn(serde_json::Value) -> Result<()> + Send + Sync>;
 #[derive(Clone)]
 pub struct ClientServices {
-    pub logger: Option<Arc<crate::logger::registry::Registry>>,
+    pub shared: Option<Arc<crate::ports::Shared>>,
     pub game_pid: u32,
     pub input: Option<Arc<dyn crate::input::Factory>>,
     /// Stands in for the internet in tests.
@@ -31,13 +33,13 @@ pub struct ClientServices {
     pub random: crate::random::Random,
 }
 pub struct ModSession {
-    pub logger: Arc<crate::logger::registry::Registry>,
+    pub shared: Arc<crate::ports::Shared>,
     wake: crate::transport::WakeSlot,
     bank: Arc<crate::settings::Bank>,
     pub ping: Arc<std::sync::Mutex<Option<Arc<crate::ping::Ping>>>>,
     tcp_stats: Arc<std::sync::Mutex<crate::tcp_stats::Sampler>>,
     pub library: Arc<std::sync::Mutex<Option<Arc<crate::library_state::Library>>>>,
-    base: CameraSession,
+    base: GameConnection,
     chat: Arc<Chat>,
     manager: Arc<Manager>,
     clock: Millis,
@@ -48,8 +50,7 @@ impl ModSession {
         root: &Path,
         profile: &Profile,
         connection: ProxyConnection,
-        camera: Arc<CameraStore>,
-        bridge: CameraBridge,
+        shake: ShakeCamera,
         publisher: &str,
         environment: &str,
     ) -> Result<Self> {
@@ -65,8 +66,7 @@ impl ModSession {
             root,
             profile,
             connection,
-            camera,
-            bridge,
+            shake,
             publisher,
             environment,
             clock,
@@ -78,8 +78,7 @@ impl ModSession {
         root: &Path,
         profile: &Profile,
         connection: ProxyConnection,
-        camera: Arc<CameraStore>,
-        bridge: CameraBridge,
+        shake: ShakeCamera,
         publisher: &str,
         environment: &str,
         services: ClientServices,
@@ -96,8 +95,7 @@ impl ModSession {
             root,
             profile,
             connection,
-            camera,
-            bridge,
+            shake,
             publisher,
             environment,
             clock,
@@ -109,8 +107,7 @@ impl ModSession {
         root: &Path,
         profile: &Profile,
         connection: ProxyConnection,
-        camera: Arc<CameraStore>,
-        bridge: CameraBridge,
+        shake: ShakeCamera,
         publisher: &str,
         environment: &str,
         clock: Millis,
@@ -120,8 +117,7 @@ impl ModSession {
             root,
             profile,
             connection,
-            camera,
-            bridge,
+            shake,
             publisher,
             environment,
             clock,
@@ -133,8 +129,7 @@ impl ModSession {
         root: &Path,
         profile: &Profile,
         connection: ProxyConnection,
-        camera: Arc<CameraStore>,
-        bridge: CameraBridge,
+        shake: ShakeCamera,
         publisher: &str,
         environment: &str,
         clock: Millis,
@@ -145,8 +140,7 @@ impl ModSession {
             root,
             profile,
             connection,
-            camera,
-            bridge,
+            shake,
             publisher,
             environment,
             clock,
@@ -158,23 +152,20 @@ impl ModSession {
         root: &Path,
         profile: &Profile,
         connection: ProxyConnection,
-        camera: Arc<CameraStore>,
-        bridge: CameraBridge,
+        shake: ShakeCamera,
         publisher: &str,
         environment: &str,
         clock: Millis,
         wall: Millis,
         services: Option<ClientServices>,
     ) -> Result<Self> {
-        let mut base = CameraSession::new_selected_with_clock(
-            connection,
-            camera,
-            bridge,
-            Arc::new(Instant::now),
-            profile.camera_enabled,
-        )?;
+        let mut base = GameConnection::new(connection, Arc::new(Instant::now))?;
         let mut runtime = base.runtime.clone();
         runtime.set_clock(clock.clone());
+        let game = runtime
+            .owner("tera-game-state", &crate::runtime::Scope::Network(1))
+            .ok_or_else(|| anyhow::anyhow!("Root game-state owner is missing"))?;
+        runtime.on(&game, crate::camera_control::SHAKE, false, move |_, _, how| shake(how.clone()))?;
         let model = if profile
             .modules
             .iter()
@@ -218,10 +209,10 @@ impl ModSession {
         let wake = Arc::new(std::sync::Mutex::new(None));
         let ping = Arc::new(std::sync::Mutex::new(None));
         let tcp_stats = Arc::new(std::sync::Mutex::new(crate::tcp_stats::Sampler::default()));
-        let logger = services
+        let shared = services
             .as_ref()
-            .and_then(|client| client.logger.clone())
-            .unwrap_or_else(|| Arc::new(crate::logger::registry::Registry::default()));
+            .and_then(|client| client.shared.clone())
+            .unwrap_or_default();
         let available = profile
             .modules
             .iter()
@@ -239,7 +230,7 @@ impl ModSession {
             chat.clone(),
             wall,
             crate::ports::Services {
-                logger: logger.clone(),
+                shared: shared.clone(),
                 wake: wake.clone(),
                 ping: ping.clone(),
                 tcp_stats: tcp_stats.clone(),
@@ -284,10 +275,10 @@ impl ModSession {
         }
         let emulator = bank.emulator();
         for module in profile.modules.iter().filter(|module| {
-            crate::emulator_swapper::is_on(module, emulator)
+            crate::plugins::emulators::is_on(module, emulator)
                 && !matches!(
                     module.id.as_str(),
-                    "camera-control" | "command" | "tera-game-state" | "library"
+                    "command" | "tera-game-state" | "library"
                 )
         }) {
             match manager.load(&module.id, base.dispatch_mut()) {
@@ -314,7 +305,7 @@ impl ModSession {
         }
         bank.track_session(&manager);
         Ok(Self {
-            logger,
+            shared,
             wake,
             bank,
             ping,
@@ -384,10 +375,9 @@ impl ConnectionHandler for ModSession {
         Ok(())
     }
     fn connection(&mut self) -> &mut ProxyConnection {
-        self.base.connection()
+        &mut self.base.proxy
     }
     fn tick(&mut self) -> Result<()> {
-        self.base.tick()?;
         self.manager.tick(self.base.dispatch_mut());
         self.base
             .runtime

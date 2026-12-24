@@ -20,9 +20,6 @@ pub(crate) fn install(
 ) -> Result<Port> {
     match id {
         "ping-remover-legacy" => crate::prediction::app::install(root, runtime, owner, dispatch, chat, clock, services),
-        "ngsp_100" => crate::ngsp::install(root, runtime, owner, dispatch, chat, clock, services),
-        "packet-logger" => crate::logger::install(root, runtime, owner, dispatch, chat, clock, services),
-        "macro-maker" => crate::macro_maker::install(root, runtime, owner, dispatch, chat, clock, services),
         "external-interface" => crate::external::install(runtime, owner, dispatch, chat, services),
         "ping" => crate::ping::install(root, runtime, owner, dispatch, chat, clock, services),
         "library" => {
@@ -41,11 +38,6 @@ pub(crate) fn install(
             })
         }
         "bugfix" => crate::bugfix::install(runtime, owner, dispatch, services),
-        crate::emulator_swapper::ID => crate::emulator_swapper::install(root, runtime, owner, dispatch, chat, services),
-        crate::tcc::ID => crate::tcc::install(root, runtime, owner, dispatch, chat, services),
-        "tera-guide" => crate::guide::install(runtime, owner, dispatch, chat, clock, services),
-        // Client mods: the native bridge installs their packages when the game starts.
-        crate::ninja_skill_effects::ID | crate::priest_colors::ID => Ok(Port::new(owner)),
         // Only there for Tera Guide.
         "tera-guide-core" => Ok(Port::new(owner)),
         _ => anyhow::bail!("No native port for {id}"),

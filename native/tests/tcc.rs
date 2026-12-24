@@ -6,12 +6,23 @@ use std::{
     time::{Duration, Instant},
 };
 use toolbox_core::{PaddingTable, ProtocolCatalog, ProxyConnection};
-use toolbox_native::{camera::CameraStore, profile::{Module, Profile}, session::{ClientServices, ModSession}, tcc::Host, transport::ConnectionHandler};
+use toolbox_native::{profile::{Module, Profile}, session::{ClientServices, ModSession}, transport::ConnectionHandler};
+use toolbox_mod_tcc::Host;
 use toolbox_tcc::{Action, GameAction as A, Tcc};
 
 #[path = "support/built_in.rs"]
 mod built_in;
 
+/// There is one TCC for the whole program, so each test gets it for itself and new. It is always
+/// the one built into this test, since the tests look into it.
+fn alone() -> std::sync::MutexGuard<'static, ()> {
+    static ALONE: Mutex<()> = Mutex::new(());
+    let alone = ALONE.lock().unwrap_or_else(|failed| failed.into_inner());
+    built_in::use_mods();
+    toolbox_native::plugins::use_built_in(&[&toolbox_mod_tcc::PLUGIN]);
+    (toolbox_mod_tcc::OWN_WINDOWS.end)();
+    alone
+}
 struct Game {
     s: ModSession,
     host: Arc<Host>,
@@ -57,8 +68,8 @@ impl Game {
             broker.receive(1, json!({"id":question["id"],"success":true,"data":rows})).unwrap();
             data.poll().unwrap();
         }
-        let host = Arc::new(Host::default());
-        let logger = Arc::new(toolbox_native::logger::registry::Registry::with_tcc(host.clone()));
+        let host = toolbox_mod_tcc::host();
+        let shared = Arc::new(toolbox_native::ports::Shared::default());
         let catalog = Arc::new(ProtocolCatalog::load(&source.join("data"), "pc", 100).unwrap());
         let padding = Arc::new(PaddingTable::load_from_file(&source.join("node_modules/tera-network-proxy/lib/connection/integrity/data/padding.json")).unwrap());
         let mut connection = ProxyConnection::new(catalog, padding, 376012, 100, 2, "pc", true);
@@ -70,10 +81,10 @@ impl Game {
             ..serde_json::from_str(include_str!("../../release/defaults/profile.json")).unwrap()
         };
         let services = ClientServices {
-            logger: Some(logger), game_pid: 4242, input: None, web: None, external: None, client_id: 1, server_id: json!(2800), server_name: "Asura".into(),
+            shared: Some(shared), game_pid: 4242, input: None, web: None, external: None, client_id: 1, server_id: json!(2800), server_name: "Asura".into(),
             language: "eur".into(), queries: broker.clone(), data: Some(data), settings: toolbox_native::settings::Bank::new(root), random: Arc::new(|| 0.5),
         };
-        let s = ModSession::with_clock_services(root, &config, connection, CameraStore::load(&root.join("camera-control.json")).unwrap(), Arc::new(|_| Ok(())),
+        let s = ModSession::with_clock_services(root, &config, connection, Arc::new(|_| Ok(())),
             "eme", "live", Arc::new(clock(0)), Arc::new(clock(1_700_000_000_000)), services).unwrap();
         Some(Self { s, host, broker, asked, time, _root: temp })
     }
@@ -114,6 +125,7 @@ impl Game {
 
 #[test]
 fn it_hears_the_game_and_keeps_only_replaced_windows_from_it() {
+    let _alone = alone();
     let Some(mut game) = Game::new() else { return };
     game.login();
     game.until("knows the game", |t| t.game.connected);
@@ -130,6 +142,7 @@ fn it_hears_the_game_and_keeps_only_replaced_windows_from_it() {
 
 #[test]
 fn every_click_reaches_the_game() {
+    let _alone = alone();
     let Some(mut game) = Game::new() else { return };
     game.login();
     game.s.tick().unwrap();
@@ -189,6 +202,7 @@ fn every_click_reaches_the_game() {
 
 #[test]
 fn it_asks_the_game_for_data_and_listens_to_other_mods() {
+    let _alone = alone();
     let Some(mut game) = Game::new() else { return };
     game.login();
     game.asked.lock().unwrap().clear();
@@ -234,6 +248,7 @@ fn it_asks_the_game_for_data_and_listens_to_other_mods() {
 
 #[test]
 fn a_closed_connection_leaves_no_game_behind() {
+    let _alone = alone();
     let Some(mut game) = Game::new() else { return };
     game.login();
     let Game { s, host, .. } = game;
@@ -246,7 +261,7 @@ fn a_closed_connection_leaves_no_game_behind() {
 /// A new installation with every mod of the release switched on, TCC too.
 #[test]
 fn tcc_gets_along_with_all_other_mods() {
-    built_in::use_mods();
+    let _alone = alone();
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../release");
     let shipped: Profile = serde_json::from_str(&fs::read_to_string(repo.join("defaults/profile.json")).unwrap()).unwrap();
     // One emulator at a time, and what needs the running app is tested with it.
@@ -275,7 +290,7 @@ fn tcc_gets_along_with_all_other_mods() {
 /// Every mod is off in a new installation, so each must work with only what My Mods turns on with it.
 #[test]
 fn each_mod_works_with_only_what_it_needs() {
-    built_in::use_mods();
+    let _alone = alone();
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../release");
     let shipped: Profile = serde_json::from_str(&fs::read_to_string(repo.join("defaults/profile.json")).unwrap()).unwrap();
     let Some(installed) = toolbox_native::test_env::release_path("modules") else { return };
@@ -310,7 +325,7 @@ fn each_mod_works_with_only_what_it_needs() {
                     for question in std::mem::take(&mut *game.asked.lock().unwrap()) { let _ = game.broker.receive(1, json!({"id":question["id"],"success":true,"data":[]})); }
                 }
                 let errors = game.s.runtime_errors();
-                let running = matches!(id.as_str(), "command" | "tera-game-state" | "camera-control") || game.s.active_modules().contains(id);
+                let running = matches!(id.as_str(), "command" | "tera-game-state") || game.s.active_modules().contains(id);
                 if !errors.is_empty() || !running { failed.lock().unwrap().push(format!("{id}: running {running}, {errors:?}")); }
             });
         }

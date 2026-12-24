@@ -75,9 +75,7 @@ impl Config {
                     let own = entry.file_type()?.is_file()
                         && entry.path().strip_prefix(modules).is_ok_and(|path| {
                             let path = path.to_string_lossy().replace('\\', "/");
-                            path == crate::ninja_skill_effects::PROFILE_PACKAGE
-                                || path == crate::ninja_skill_effects::PROFILE_SELECTED
-                                || path == crate::ninja_skill_effects::PROFILE_ANCHOR
+                            crate::ninja_skill_effects::PROFILE_PACKAGES.contains(&path.as_str())
                                 || crate::priest_colors::PROFILE_PACKAGES.contains(&path.as_str())
                         });
                     anyhow::ensure!(
@@ -210,7 +208,7 @@ struct State {
 }
 pub struct Bridge {
     config: Config,
-    packages: crate::ninja_skill_effects::Packages,
+    packages: crate::packages::Packages,
     backend: Arc<dyn Backend>,
     state: Mutex<State>,
     generation: AtomicU64,
@@ -230,7 +228,7 @@ fn eligible(process: &Process) -> bool {
             })
 }
 impl Bridge {
-    pub fn new(config: Config, packages: crate::ninja_skill_effects::Packages) -> Arc<Self> {
+    pub fn new(config: Config, packages: crate::packages::Packages) -> Arc<Self> {
         Self::with_packages(config, Arc::new(NativeBackend), packages)
     }
     #[cfg(test)]
@@ -238,13 +236,13 @@ impl Bridge {
         Self::with_packages(
             config,
             backend,
-            crate::ninja_skill_effects::Packages::disabled(),
+            crate::packages::Packages::disabled(),
         )
     }
     fn with_packages(
         config: Config,
         backend: Arc<dyn Backend>,
-        packages: crate::ninja_skill_effects::Packages,
+        packages: crate::packages::Packages,
     ) -> Arc<Self> {
         Arc::new(Self {
             config,
@@ -459,7 +457,7 @@ impl Bridge {
                 .insert(client, (peer.clone(), std::time::Instant::now()));
             peer.startup(
                 "installgpks",
-                serde_json::json!({"folder": crate::ninja_skill_effects::SESSION_FOLDER}),
+                serde_json::json!({"folder": crate::packages::SESSION_FOLDER}),
             )?;
         }
         Ok(())
@@ -482,7 +480,7 @@ impl Bridge {
     pub fn errors(&self) -> Vec<String> {
         self.state.lock().unwrap().errors.clone()
     }
-    fn package_lines(&self, client: u64, lines: Vec<crate::ninja_skill_effects::Line>) {
+    fn package_lines(&self, client: u64, lines: Vec<crate::packages::Line>) {
         for line in lines {
             let text = format!("[{}] Client {client}: {}", line.from, line.text);
             if line.error {
@@ -644,10 +642,11 @@ mod tests {
             }]),
             injected: Mutex::new(vec![]),
         });
+        crate::built_in::use_mods();
         let bridge = Bridge::with_packages(
             config,
             backend,
-            crate::ninja_skill_effects::Packages::load(&root, &modules).unwrap(),
+            crate::packages::Packages::load(&root, &modules).unwrap(),
         );
         bridge.tick(&HashSet::new(), &mut HashSet::new()).unwrap();
         let observed = bridge.clone();
@@ -715,17 +714,17 @@ mod tests {
             std::fs::read(module.join("selected.gpk")).unwrap()
         );
         assert!(session
-            .join(format!("{}.gpk", crate::ninja_skill_effects::ANCHOR))
+            .join(format!("{}.gpk", toolbox_gpk::ANCHOR))
             .is_file());
         // The interface writes the session maps (anchor redirected), then reports.
-        let (cpm, pm) = crate::ninja_skill_effects::write_test_maps(&cooked).unwrap();
+        let (cpm, pm) = crate::packages::write_test_maps(&cooked).unwrap();
         write(&mut client, "installgpksresult", json!({"success":true}));
         assert_eq!(read(&mut client), json!({"command":"resume","data":{}}));
         let rerouted = std::fs::read(session.join("cpm")).unwrap();
         assert_ne!(rerouted, cpm);
         // No screen package in this fixture client: pm is the game's own again.
         assert_eq!(std::fs::read(session.join("pm")).unwrap(), pm);
-        assert!(crate::ninja_skill_effects::decode(&rerouted)
+        assert!(toolbox_gpk::decode(&rerouted)
             .contains("!_RustTB\\NinjaSkillColors?"));
         assert!(bridge.errors().is_empty(), "{:?}", bridge.errors());
         assert!(bridge

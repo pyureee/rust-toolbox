@@ -262,7 +262,7 @@ fn app_services(
     random: toolbox_native::random::Random,
 ) -> Services {
     Services {
-        logger: Arc::new(Default::default()),
+        shared: Arc::new(Default::default()),
         wake: Default::default(),
         ping: Default::default(),
         tcp_stats: Default::default(),
@@ -324,7 +324,7 @@ fn bcards_mresist_persists_across_restarts_and_never_inspects_party() {
     let random = toolbox_native::random::system();
     let services = app_services(
         ClientServices {
-            logger: None,
+            shared: None,
             game_pid: 0,
             input: None,
             web: None,
@@ -2113,7 +2113,7 @@ fn collection_only_mode_changes_collections_without_touching_equipped_deck() {
     let broker = Broker::new(Arc::new(|_, _, _| Ok(())), clock.clone());
     let random = toolbox_native::random::system();
     let client = ClientServices {
-        logger: None,
+        shared: None,
         game_pid: 0,
         input: None,
         web: None,

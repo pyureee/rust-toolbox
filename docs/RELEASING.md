@@ -41,14 +41,26 @@ verifies all asset names and sizes, installer and mod packs included. Use -Notes
 ## Releasing a mod on its own
 
 Mods in `mods\` are published without an app release. Raise `version` in the
-mod's `Cargo.toml`, commit, push, and run:
+mod's `Cargo.toml` and check it on this PC, without uploading:
 
 ```powershell
 .\scripts\release-mods.ps1
 ```
 
-This builds and checks without uploading. Add `-Publish` to upload. Mods whose
-version didn't change are left alone.
+Then commit, push to `main` or `beta`, and run:
+
+```powershell
+.\scripts\release-mods.ps1 -Publish
+```
+
+Nothing that is built on this PC gets published. GitHub builds the mods of every
+pushed commit (`.github\workflows\mods.yml`) and signs that it did. The script
+waits for the build of the current commit, checks that signature on every file,
+signs the list with the key on this PC, and uploads both. `-GitHub` instead of
+`-Publish` does all of it except uploading. Mods whose version didn't change are
+left alone. The key must never be put on GitHub, not even as a secret.
+
+People can check the files as described in [mods\README.md](../mods/README.md).
 
 `release.ps1 -Publish` stops when a mod that the app needs isn't published yet.
 The app only runs mods made with the same kit. When the files in `SHARED` of

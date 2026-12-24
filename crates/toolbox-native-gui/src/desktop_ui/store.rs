@@ -151,6 +151,8 @@ impl Launcher {
                 let turn_on = view.update(cx, |view, _| {
                     ids.iter().filter(|id| view.store.turn_on.remove(*id)).cloned().collect::<Vec<_>>()
                 }).unwrap_or_default();
+                let tcc = ids.iter().any(|id| id == toolbox_native::tcc::ID);
+                let tcc_windows = view.read_with(cx, |view, _| view.tcc_windows.clone()).ok().filter(|_| tcc);
                 let owner = controller.clone();
                 let work = cx.background_executor().spawn(async move {
                     let files = |id: &str| owner.lock().unwrap().mod_downloads(id);
@@ -187,6 +189,9 @@ impl Launcher {
                             failed.push((id, format!("{error}.")));
                         }
                     }
+                    if let Some(tcc) = tcc_windows {
+                        tcc.renew(&root);
+                    }
                     if !names.is_empty() {
                         toolbox_native::disk_space::shrink_in_background(&root);
                     }
@@ -208,6 +213,10 @@ impl Launcher {
                         (controller.snapshot(), controller.read_dynamic_day().ok())
                     };
                     view.adopt_state(state);
+                    if tcc {
+                        view.tcc = (false, false);
+                        view.sync_tcc();
+                    }
                     view.saved_features = saved_features::read(&view.state.profile.join("modules"));
                     view.day_data = day;
                     view.mod_filter_cache = None;

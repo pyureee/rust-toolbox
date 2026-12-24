@@ -35,11 +35,22 @@ fn a_mod_without_its_file_says_so_and_can_be_turned_off_or_removed() {
     assert_eq!(mod_store::downloads_of(root, &Profile::load(root).unwrap(), "afker"), ["plugin:afker"]);
 }
 
+#[test]
+fn a_game_starts_without_tccs_file_and_says_so() {
+    let temp = tempfile::tempdir().unwrap();
+    let shipped: Profile = serde_json::from_str(include_str!("../../release/defaults/profile.json")).unwrap();
+    let mut tcc = shipped.modules.into_iter().find(|module| module.id == "tcc").unwrap();
+    tcc.enabled = true;
+    let lines = toolbox_native::packages::Packages::load(temp.path(), &[tcc]).unwrap().launch(1, &json!({"arch":"x64"}));
+    assert_eq!(lines.len(), 1);
+    assert!(lines[0].from == "tcc" && lines[0].error && lines[0].text.contains("Its file is missing"), "{}", lines[0].text);
+}
+
 mod session {
     use super::*;
     use std::{collections::BTreeMap, path::Path, sync::{atomic::{AtomicU64, Ordering}, Arc}};
     use toolbox_core::{FieldValue, PaddingTable, ProtocolCatalog, ProxyConnection};
-    use toolbox_native::{camera::CameraStore, profile::Module, session::ModSession, transport::ConnectionHandler};
+    use toolbox_native::{profile::Module, session::ModSession, transport::ConnectionHandler};
 
     fn open(source: &Path, root: &Path, ids: &[&str], time: &Arc<AtomicU64>) -> ModSession {
         let catalog = Arc::new(ProtocolCatalog::load(&source.join("data"), "pc", 100).unwrap());
@@ -64,10 +75,9 @@ mod session {
             fs::create_dir_all(root.join("modules").join(id)).unwrap();
             fs::write(root.join(format!("modules/{id}/config.json")), saved.to_string()).unwrap();
         }
-        let camera = CameraStore::load(&root.join("camera-control.json")).unwrap();
         let (a, b) = (time.clone(), time.clone());
         ModSession::with_clock(
-            root, &profile, connection, camera, Arc::new(|_| Ok(())), "eme", "live",
+            root, &profile, connection, Arc::new(|_| Ok(())), "eme", "live",
             Arc::new(move || a.load(Ordering::Acquire)), Arc::new(move || 1_700_000_000_000 + b.load(Ordering::Acquire)),
         )
         .unwrap()

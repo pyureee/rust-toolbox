@@ -142,7 +142,7 @@ impl TestHarness {
 
         let random = toolbox_native::random::system();
         let services = Services {
-            logger: Arc::new(Default::default()),
+            shared: Arc::new(Default::default()),
             wake: Default::default(),
             ping: Default::default(),
             tcp_stats: Default::default(),
@@ -151,7 +151,7 @@ impl TestHarness {
             game: Arc::new(toolbox_native::game::GameState::default()),
             model: None,
             client: Some(ClientServices {
-                logger: None,
+                shared: None,
                 game_pid: 0,
                 input: None,
                 web: None,

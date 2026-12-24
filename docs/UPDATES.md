@@ -97,15 +97,17 @@ What the app itself shows of such a mod (its settings page, its window over the
 game) comes from the same folder: the parts outside of the crate's `mod` feature
 are built into the app, the rest only into the DLL.
 
-Not moved yet are mods that use another optional mod (Tera Guide with its core,
-Ninja Skill Effects and Priest Colors, Emulator Swapper) or parts inside the app
-(NGSP, Macro Maker, Packet Logger, Camera Control, TCC).
+TCC draws its windows by itself: its DLL has its own copy of GPUI, on a thread of
+its own (`crates/toolbox-plugin/src/windows.rs`). The manifest in the DLL
+(`mods/tcc/windows.manifest`) keeps that copy apart from the app's.
 
 They have their own releases, separate from the app:
 
 - All of them are attached to one GitHub pre-release with the tag `mods`:
   `<mod>-<version>.dll` files and `mods.json`, the list of the newest versions
   and their SHA-256 hashes, signed with the update key.
+- GitHub builds the DLLs from the pushed code and signs which commit they came from.
+  The update key only signs the list. See [how to check a file](../mods/README.md).
 - The app reads that list when it opens, unless automatic updates are off, and
   with **Check for Mod Updates** in My Mods. This never looks at app releases,
   and an app update check never looks at this list. One can fail without the other.

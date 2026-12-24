@@ -31,20 +31,30 @@ sha2 = "0.10"
 tempfile = "3"
 toolbox-core = { path = "../crates/toolbox-core" }
 toolbox-meter = { path = "../meter", optional = true }
+toolbox-gpk = { path = "../crates/toolbox-gpk" }
+toolbox-input = { path = "../crates/toolbox-input" }
 toolbox-plugin = { path = "../crates/toolbox-plugin", features = ["host"] }
-toolbox-tcc = { path = "../tcc" }
 # What the app itself needs from downloaded mods.
 toolbox-mod-achievement-tracker = { path = "../mods/achievement-tracker", default-features = false }
 toolbox-mod-auto-boss-cards = { path = "../mods/auto-boss-cards", default-features = false }
 toolbox-mod-auto-pot = { path = "../mods/auto-pot", default-features = false }
 toolbox-mod-battle-notify = { path = "../mods/battle-notify", default-features = false }
 toolbox-mod-broker-watcher = { path = "../mods/broker-watcher", default-features = false }
+toolbox-mod-camera-control = { path = "../mods/camera-control", default-features = false }
 toolbox-mod-dynamic-day = { path = "../mods/dynamic-day", default-features = false }
+toolbox-mod-emulator-swapper = { path = "../mods/emulator-swapper", default-features = false }
 toolbox-mod-fps-utils = { path = "../mods/fps-utils", default-features = false }
 toolbox-mod-lotus-cycle = { path = "../mods/lotus-cycle", default-features = false }
+toolbox-mod-macro-maker = { path = "../mods/macro-maker", default-features = false }
+toolbox-mod-ngsp-100 = { path = "../mods/ngsp_100", default-features = false }
+toolbox-mod-ninja-skill-effects = { path = "../mods/ninja-skill-effects", default-features = false }
+toolbox-mod-packet-logger = { path = "../mods/packet-logger", default-features = false }
 toolbox-mod-party-deaths-notifier = { path = "../mods/party-deaths-notifier", default-features = false }
 toolbox-mod-preset-switch = { path = "../mods/preset-switch", default-features = false }
+toolbox-mod-priest-colors = { path = "../mods/priest-colors", default-features = false }
 toolbox-mod-resistance-tracker = { path = "../mods/resistance-tracker", default-features = false }
+toolbox-mod-tcc = { path = "../mods/tcc", default-features = false }
+toolbox-mod-tera-guide = { path = "../mods/tera-guide", default-features = false }
 toolbox-mod-translate-chat = { path = "../mods/translate-chat", default-features = false }
 toolbox-mod-true-everful-nostrum = { path = "../mods/true-everful-nostrum", default-features = false }
 toolbox-mod-warrior-edge-ui = { path = "../mods/warrior-edge-ui", default-features = false }
@@ -73,8 +83,10 @@ toolbox-mod-backstabs-manager = { path = "../mods/backstabs-manager" }
 toolbox-mod-barsetrum-js = { path = "../mods/barsetrum.js" }
 toolbox-mod-battle-notify = { path = "../mods/battle-notify" }
 toolbox-mod-broker-watcher = { path = "../mods/broker-watcher" }
+toolbox-mod-camera-control = { path = "../mods/camera-control" }
 toolbox-mod-card-fusion = { path = "../mods/card-fusion" }
 toolbox-mod-dynamic-day = { path = "../mods/dynamic-day" }
+toolbox-mod-emulator-swapper = { path = "../mods/emulator-swapper" }
 toolbox-mod-fps-utils = { path = "../mods/fps-utils" }
 toolbox-mod-friendlist-fix = { path = "../mods/friendlist-fix" }
 toolbox-mod-generic-box-opener-item-user = { path = "../mods/generic-box-opener-item-user" }
@@ -82,17 +94,25 @@ toolbox-mod-instant-everything = { path = "../mods/instant-everything" }
 toolbox-mod-itemcachelight = { path = "../mods/itemcachelight" }
 toolbox-mod-justspamf = { path = "../mods/justspamf" }
 toolbox-mod-lotus-cycle = { path = "../mods/lotus-cycle" }
+toolbox-mod-macro-maker = { path = "../mods/macro-maker" }
+toolbox-mod-ngsp-100 = { path = "../mods/ngsp_100" }
+toolbox-mod-ninja-skill-effects = { path = "../mods/ninja-skill-effects" }
 toolbox-mod-no-more-delayed-buffs = { path = "../mods/no-more-delayed-buffs" }
 toolbox-mod-no-more-motes = { path = "../mods/no-more-motes" }
 toolbox-mod-nomoreinventorylag-master = { path = "../mods/nomoreinventorylag-master" }
+toolbox-mod-packet-logger = { path = "../mods/packet-logger" }
 toolbox-mod-party-deaths-notifier = { path = "../mods/party-deaths-notifier" }
 toolbox-mod-pinger-js = { path = "../mods/pinger.js" }
 toolbox-mod-preset-switch = { path = "../mods/preset-switch" }
+toolbox-mod-priest-colors = { path = "../mods/priest-colors" }
 toolbox-mod-resistance-tracker = { path = "../mods/resistance-tracker" }
 toolbox-mod-salt-remover = { path = "../mods/salt-remover" }
+toolbox-mod-tcc = { path = "../mods/tcc" }
+toolbox-mod-tera-guide = { path = "../mods/tera-guide" }
 toolbox-mod-tera-swear-words = { path = "../mods/tera-swear-words" }
 toolbox-mod-translate-chat = { path = "../mods/translate-chat" }
 toolbox-mod-true-everful-nostrum = { path = "../mods/true-everful-nostrum" }
 toolbox-mod-warrior-edge-ui = { path = "../mods/warrior-edge-ui" }
 toolbox-mod-warrior-scythe-counter = { path = "../mods/warrior-scythe-counter" }
 toolbox-mod-yarm = { path = "../mods/yarm" }
+toolbox-tcc = { path = "../tcc" }

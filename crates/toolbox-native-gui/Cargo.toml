@@ -25,9 +25,17 @@ unicode-segmentation = "1"
 raw-window-handle = { version = "0.6.2" }
 windows = { version = "=0.62.2", optional=true, features=["Win32_Media_Speech","Win32_System_Com","Win32_Globalization","Win32_Media_Audio","Win32_Media_KernelStreaming"] }
 toolbox-native = { path = "../../native" }
-toolbox-tcc = { path = "../../tcc" }
-toolbox-tcc-gui = { path = "../toolbox-tcc-gui" }
+toolbox-tcc-gui = { path = "../toolbox-tcc-gui", default-features = false }
 windows-sys = { version = "0.59", features = ["Win32_UI_Controls_Dialogs", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_Shell", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_Media_Multimedia", "Win32_System_Diagnostics_Debug", "Win32_System_Pipes"] }
+
+[dev-dependencies]
+# Get Mods is tested without downloading them.
+toolbox-mod-afker = { path = "../../mods/afker" }
+toolbox-mod-macro-maker = { path = "../../mods/macro-maker" }
+toolbox-mod-packet-logger = { path = "../../mods/packet-logger" }
+toolbox-mod-yarm = { path = "../../mods/yarm" }
+# A made-up TCC takes the place of its file.
+toolbox-plugin = { path = "../toolbox-plugin" }
 
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Pipes"] }

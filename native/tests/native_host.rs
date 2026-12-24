@@ -141,13 +141,8 @@ fn packet(stream: &mut TcpStream, crypto: &mut Session) -> Vec<u8> {
     [header.to_vec(), tail].concat()
 }
 
-#[test]
-fn standalone_cli_routes_client_and_applies_camera_edits_without_legacy_runtime() {
-    let temporary = tempfile::tempdir().unwrap();
-    let root = temporary.path().join("native");
-    init_demo(&root).unwrap();
-    assert!(!root.join("node_modules").exists());
-    assert!(!root.join("mods").exists());
+/// A game that is connected through Toolbox to a server that says nothing.
+fn connect(interface_address: &str) -> (TcpStream, TcpStream, Session, String, thread::JoinHandle<()>) {
     let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
     let target = upstream.local_addr().unwrap();
     let upstream_worker = thread::spawn(move || {
@@ -157,12 +152,7 @@ fn standalone_cli_routes_client_and_applies_camera_edits_without_legacy_runtime(
         let mut eof = [0; 1];
         assert_eq!(stream.read(&mut eof).unwrap(), 0);
     });
-    let (mut host, ready) = Host::start(&root);
-    let interface_address = ready["state"]["interface_address"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let mut interface = TcpStream::connect(&interface_address).unwrap();
+    let mut interface = TcpStream::connect(interface_address).unwrap();
     interface
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();
@@ -185,9 +175,29 @@ fn standalone_cli_routes_client_and_applies_camera_edits_without_legacy_runtime(
     assert_eq!(sls["command"], "sls");
     let route = sls["data"]["servers"][0]["port"].as_u64().unwrap();
     let proxy_address = format!("127.0.0.1:{route}");
-    let (mut client, mut crypto) = handshake(TcpStream::connect(&proxy_address).unwrap(), false);
-    let changed = host.send(json!({"command":"camera","args":["fov","95"]}));
-    assert_eq!(changed["ok"], true);
+    let (client, crypto) = handshake(TcpStream::connect(&proxy_address).unwrap(), false);
+    (interface, client, crypto, proxy_address, upstream_worker)
+}
+
+#[test]
+fn camera_control_reaches_the_game_through_the_whole_engine() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().join("native");
+    init_demo(&root).unwrap();
+    toolbox_native::plugins::use_built_in(&[&toolbox_mod_camera_control::PLUGIN]);
+    let mut config: Value = serde_json::from_slice(&fs::read(root.join("profile.json")).unwrap()).unwrap();
+    config["modules"] = json!([{"id":"camera-control","enabled":true,"implementation":"native-fixture","sourceHash":"","settingsHash":"",
+        "dependencies":[],"conflicts":[],"reason":"","commandPrefix":"Camera Control","reloadable":false}]);
+    fs::write(root.join("profile.json"), serde_json::to_vec(&config).unwrap()).unwrap();
+    let mut engine = Engine::start(&root).unwrap();
+    let address = engine.snapshot().interface_address.unwrap().to_string();
+    let (mut interface, mut client, mut crypto, _, upstream_worker) = connect(&address);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while engine.snapshot().status != "Running" {
+        assert!(Instant::now() < deadline, "{:?}", engine.snapshot());
+        thread::sleep(Duration::from_millis(5));
+    }
+    engine.control(json!({"command":"camera","args":["fov","95"]})).unwrap();
     let shake = read_frame(&mut interface);
     assert_eq!(shake["command"], "camerashake");
     let raw = packet(&mut client, &mut crypto);
@@ -208,6 +218,24 @@ fn standalone_cli_routes_client_and_applies_camera_edits_without_legacy_runtime(
             .unwrap()["command"],
         FieldValue::String("fov 95".into())
     );
+    assert_eq!(engine.snapshot().errors, Vec::<String>::new());
+    engine.stop();
+    drop((client, interface));
+    upstream_worker.join().unwrap();
+}
+
+#[test]
+fn standalone_cli_routes_client_and_saves_camera_edits_without_legacy_runtime() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().join("native");
+    init_demo(&root).unwrap();
+    assert!(!root.join("node_modules").exists());
+    assert!(!root.join("mods").exists());
+    let (mut host, ready) = Host::start(&root);
+    let interface_address = ready["state"]["interface_address"].as_str().unwrap().to_owned();
+    let (interface, client, _crypto, proxy_address, upstream_worker) = connect(&interface_address);
+    let changed = host.send(json!({"command":"camera","args":["fov","95"]}));
+    assert_eq!(changed["ok"], true);
     let status = host.send(json!({"command":"status"}));
     assert_eq!(status["result"]["status"], "Running");
     let running = status["result"].clone();
@@ -231,7 +259,7 @@ fn standalone_cli_routes_client_and_applies_camera_edits_without_legacy_runtime(
         fs::write(path.join("native-host-verification.json"),serde_json::to_vec_pretty(&json!({
             "passed":true,"binary":env!("CARGO_BIN_EXE_toolbox-native"),"initial_state":ready,"running_state":running,
             "profile_runtime_files":"Native JSON, locks and .def files only; no mods or node_modules directory",
-            "route":"info -> ready -> get_sls -> native listener -> encrypted session -> Rust Camera Control",
+            "route":"info -> ready -> get_sls -> native listener -> encrypted session",
             "active_setting":"camera fov 95","persisted_fov":saved["data"]["fovValue"],
             "shutdown":"stdin EOF joins workers and releases both interface and game listener ports",
             "scope":"Synthetic loopback; no game, injector, scanner, real helper, GUI or all-mod qualification"

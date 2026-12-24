@@ -1,9 +1,6 @@
 //! Root tera-game-state state machine. Inventory/me/party/glyph/talent/contract
 //! submodules and client-side game data queries have separate port coverage.
-use crate::{
-    camera::Clock,
-    runtime::{Owner, Runtime},
-};
+use crate::runtime::{Owner, Runtime};
 use anyhow::Result;
 use std::{
     sync::{Arc, Mutex},
@@ -12,6 +9,7 @@ use std::{
 use toolbox_core::{Dispatch, FieldValue, HookFilter, HookOptions, ParsedHookOutcome};
 
 pub use toolbox_plugin::game::{Event, Snapshot, State};
+pub type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
 type Listener = Arc<dyn Fn(Event, Instant) + Send + Sync>;
 pub struct GameState {
     state: Mutex<Snapshot>,

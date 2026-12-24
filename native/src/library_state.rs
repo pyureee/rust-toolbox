@@ -300,8 +300,9 @@ pub struct Library {
     pub packet: Packets,
 }
 impl Library {
-    #[cfg(test)]
-    pub(crate) fn seed_guide_reference(&self,player:Value,entity:Value){
+    /// For the tests of TERA Guide.
+    #[doc(hidden)]
+    pub fn seed_guide_reference(&self,player:Value,entity:Value){
         let own = player.get("gameId").map(id).unwrap_or(u64::MAX);
         self.game_id.store(own, Ordering::Release);
         let job = player.get("job").and_then(Value::as_f64).map(|v| v as u32).unwrap_or(u32::MAX);
@@ -925,11 +926,11 @@ impl Library {
     pub fn entity_data(&self, game_id: u64) -> Option<Value> {
         self.state.lock().unwrap().legacy.get(&game_id).cloned()
     }
-    pub(crate) fn guide_entity(&self,group:&str,game_id:u64)->Option<Value>{
-        let state=self.state.lock().unwrap();if !state.groups.get(group).is_some_and(|ids|ids.contains(&game_id)){return None;}state.legacy.get(&game_id).cloned()
+    /// Everyone else in the party by game ID.
+    pub(crate) fn party(&self) -> Value {
+        let state = self.state.lock().unwrap();
+        Value::Object(state.party.iter().map(|(id, member)| (id.to_string(), member.clone())).collect())
     }
-    pub(crate) fn guide_party_member(&self,game_id:u64)->Option<Value>{self.state.lock().unwrap().party.get(&game_id).cloned()}
-    pub(crate) fn guide_has_abnormality(&self,id:u32)->bool{crate::settings::truthy(&self.state.lock().unwrap().effects["abnormals"][id.to_string()])}
     pub fn location(&self, game_id: u64) -> Option<Value> {
         self.state
             .lock()
