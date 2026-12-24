@@ -41,8 +41,10 @@ Source: "{#SourceDir}\desktop-ui.json"; DestDir: "{app}"; Flags: onlyifdoesntexi
 
 ; Module static files upgrade in place; user settings and macro files never overwrite.
 Source: "{#SourceDir}\modules\*"; DestDir: "{app}\modules"; \
-  Excludes: "*\config.json,*\settings.json,*\hp.json,*\mp.json,macro-maker\macros\*.json"; \
+  Excludes: "*\config.json,*\settings.json,*\hp.json,*\mp.json,macro-maker\macros\*.json,\warrior-edge-ui\ui\custom.png"; \
   Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\modules\warrior-edge-ui\ui\custom.png"; DestDir: "{app}\modules\warrior-edge-ui\ui"; \
+  Flags: onlyifdoesntexist uninsneveruninstall
 Source: "{#SourceDir}\modules\macro-maker\macros\*.json"; DestDir: "{app}\modules\macro-maker\macros"; \
   Flags: onlyifdoesntexist uninsneveruninstall
 Source: "{#SourceDir}\modules\config.json"; DestDir: "{app}\modules"; \

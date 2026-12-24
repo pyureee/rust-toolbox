@@ -93,6 +93,7 @@ fn field_label(module: &str, key: &str) -> String {
         "ngsp_100" => &[ngsp::SWITCHES],
         "true-everful-nostrum" => &[nostrum::SWITCHES],
         "achievement-tracker" => &[achievements::SWITCHES],
+        "warrior-scythe-counter" => &[scythe::SWITCHES],
         _ => &[],
     };
     let switch = switches.iter().copied().flatten().find(|(name, ..)| *name == key);
@@ -102,6 +103,7 @@ fn field_label(module: &str, key: &str) -> String {
         "translate-chat" => translate::saved_label(key),
         "true-everful-nostrum" if key == nostrum::CHOICE => Some(nostrum::CHOICE_TITLE),
         "priest-colors" if key == priest::CHOICE => Some(priest::CHOICE_TITLE),
+        "warrior-edge-ui" => edge::saved_label(key),
         _ => switch.map(|(_, title, _)| *title),
     }
     .or_else(|| camera::dial(module, key).map(|dial| dial.label))
@@ -350,6 +352,8 @@ pub struct SettingsWindow {
     potions_error: Option<String>,
     fps: fps::Page,
     guide: guide::Page,
+    edge: edge::Page,
+    notify: notify::Page,
     /// The Translate Chat setting whose list of languages is open.
     language_menu: Option<&'static str>,
     boss_cards_bounds: [gpui::Bounds<gpui::Pixels>; 2],
@@ -400,6 +404,7 @@ impl SettingsWindow {
                         match key.as_str() {
                             fps::SEARCH => view.fps_search(text, cx),
                             guide::SEARCH => view.guide_search(text, cx),
+                            notify::SEARCH => view.notify_search(text, cx),
                             _ => {}
                         }
                         if view.error.is_some() {
@@ -450,6 +455,8 @@ impl SettingsWindow {
                 potions_error: None,
                 fps,
                 guide: Default::default(),
+                edge: Default::default(),
+                notify: Default::default(),
                 language_menu: None,
                 boss_cards_bounds: Default::default(),
                 colors: Colors {
@@ -465,6 +472,7 @@ impl SettingsWindow {
             view.load_potions();
             view.fps_refresh(cx);
             view.guide_voices(cx);
+            view.notify_names(cx);
             view
         }))
     }
@@ -607,6 +615,8 @@ impl SettingsWindow {
             auto_pot::validate(key, text).err()
         } else if fps::is_box(&self.id, key) {
             fps::validate(key, text).err()
+        } else if notify::is_box(&self.id, key) {
+            notify::validate(key, text).err()
         } else if let Some(dial) = camera::dial(&self.id, key) {
             dial.parse(text).err()
         } else {
@@ -625,6 +635,8 @@ impl SettingsWindow {
             self.pot_commit(key, raw, cx)
         } else if fps::is_box(&self.id, key) {
             self.fps_commit(key, raw, cx)
+        } else if notify::is_box(&self.id, key) {
+            self.notify_commit(key, raw, cx)
         } else if key == guide::SEARCH {
             // Searching saves nothing.
             true
@@ -748,7 +760,7 @@ impl SettingsWindow {
     ) -> gpui::AnyElement {
         let p = self.colors;
         let skill_key = key.starts_with("macro.key.");
-        let compact = matches!(self.id.as_str(), "ping-remover-legacy" | "fps-utils" | "tera-guide" | "ngsp_100" | "true-everful-nostrum" | "translate-chat" | "achievement-tracker")
+        let compact = matches!(self.id.as_str(), "ping-remover-legacy" | "fps-utils" | "tera-guide" | "ngsp_100" | "true-everful-nostrum" | "translate-chat" | "achievement-tracker" | "warrior-scythe-counter")
             || skill_key
             || key.starts_with("macro.repeat.")
             || key.starts_with("macro.active.");
@@ -1053,8 +1065,11 @@ impl SettingsWindow {
     }
 }
 mod achievements;
+mod edge;
+mod scythe;
 mod actions;
 mod key_capture;
+pub(crate) use key_capture::pressed_key;
 mod boss_cards;
 mod broker;
 mod camera;
@@ -1065,6 +1080,7 @@ mod guide;
 mod ngsp;
 mod ninja;
 mod nostrum;
+mod notify;
 mod priest;
 #[cfg(all(test, feature = "ui-verify"))]
 mod page_test;
@@ -1099,6 +1115,7 @@ impl Render for SettingsWindow {
         match self.id.as_str() {
             "auto-pot" => keys.extend(auto_pot::focus_keys(&self.potions)),
             "fps-utils" => keys.extend(fps::BOXES.map(str::to_owned)),
+            "battle-notify" => keys.extend(notify::BOXES.map(str::to_owned)),
             "tera-guide" => keys.extend([guide::SEARCH, guide::SPEAK].map(str::to_owned)),
             "ping-remover-legacy" => {
                 if self.block_panel.is_some_and(|plugin| self.data[plugin]["enabled"] != true) {
@@ -1245,6 +1262,9 @@ impl Render for SettingsWindow {
                                 "ngsp_100" => "NGSP".to_string(),
                                 "translate-chat" => "Translate Chat".to_string(),
                                 "achievement-tracker" => "Achievement Tracker".to_string(),
+                                "warrior-scythe-counter" => "Warrior Scythe Counter".to_string(),
+                                "warrior-edge-ui" => "Warrior Edge UI".to_string(),
+                                "battle-notify" => "Battle Notify".to_string(),
                                 "tera-guide" => "TERA Guide".to_string(),
                                 _ => self.name.clone(),
                             }),
@@ -1288,6 +1308,9 @@ impl Render for SettingsWindow {
                 "ngsp_100" => "Shows your skills right away instead of waiting for the server, so the game feels smoother with a high ping.",
                 "translate-chat" => "Translates chat while you play, using Google Translate. The messages are sent to Google for this.",
                 "achievement-tracker" => "Tells you each time you get closer to finishing an achievement.",
+                "warrior-scythe-counter" => "Counts how many of your Scythes and Aerial Scythes hit during Deadly Gamble.",
+                "battle-notify" => "Tells you in game when a skill is ready, a buff runs out, and more. Changes work right away.",
+                "warrior-edge-ui" => "Shows your Warrior's edge in a small window over the game. Changes show in game right away.",
                 "priest-colors" => "Gives the Priest's skills new colors. Only you see them.",
                 "emulator-swapper" => "Turns on Ping Remover or NGSP for you, depending on the class you log in to.",
                 "camera-control" => "Changes show in game right away. Your settings stay on, even after you die or change area.",
@@ -1299,6 +1322,9 @@ impl Render for SettingsWindow {
         let on = loaded(&self.id) && self.data["enabled"] == true;
         // Some mods can be turned back on in chat without a restart. My Mods cannot do that.
         let by_chat = running && loaded(&self.id);
+        if self.id == "warrior-edge-ui" {
+            self.edge_look();
+        }
         // A page made for this mod. Other mods get a plain list of their settings.
         let own_page = match self.id.as_str() {
             "ninja-skill-effects" => Some(self.ninja_section(cx)),
@@ -1312,6 +1338,9 @@ impl Render for SettingsWindow {
             "ngsp_100" => Some(self.ngsp_section(on, by_chat, loaded("ping-remover-legacy"), cx)),
             "translate-chat" => Some(self.translate_section(on, cx)),
             "achievement-tracker" => Some(self.achievements_section(on, cx)),
+            "warrior-scythe-counter" => Some(self.scythe_section(on, cx)),
+            "warrior-edge-ui" => Some(self.edge_section(loaded(&self.id), cx)),
+            "battle-notify" => Some(self.notify_section(loaded(&self.id), cx)),
             "emulator-swapper" => {
                 let installed = |id: &str| modules.iter().any(|module| module.id == id);
                 Some(self.swapper_section(on, installed, cx))
@@ -1325,6 +1354,7 @@ impl Render for SettingsWindow {
         let tabs = match self.id.as_str() {
             "fps-utils" => Some(self.fps_tabs(cx)),
             "tera-guide" => Some(self.guide_tabs(cx)),
+            "battle-notify" => Some(self.notify_tabs(cx)),
             _ => None,
         };
         // Pages with their own scroll bar.

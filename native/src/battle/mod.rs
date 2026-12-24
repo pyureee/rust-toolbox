@@ -1,3 +1,4 @@
+pub mod config;
 pub mod events;
 pub mod notify;
 pub mod state;
@@ -51,7 +52,7 @@ impl Engine {
             let mut events = vec![];
             for event in events::list(Some(&data))
                 .into_iter()
-                .filter(|event| !event.is_null())
+                .filter(|event| !event.is_null() && config::is_on(event))
             {
                 match events::Event::compile(&event) {
                     Ok(event) => events.push(Arc::new(event)),
@@ -67,6 +68,26 @@ impl Engine {
             let warnings = self.styling.lock().unwrap().set(styling);
             for warning in warnings {
                 self.chat.log(&warning);
+            }
+        }
+        Ok(())
+    }
+    /// The files were changed from the settings page.
+    fn reload(&self) -> Result<()> {
+        self.configs.lock().unwrap().clear();
+        if self.state.lock().unwrap().class == "Default.Class" {
+            return Ok(());
+        }
+        *self.styling.lock().unwrap() = Default::default();
+        self.refresh()?;
+        // What happened before the change is not news.
+        let now = (self.clock)();
+        let mut state = self.state.lock().unwrap();
+        for event in self.events.lock().unwrap().iter() {
+            for target in event.targets(&mut state) {
+                if let Some((_, key, matched)) = event.check(&mut state, target, now) {
+                    event.last.lock().unwrap().insert(key, matched);
+                }
             }
         }
         Ok(())
@@ -147,7 +168,7 @@ pub(crate) fn install(
         .context("Battle Notify requires native game state")?;
     model.initialize(dispatch, "party")?;
     let engine = Arc::new(Engine {
-        root: root.join("modules/battle-notify"),
+        root: root.join("modules").join(config::ID),
         state: Mutex::new(Default::default()),
         events: Mutex::new(vec![]),
         styling: Mutex::new(Default::default()),
@@ -449,13 +470,22 @@ pub(crate) fn install(
     })?;
     let cleanup = engine.clone();
     let saved = engine.clone();
+    let polled = engine.clone();
     let restored = engine;
+    let bank = services.settings.clone();
+    let last_rev = std::sync::atomic::AtomicU64::new(bank.mod_config_revision(config::ID));
     Ok(Port {
         owner: owner.clone(),
         settings: None,
         save: false,
         cleanup: Some(Arc::new(move || cleanup.stop())),
-        poll: None,
+        poll: Some(Arc::new(move |_| {
+            let rev = bank.mod_config_revision(config::ID);
+            if last_rev.swap(rev, std::sync::atomic::Ordering::AcqRel) != rev {
+                polled.reload()?;
+            }
+            Ok(())
+        })),
         save_state: Some(Arc::new(move || {
             let st = saved.state.lock().unwrap();
             let party: serde_json::Map<String, Value> = st

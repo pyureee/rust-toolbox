@@ -5671,7 +5671,7 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "toolbox-core"
-version = "0.2.21"
+version = "0.2.70"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5711,8 +5711,10 @@ dependencies = [
  "icu_collator",
  "icu_locale_core",
  "indexmap",
+ "regex",
  "reqwest",
  "ring",
+ "roxmltree 0.21.2",
  "serde",
  "serde_json",
  "sha2",
@@ -5728,10 +5730,11 @@ dependencies = [
 
 [[package]]
 name = "toolbox-native-gui"
-version = "0.2.21"
+version = "0.2.70"
 dependencies = [
  "anyhow",
  "async-channel",
+ "chrono",
  "gpui",
  "gpui_platform",
  "image",

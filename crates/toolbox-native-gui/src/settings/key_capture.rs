@@ -109,6 +109,11 @@ fn keyboard(key: &str, mut mods: Modifiers) -> Option<String> {
     binding(key, mods)
 }
 
+/// A pressed key by its name in settings, such as `ctrl+numpad1`.
+pub(crate) fn pressed_key(key: &str, mods: Modifiers) -> Option<String> {
+    keyboard(key, mods)
+}
+
 impl SettingsWindow {
     pub(super) fn recording_field(&self) -> Option<&str> {
         match &self.recording.as_ref()?.target {

@@ -27,7 +27,10 @@ ring = "0.17"
 zip = { version = "=9.5.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 tokio = { version = "1", features = ["rt", "time", "net", "sync", "macros"] }
 serde = { version = "1.0", features = ["derive"] }
-serde_json = { version = "1.0", features = ["float_roundtrip", "raw_value"] }
+regex = "1"
+roxmltree = "0.21"
+# Settings keep their order, like in the app, where GPUI switches this on.
+serde_json = { version = "1.0", features = ["float_roundtrip", "raw_value", "preserve_order"] }
 sha2 = "0.10"
 tempfile = "3"
 toolbox-core = { path = "../crates/toolbox-core" }

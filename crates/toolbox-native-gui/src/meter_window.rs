@@ -55,7 +55,102 @@ pub fn apply(
     preferences: &toolbox_native::shinra::Preferences,
     click_allowed: bool,
 ) -> anyhow::Result<()> {
-    apply_overlay(window, preferences.topmost, preferences.click_through && click_allowed)
+    // With "Stay on top" off they are still over the game, but hidden while another window is in use.
+    apply_overlay(window, true, preferences.click_through && click_allowed)?;
+    #[cfg(windows)]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        if let Ok(RawWindowHandle::Win32(handle)) = HasWindowHandle::window_handle(window).map(|handle| handle.as_raw()) {
+            overlays().lock().unwrap().entry(handle.hwnd.get()).or_insert(false);
+        }
+    }
+    Ok(())
+}
+/// The windows of the meter that come and go with the game, and whether they are hidden now.
+#[cfg(windows)]
+fn overlays() -> &'static std::sync::Mutex<std::collections::HashMap<isize, bool>> {
+    static OVERLAYS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<isize, bool>>> = std::sync::OnceLock::new();
+    OVERLAYS.get_or_init(Default::default)
+}
+/// The window that is in use.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Front {
+    /// None, for a moment while switching.
+    Nothing,
+    Game,
+    /// The meter's settings and the like.
+    OwnPopup,
+    Other { same_monitor: bool },
+}
+/// Whether an overlay should be hidden.
+fn is_hidden(stay_on_top: bool, front: Front, now: bool) -> bool {
+    match front {
+        _ if stay_on_top => false,
+        Front::Game | Front::OwnPopup => false,
+        Front::Other { same_monitor: true } => true,
+        // The game can still be seen, or still be covered.
+        Front::Nothing | Front::Other { same_monitor: false } => now,
+    }
+}
+/// Hides the meter's windows while another window on their monitor is in use, unless they stay on top.
+#[cfg(windows)]
+pub fn follow_game(stay_on_top: bool) {
+    use toolbox_tcc_gui::native::Handle;
+    use windows_sys::Win32::{Graphics::Gdi::*, System::Threading::GetCurrentProcessId, UI::WindowsAndMessaging::*};
+    unsafe {
+        let own = GetCurrentProcessId();
+        let front = GetForegroundWindow();
+        let mut pid = 0;
+        GetWindowThreadProcessId(front, &mut pid);
+        let mut class = [0u16; 64];
+        let length = GetClassNameW(front, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
+        let is_game = String::from_utf16_lossy(&class[..length]) == "LaunchUnrealUWindowsClient";
+        let is_popup = pid == own && GetWindowLongPtrW(front, GWL_EXSTYLE) & WS_EX_TOPMOST as isize != 0;
+        overlays().lock().unwrap().retain(|&window, hidden| {
+            let mut owner = 0;
+            GetWindowThreadProcessId(window as _, &mut owner);
+            if owner != own {
+                return false;
+            }
+            let monitor = |window| MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+            let front = match () {
+                _ if front.is_null() => Front::Nothing,
+                _ if is_game => Front::Game,
+                _ if is_popup => Front::OwnPopup,
+                _ => Front::Other { same_monitor: monitor(front) == monitor(window as _) },
+            };
+            let wanted = is_hidden(stay_on_top, front, *hidden);
+            if wanted != *hidden {
+                *hidden = wanted;
+                Handle(window).show(!wanted, false);
+            }
+            true
+        });
+    }
+}
+#[cfg(test)]
+mod follow_tests {
+    use super::*;
+
+    #[test]
+    fn overlays_hide_only_behind_another_window_on_their_monitor() {
+        let near = Front::Other { same_monitor: true };
+        let far = Front::Other { same_monitor: false };
+        for (stay_on_top, front, now, hidden) in [
+            (true, near, true, false),
+            (true, Front::Nothing, true, false),
+            (false, Front::Game, true, false),
+            (false, near, false, true),
+            (false, Front::OwnPopup, true, false),
+            // Another monitor changes nothing, and neither does the moment between two windows.
+            (false, far, false, false),
+            (false, far, true, true),
+            (false, Front::Nothing, false, false),
+            (false, Front::Nothing, true, true),
+        ] {
+            assert_eq!(is_hidden(stay_on_top, front, now), hidden, "{stay_on_top} {front:?} {now}");
+        }
+    }
 }
 /// Keeps an overlay over the game, and lets clicks fall through it if `click` is set.
 pub fn apply_overlay(window: &gpui::Window, topmost: bool, click: bool) -> anyhow::Result<()> {

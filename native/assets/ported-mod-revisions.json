@@ -1563,5 +1563,59 @@
     "label": "Ninja Skill Effects",
     "sourceName": "cute-ninja",
     "packageSha256": null
+  },
+  "warrior-scythe-counter": {
+    "files": {
+      "index.js": "1c2c0485d94d265ace7ea29a307424acc57ab5cfb3c0b60e9c9fd73a63b74ce5",
+      "settings_structure.js": "38f556ea9d61ea23bed84ff0595dc8bd97689ab80295741292749af27cad5da8"
+    },
+    "options": {
+      "cliName": "Scythes",
+      "guiName": "Warrior Scythe Counter",
+      "settingsVersion": 1,
+      "settingsFile": "config.json",
+      "settingsMigrator": "settings_migrator.js"
+    },
+    "label": "Warrior Scythe Counter",
+    "packageSha256": null
+  },
+  "warrior-edge-ui": {
+    "files": {
+      "config_generator.js": "476b5970cc203020a30cc7dbea137dbcf4474afb6139da7ac6de1b96b5b0775b",
+      "index.js": "68da68500577cd5d238a3922c475f711b243505fcffb9a2f57b9e8c24a10d0df",
+      "ui/main.js": "26d3413aeeed3375aedeaa8eb32fd5dc9bd0266f008f806382d9b6681bffdf67"
+    },
+    "options": {
+      "guiName": "warrior-edge-ui",
+      "niceName": "WarriorEdgeUI",
+      "settingsVersion": 3,
+      "settingsFile": "config.json",
+      "settingsMigrator": "config_generator.js"
+    },
+    "label": "Warrior Edge UI",
+    "packageSha256": null
+  },
+  "preset-switch": {
+    "files": {
+      "index.js": "3008b0c8ee7b22843f0b4a2d012ceae358b682e12da1e0073e1681b3dbbf87ab",
+      "lib/gui.js": "270a0b3fb48e1118629d5a79b2448fa2bddcedbb1d785bbbd3b7bcf8e44eaac8",
+      "lib/transfer.js": "95e86131d63dbccd4f55d702beabd5086eff22dd81291de65fe9b4ae3a3726d7",
+      "settings_migrator.js": "6f3fb08ea68852714c91252be4e1b0d88f80e377e80661db9957f0dd1d3efbdb",
+      "ui/app.js": "2abb06391a65aaf4c46c7700953391658231984a6d0569e9fd9c144ea0bfeb22",
+      "ui/bar.js": "fb91383072615add82bdf88b69ce8b2c570bcd70ee1ca0e7ed2b170c0d6394b1",
+      "ui/common.js": "e3b1f4a05bd9e656ef5cb68e3ec94e71e10e6060293cce32a088205a1a5bf610",
+      "ui/i18n.js": "85f504009e61bd2074698b9fd94323d871fdeea137fb11f2c9796781ec436d1a",
+      "ui/icons.js": "d4cfa0f2df2b80fe722ec641ad12add7ac3bc5335576f0f8baa0953c3a7646e5"
+    },
+    "options": {
+      "cliName": "Preset Switch",
+      "guiName": "Preset Switch",
+      "settingsVersion": 3,
+      "settingsFile": "config.json",
+      "settingsMigrator": "settings_migrator.js",
+      "reloadable": true
+    },
+    "label": "Preset Switch",
+    "packageSha256": null
   }
 }

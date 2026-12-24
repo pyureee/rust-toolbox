@@ -177,18 +177,14 @@ impl MeterWindow {
                 show: visible,
                 is_resizable: false,
                 is_minimizable: false,
-                kind: if preferences.topmost {
-                    WindowKind::PopUp
-                } else {
-                    WindowKind::Normal
-                },
+                kind: WindowKind::PopUp,
                 window_background: WindowBackgroundAppearance::Transparent,
                 app_id: Some("tera.toolbox.shinra".into()),
                 ..Default::default()
             },
             move |window, cx| {
                 window.set_window_title(&format!("Shinra Meter Native {}", std::process::id()));
-                apply_native_window(preferences.topmost);
+                apply_native_window(true);
                 cx.new(|cx: &mut Context<Self>| {
                     let bounds = cx.observe_window_bounds(window, |view, window, _| {
                         if crate::meter_geometry::is_moving(window) {
@@ -242,6 +238,10 @@ impl MeterWindow {
                                 }
                                 if placed.changed {
                                     cx.notify();
+                                }
+                                #[cfg(windows)]
+                                if visible && !placed.moving {
+                                    crate::meter_window::follow_game(view.preferences.topmost);
                                 }
                                 if visible {
                                     let inside = placed.moving
@@ -399,7 +399,7 @@ impl MeterWindow {
                                             interval = refresh_interval(
                                                 view.preferences.updates_per_second,
                                             );
-                                            apply_native_window(view.preferences.topmost);
+                                            apply_native_window(true);
                                         }
                                         let graph_changed = if let Some(active) = view.views.first()
                                         {

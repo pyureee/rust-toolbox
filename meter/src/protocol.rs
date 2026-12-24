@@ -853,6 +853,17 @@ impl State {
 
     pub fn clear_zone_combat_state(&mut self, time: i64, clear_location: bool) {
         self.meter.end_all(time);
+        self.clear_fights(clear_location);
+    }
+    /// Another area: players there get new ids, and nobody is taken away under the old ones.
+    fn leave_everyone(&mut self) {
+        for id in self.meter.entities.all_ids() {
+            if let Some(entity) = self.meter.entities.get_mut(id).filter(|entity| entity.player().is_some()) {
+                entity.alive = false;
+            }
+        }
+    }
+    fn clear_fights(&mut self, clear_location: bool) {
         self.meter.in_combat = None;
         if clear_location {
             self.meter.current_boss = None;
@@ -886,7 +897,8 @@ impl State {
     pub fn reset(&mut self) {
         self.meter.reset();
         self.meter.clear_ended();
-        self.clear_zone_combat_state(0, false);
+        // Everyone still has their buffs, and the game won't tell about them again.
+        self.clear_fights(false);
     }
     pub fn reset_current(&mut self) {
         if let Some(id) = self.meter.current_boss {
@@ -1129,6 +1141,7 @@ impl State {
             }
             "S_RETURN_TO_LOBBY" => {
                 self.clear_zone_combat_state(time, true);
+                self.leave_everyone();
                 self.presence.return_to_lobby();
                 self.party.clear();
                 self.is_raid = false;
@@ -1137,6 +1150,7 @@ impl State {
             }
             "S_LOAD_TOPO" => {
                 self.clear_zone_combat_state(time, false);
+                self.leave_everyone();
                 self.presence.reset_zone();
                 let zone = integer(packet, &["zone"])
                     .and_then(|z| u32::try_from(z).ok())
@@ -1218,7 +1232,9 @@ impl State {
                     self.meter
                         .entities
                         .all()
-                        .find(|entity| entity.player() == Some(key))
+                        .filter(|entity| entity.player() == Some(key))
+                        // Not an id from before.
+                        .max_by_key(|entity| entity.alive)
                         .map(|entity| entity.id)
                 };
                 if let Some(actor) = actor {
@@ -1233,6 +1249,7 @@ impl State {
             "S_LOGIN" | "S_SPAWN_USER" => {
                 if name == "S_LOGIN" {
                     self.clear_zone_combat_state(time, true);
+                    self.leave_everyone();
                     let paused = self.user_paused;
                     self.set_paused(paused);
                 }
@@ -1270,6 +1287,16 @@ impl State {
                     entity.heading = w;
                 }
                 entity.alive = boolean(packet, "alive", true);
+                let before: Vec<_> = self
+                    .meter
+                    .entities
+                    .all()
+                    .filter(|other| key.player != 0 && other.id != id && other.alive && other.player() == Some(key))
+                    .map(|other| other.id)
+                    .collect();
+                for other in before {
+                    self.meter.despawn(other, time);
+                }
                 self.meter.spawn(entity);
                 self.meter.life(id, boolean(packet, "alive", true), time);
                 if name == "S_LOGIN" {

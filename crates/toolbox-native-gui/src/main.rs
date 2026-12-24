@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 mod app_icon;
 mod desktop_ui;
+mod edge_window;
 mod elevation;
 mod game_menu;
 mod gear;
@@ -8,6 +9,9 @@ mod launcher_assets;
 mod lazy_row;
 mod log_search;
 mod launcher_window;
+mod mod_overlays;
+mod overlay;
+mod preset_switch;
 mod logger;
 mod tcc_windows;
 #[cfg(feature = "memory-profile")]
@@ -135,6 +139,14 @@ fn main() {
                 render_page = format!("game-menu:{}", args.get(at + 2).map_or("fps-utils:main+game", String::as_str));
                 at += 3;
             }
+            // One of the mods' own windows: "edge:10", "bar", "manager:look".
+            #[cfg(all(feature = "ui-verify", feature = "shinra-preview"))]
+            "--render-overlay" => {
+                render = args.get(at + 1).map(PathBuf::from);
+                render_meter = true;
+                render_page = format!("overlay:{}", args.get(at + 2).map_or("bar", String::as_str));
+                at += 3;
+            }
             "--render-player" => {
                 render = args.get(at + 1).map(PathBuf::from);
                 render_meter = true;
@@ -246,6 +258,8 @@ fn main() {
                     window.resize(size(px(1000.), px(680.)));
                 });
                 handle.into()
+            } else if let Some(page) = render_page.strip_prefix("overlay:") {
+                crate::mod_overlays::preview(&root, page, cx).expect("Opening overlay preview")
             } else if let Some(page) = render_page.strip_prefix("settings:") {
                 let handle = crate::meter_settings::MeterSettings::open_page(controller, 0, page.parse().unwrap_or(0), false, cx).expect("Opening settings preview");
                 settings_handle=Some(handle);

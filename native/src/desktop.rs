@@ -44,9 +44,13 @@ const NEW_MODS: &[(&str, &str)] = &[
     (crate::emulator_swapper::ID, crate::emulator_swapper::SETTINGS),
     (crate::tcc::ID, crate::tcc::SETTINGS),
     (crate::priest_colors::ID, crate::priest_colors::SETTINGS),
+    (crate::scythe_counter::ID, crate::scythe_counter::SETTINGS),
+    (crate::edge_ui::ID, crate::edge_ui::SETTINGS),
+    (crate::preset_switch::ID, crate::preset_switch::SETTINGS),
 ];
-/// These change how the game itself looks, and have no switch in their settings.
-const STARTS_OFF: [&str; 2] = [crate::tcc::ID, crate::priest_colors::ID];
+/// These have no switch in their settings, or one that leaves their windows open.
+const STARTS_OFF: [&str; 4] =
+    [crate::tcc::ID, crate::priest_colors::ID, crate::edge_ui::ID, crate::preset_switch::ID];
 fn has(profile: &Profile, id: &str) -> bool {
     profile.modules.iter().any(|module| module.id == id)
 }
@@ -399,6 +403,7 @@ mod tests {
 
         // Someone who updates has an older list, with their own choices in it.
         let ids = NEW_MODS.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+        let has_switch = |id: &str| ![crate::priest_colors::ID, crate::edge_ui::ID].contains(&id);
         let mut old = Profile::load(root).unwrap();
         old.modules.retain(|module| !ids.contains(&module.id.as_str()));
         old.modules.iter_mut().for_each(|module| module.enabled = !["auto-pot", "ngsp_100"].contains(&module.id.as_str()));
@@ -421,8 +426,9 @@ mod tests {
             // Same settings and name as a fresh install, which is also what decides whether it starts on.
             assert!(view.modules.iter().any(|module| module.id == *id && module.enabled != STARTS_OFF.contains(id)), "{id}");
             assert_eq!(fs::read_to_string(settings_path(root, id).unwrap()).unwrap(), *settings);
-            let on = (*id != crate::priest_colors::ID)
-                .then(|| ![crate::party_deaths::ID, crate::emulator_swapper::ID, crate::tcc::ID].contains(id));
+            let on = has_switch(id).then(|| {
+                ![crate::party_deaths::ID, crate::emulator_swapper::ID, crate::tcc::ID, crate::scythe_counter::ID].contains(id)
+            });
             assert_eq!(crate::frontend::saved_features::setting(&root.join("modules"), id), on, "{id}");
         }
         assert_eq!(view.details["true-everful-nostrum"].name, "True Everful Nostrum");
@@ -431,6 +437,9 @@ mod tests {
         assert_eq!(view.details["emulator-swapper"].name, "Emulator Swapper");
         assert_eq!(view.details["tcc"].name, "TCC");
         assert_eq!(view.details["priest-colors"].name, "Priest Colors");
+        assert_eq!(view.details["warrior-scythe-counter"].name, "Warrior Scythe Counter");
+        assert_eq!(view.details["warrior-edge-ui"].name, "Warrior Edge UI");
+        assert_eq!(view.details["preset-switch"].name, "Preset Switch");
 
         // Turned off in My Mods, they stay off. Removed, they stay removed.
         for id in &ids {
@@ -440,7 +449,8 @@ mod tests {
         assert!(add_new_mods(root).unwrap().is_empty());
         assert_eq!(Profile::load(root).unwrap(), off);
         for id in &ids {
-            let off = (*id != crate::priest_colors::ID).then_some(false);
+            // Preset Switch keeps its own `preset on` and `preset off`.
+            let off = has_switch(id).then_some(*id == crate::preset_switch::ID);
             assert_eq!(crate::frontend::saved_features::setting(&root.join("modules"), id), off);
         }
         let mut left = off;

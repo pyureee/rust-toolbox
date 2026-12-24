@@ -1956,3 +1956,114 @@ fn party_member_skills_and_crits_survive_fps_hit_other_mutation() {
     assert_eq!(priest_dmg.stats.direct_critical_hits, 1);
 }
 
+
+/// Packets say what is on a player only while they are in sight, and under the id they have then.
+#[test]
+fn party_alerts_only_look_at_members_who_are_here() {
+    use toolbox_meter::{
+        entity::PlayerKey,
+        events::{Evaluator, Rules},
+    };
+    const SHAKAN: u32 = 805102;
+    let mut catalog = Catalog::default();
+    let mut shakan = catalog.hotdots.get(8888889).into_owned();
+    (shakan.id, shakan.name) = (SHAKAN, "Blessing of Shakan III".into());
+    catalog.hotdots.entries.insert(SHAKAN, shakan);
+    let Some((mut dispatch, session)) = setup_with(Arc::new(catalog), Arc::new(|| 10_000_000)) else { return };
+    let mut send = |name: &str, values: &[(&str, F)]| {
+        let raw = frame(&mut dispatch, name, values);
+        dispatch.handle(raw, true, false).unwrap();
+        session.flush().unwrap();
+        let state = session.state.lock().unwrap();
+        assert!(state.errors.is_empty(), "{name}: {:?}", state.errors);
+    };
+    let user = |id: u64, player: u32, name: &str| {
+        vec![
+            ("gameId", F::UInt64(id)),
+            ("serverId", F::UInt32(500)),
+            ("playerId", F::UInt32(player)),
+            ("templateId", F::UInt32(10102)),
+            ("name", F::String(name.into())),
+            ("alive", F::Bool(true)),
+        ]
+    };
+    let blessed = |id: u64| {
+        vec![
+            ("target", F::UInt64(id)),
+            ("source", F::UInt64(1)),
+            ("id", F::UInt32(SHAKAN)),
+            ("stacks", F::Int32(1)),
+        ]
+    };
+    let boss = [
+        ("id", F::UInt64(99)),
+        ("huntingZoneId", F::UInt32(9070)),
+        ("templateId", F::UInt32(1000)),
+        ("curHp", F::Int64(900)),
+        ("maxHp", F::Int64(1000)),
+    ];
+    let rules = Rules::parse("<events><abnormality ingame=\"true\" target=\"PartySelfExcluded\" trigger=\"MissingDuringFight\" remaining_seconds_before_trigger=\"0\" rewarn_timeout_seconds=\"10\"><abnormalities><abnormality>805102</abnormality></abnormalities><actions><notify><balloon title_text=\"{player_name}\"/></notify></actions></abnormality></events>").unwrap();
+    // Everyone who is called out in a minute.
+    let called = || {
+        let mut evaluator = Evaluator::new(rules.clone());
+        let mut state = session.state.lock().unwrap();
+        let mut names: Vec<_> = (0..60)
+            .flat_map(|second| state.notifications(&mut evaluator, second * 10_000_000, true, true, false, false))
+            .map(|note| note.title)
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    };
+    let nobody: [&str; 0] = [];
+
+    // A character from before is not a member of the party that this one has.
+    send("S_LOGIN", &user(5, 40, "Alt"));
+    send("S_RETURN_TO_LOBBY", &[]);
+    send("S_LOGIN", &user(1, 41, "Me"));
+    for player in [41, 42, 43] {
+        session.state.lock().unwrap().party.insert(PlayerKey { server: 500, player });
+    }
+    send("S_LOAD_TOPO", &[("zone", F::Int32(9070))]);
+    send("S_SPAWN_USER", &user(20, 42, "Slayer"));
+    send("S_SPAWN_USER", &user(30, 43, "Archer"));
+    send("S_BOSS_GAGE_INFO", &boss);
+    assert_eq!(called(), ["Archer", "Slayer"]);
+    send("S_ABNORMALITY_BEGIN", &blessed(20));
+    assert_eq!(called(), ["Archer"], "Only one of them has it");
+    send("S_ABNORMALITY_BEGIN", &blessed(30));
+    assert_eq!(called(), nobody);
+
+    // Resetting the numbers doesn't take anyone's buffs.
+    session.state.lock().unwrap().reset();
+    send("S_BOSS_GAGE_INFO", &boss);
+    assert_eq!(called(), nobody, "After a reset");
+
+    // Everyone gets a new id in another area.
+    send("S_LOAD_TOPO", &[("zone", F::Int32(9070))]);
+    for (id, player, name) in [(21, 42, "Slayer"), (31, 43, "Archer")] {
+        send("S_SPAWN_USER", &user(id, player, name));
+        send("S_ABNORMALITY_BEGIN", &blessed(id));
+    }
+    send("S_BOSS_GAGE_INFO", &boss);
+    assert_eq!(called(), nobody, "After changing areas");
+
+    // Out of sight: nobody knows. Back with a new id, with the buff and then without it.
+    send("S_DESPAWN_USER", &[("gameId", F::UInt64(21))]);
+    assert_eq!(called(), nobody, "Out of sight");
+    send("S_SPAWN_USER", &user(22, 42, "Slayer"));
+    send("S_ABNORMALITY_BEGIN", &blessed(22));
+    assert_eq!(called(), nobody, "Back again");
+    // The old id was never taken away this time.
+    send("S_SPAWN_USER", &user(23, 42, "Slayer"));
+    send("S_ABNORMALITY_BEGIN", &blessed(23));
+    assert_eq!(called(), nobody, "Under a new id");
+    send("S_ABNORMALITY_END", &[("target", F::UInt64(23)), ("id", F::UInt32(SHAKAN))]);
+    assert_eq!(called(), ["Slayer"], "It really ended");
+
+    // The dead are left alone until they stand up.
+    send("S_CREATURE_LIFE", &[("gameId", F::UInt64(23)), ("alive", F::Bool(false))]);
+    assert_eq!(called(), nobody, "Dead");
+    send("S_CREATURE_LIFE", &[("gameId", F::UInt64(23)), ("alive", F::Bool(true))]);
+    assert_eq!(called(), ["Slayer"], "Alive again");
+}

@@ -23,7 +23,7 @@ impl Default for Styling {
 fn color(hex: &str) -> String {
     format!("</FONT><FONT COLOR=\"{hex}\">")
 }
-fn known(tag: &str) -> Option<&'static str> {
+pub fn known(tag: &str) -> Option<&'static str> {
     Some(match tag {
         "red" => "#ee1c24",
         "green" => "#40fb40",
@@ -38,7 +38,7 @@ fn known(tag: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
-fn tags(message: &str) -> Vec<String> {
+pub fn tags(message: &str) -> Vec<String> {
     let mut tags = vec![];
     let mut at = 0;
     while let Some(start) = message[at..].find('{') {

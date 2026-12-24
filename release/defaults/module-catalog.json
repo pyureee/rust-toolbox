@@ -93,7 +93,7 @@
                           "name":  "BattleNotify",
                           "author":  "Caali / wuaw",
                           "version":  "1.0",
-                          "settings":  false
+                          "settings":  true
                       },
     "broker-watcher":  {
                            "name":  "Broker Watcher",
@@ -275,6 +275,24 @@
                                   "version":  "",
                                   "settings":  true
                               },
+    "warrior-scythe-counter":  {
+                                  "name":  "Warrior Scythe Counter",
+                                  "author":  "Dominic",
+                                  "version":  "",
+                                  "settings":  true
+                              },
+    "warrior-edge-ui":  {
+                           "name":  "Warrior Edge UI",
+                           "author":  "Snug",
+                           "version":  "",
+                           "settings":  true
+                       },
+    "preset-switch":  {
+                         "name":  "Preset Switch",
+                         "author":  "omk-education",
+                         "version":  "",
+                         "settings":  true
+                     },
     "emulator-swapper":  {
                              "name":  "Emulator Swapper",
                              "author":  "pyu",

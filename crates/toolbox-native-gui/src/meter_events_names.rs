@@ -30,6 +30,9 @@ pub struct Names {
     listed: Vec<Entry<u32>>,
     /// By class name. One entry for each skill and level.
     skills: BTreeMap<String, Vec<Entry<u32>>>,
+    /// By class name. One entry for all levels of a skill, with the first number of each
+    /// form it has: Blade Draw is another skill to the game during Deadly Gamble.
+    families: BTreeMap<String, Vec<Entry<u32>>>,
     places: Vec<Entry<Place>>,
     place_names: HashMap<Place, String>,
 }
@@ -66,6 +69,25 @@ impl Names {
         let mut skills: BTreeMap<(String, String), Entry<u32>> = BTreeMap::new();
         for class in 1..=13 {
             let class = toolbox_native::shinra::presentation::class_name(class);
+            let mut families: BTreeMap<String, Entry<u32>> = BTreeMap::new();
+            let mut all: Vec<_> = catalog.class_skills(class).into_iter().collect();
+            all.sort_by_key(|(id, _)| *id);
+            for (id, skill) in all {
+                let name = remove_level(skill.name.trim());
+                if name.is_empty() {
+                    continue;
+                }
+                let family = families.entry(name.clone()).or_insert_with(|| Entry {
+                    name,
+                    about: String::new(),
+                    icon: skill.icon.to_string(),
+                    keys: Vec::new(),
+                });
+                if family.keys.last().is_none_or(|last| last / 10000 != id / 10000) {
+                    family.keys.push(id);
+                }
+            }
+            names.families.insert(class.to_owned(), families.into_values().collect());
             for (id, skill) in catalog.class_skills(class) {
                 let name = skill.name.trim();
                 if name.is_empty() {
@@ -191,6 +213,17 @@ impl Names {
             Some(skills) => find(skills.iter(), text),
             None => find(self.skills.values().flatten(), text),
         }
+    }
+    /// Skills of a class without their levels.
+    pub fn find_families(&self, class: &str, text: &str) -> Vec<Entry<u32>> {
+        find(self.families.get(class).into_iter().flatten(), text)
+    }
+    /// The skill that has this number at any level.
+    pub fn family(&self, class: &str, id: u32) -> Option<&Entry<u32>> {
+        self.families.get(class)?.iter().find(|family| family.keys.iter().any(|key| key / 10000 == id / 10000))
+    }
+    pub fn buff_icon(&self, id: u32) -> &str {
+        self.buffs.get(&id).map_or("", |buff| buff.icon.as_str())
     }
     pub fn find_places(&self, text: &str) -> Vec<Entry<Place>> {
         find(self.places.iter(), text)
@@ -518,6 +551,9 @@ pub mod tests {
         assert_eq!(names.find_skills("Gunner", "blank")[0].keys, [40800]);
         assert!(names.find_skills("Mystic", "blank").is_empty());
         assert_eq!(names.find_skills("Common", "blank").len(), 1);
+        let family = names.family("Gunner", 40930).unwrap();
+        assert_eq!((family.name.as_str(), &family.keys[..]), ("Point Blank", &[40800][..]));
+        assert_eq!(names.find_families("Gunner", "blank"), [family.clone()]);
         assert_eq!(names.skill("Gunner", 40800), ("Point Blank I".into(), "blank".into()));
         assert_eq!(names.find_places("ghillie")[0].keys, [(713, -1), (813, -1)]);
         assert_eq!(names.find_places("banyaka")[0].keys, [(713, 81301), (813, 1)]);

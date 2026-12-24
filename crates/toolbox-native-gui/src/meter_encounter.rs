@@ -51,11 +51,7 @@ impl EncounterWindow {
                 display_id: crate::meter_window::display_for(bounds, cx),
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: None,
-                kind: if preferences.topmost {
-                    WindowKind::PopUp
-                } else {
-                    WindowKind::Normal
-                },
+                kind: WindowKind::PopUp,
                 is_resizable: false,
                 window_background: WindowBackgroundAppearance::Transparent,
                 ..Default::default()

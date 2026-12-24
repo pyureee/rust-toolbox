@@ -607,10 +607,12 @@ impl Evaluator {
                         .all()
                         .filter(|entity| target_matches(entity.id))
                     {
-                        if matches!(
-                            rule.target,
-                            Target::Party | Target::PartySelfExcluded
-                        ) && meter
+                        let is_party = matches!(rule.target, Target::Party | Target::PartySelfExcluded);
+                        // Out of sight, or an id from before: nobody knows which buffs they have.
+                        if is_party && target.id != me.id && !target.alive {
+                            continue;
+                        }
+                        if is_party && meter
                             .deaths
                             .get(&target.id)
                             .is_some_and(|timeline| {

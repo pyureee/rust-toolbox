@@ -9,7 +9,9 @@ Original mod by wuaw (https://github.com/wuaw/battle-notify).
 
 ## Configuration
 
-The `config` folder has all the files necessary to customize the events that are shown.
+Type `bn ui` in the Toolbox chat channel, or open BattleNotify's settings in My Mods. Changes work right away.
+
+You can also edit the files yourself. The `config` folder has all the files necessary to customize the events that are shown.
 
 ## Styling options
 

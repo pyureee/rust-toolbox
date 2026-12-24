@@ -93,6 +93,10 @@ impl Page {
         self.view.simulate_scale_factor_change(scale);
         self.view.simulate_resize(gpui::size(px(width), px(height)));
     }
+    /// Waits for what is read beside the page.
+    pub(super) fn settle(&mut self) {
+        self.view.run_until_parked();
+    }
     /// Scrolls the page and returns how far it could go.
     pub(super) fn scroll_to(&mut self, y: f32) -> f32 {
         self.window

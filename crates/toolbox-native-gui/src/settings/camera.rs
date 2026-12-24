@@ -115,8 +115,20 @@ pub(super) const NOSTRUM_EVERY: Dial = Dial {
     hint: "Try 1 – 3",
     presets: &[("Default", 1.), ("3 Seconds", 3.)],
 };
+pub(super) const EDGE_SIZE: Dial = Dial {
+    key: "scale",
+    label: "Size",
+    min: 20.,
+    max: 400.,
+    step: 5.,
+    saved: Saved::Percent,
+    unit: "%",
+    hint: "Try 50 – 150",
+    presets: &[("Small", 50.), ("Default", 75.), ("Big", 100.)],
+};
 /// Every number and the mod it belongs to.
-const DIALS: [(&str, &Dial); 8] = [
+const DIALS: [(&str, &Dial); 9] = [
+    ("warrior-edge-ui", &EDGE_SIZE),
     ("camera-control", &DISTANCE),
     ("camera-control", &FOV),
     ("camera-control", &POWER),

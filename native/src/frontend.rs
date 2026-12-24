@@ -131,6 +131,12 @@ impl Default for Preferences {
         }
     }
 }
+/// What the mods with windows over the game want to show, one of each for every game.
+#[derive(Default)]
+pub struct ModScreens {
+    pub edges: Vec<Arc<crate::edge_ui::Screen>>,
+    pub presets: Vec<Arc<crate::preset_switch::Screen>>,
+}
 pub struct Controller {
     root: PathBuf,
     profile: Profile,
@@ -943,6 +949,11 @@ impl Controller {
     pub fn root(&self) -> &Path {
         &self.root
     }
+    /// The running games' ends of the mods' own windows.
+    pub fn mod_screens(&self) -> ModScreens {
+        let Some(engine) = &self.engine else { return ModScreens::default() };
+        ModScreens { edges: engine.settings.edge_screens.all(), presets: engine.settings.preset_screens.all() }
+    }
     pub fn tcc(&self) -> Arc<crate::tcc::Host> {
         self.tcc.clone()
     }
@@ -1034,7 +1045,7 @@ impl Controller {
         let names = added.iter().map(|id| self.details[*id].name.as_str()).collect::<Vec<_>>();
         self.note(
             "INFO",
-            format!("[mods] New: {}. You can turn them off in My Mods.", names.join(" and ")),
+            format!("[mods] New: {}. Turn them on or off in My Mods.", names.join(", ")),
         );
         Ok(())
     }
@@ -1152,6 +1163,28 @@ impl Controller {
             crate::broker_watcher::store::edit_watch(raw, id, edit)
         })
     }
+    fn alert_folder(&self) -> PathBuf {
+        crate::battle::config::folder(&self.module_settings_dir())
+    }
+    /// Changes one alert of Battle Notify. `class` is a file name. Returns all alerts.
+    pub fn edit_alert(&mut self, class: &str, edit: crate::battle::config::Edit) -> Result<Value> {
+        self.change_alerts(|folder| crate::battle::config::edit(folder, class, edit))
+    }
+    pub fn set_alert_style(&mut self, style: &str) -> Result<Value> {
+        self.change_alerts(|folder| crate::battle::config::set_style(folder, style))
+    }
+    fn change_alerts(&mut self, change: impl FnOnce(&Path) -> Result<()>) -> Result<Value> {
+        use crate::battle::config;
+        self.installed(config::ID, "Battle Notify")?;
+        let folder = self.alert_folder();
+        // The running engine already owns the profile lock.
+        let _lock = self.engine.is_none().then(|| crate::desktop::lock(&self.root)).transpose()?;
+        change(&folder)?;
+        if let Some(engine) = &self.engine {
+            engine.settings.bump_mod_config(config::ID);
+        }
+        config::read_all(&folder)
+    }
     pub fn take_mod_settings_request(&self) -> Option<String> {
         self.engine.as_ref()?.settings.take_window_request()
     }
@@ -1268,6 +1301,9 @@ impl Controller {
                 })
                 .context("Camera editor is unavailable")?);
         }
+        if id == crate::battle::config::ID {
+            return crate::battle::config::read_all(&self.alert_folder());
+        }
         let path = crate::desktop::settings_path(&self.root, id)?;
         if Self::has_separate_mod_config(id) {
             let mut data = Self::read_separate_mod_config(&path)?;
@@ -1341,6 +1377,9 @@ impl Controller {
                 }
             }
             engine.settings.bump_mod_config(id);
+            if id == crate::edge_ui::ID {
+                engine.settings.edge_screens.all().iter().for_each(|screen| screen.bell.ring());
+            }
         } else {
             self.stopped()?;
             let _lock = crate::desktop::lock(&self.root)?;

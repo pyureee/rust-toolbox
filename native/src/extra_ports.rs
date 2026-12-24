@@ -111,6 +111,15 @@ pub(crate) fn install(
     if id == crate::party_deaths::ID {
         return crate::party_deaths::install(runtime, owner, dispatch, chat, services);
     }
+    if id == crate::scythe_counter::ID {
+        return crate::scythe_counter::install(runtime, owner, dispatch, chat, services);
+    }
+    if id == crate::edge_ui::ID {
+        return crate::edge_ui::install(root, runtime, owner, dispatch, chat, services);
+    }
+    if id == crate::preset_switch::ID {
+        return crate::preset_switch::install(root, runtime, owner, dispatch, chat, _clock, services);
+    }
     if id == crate::emulator_swapper::ID {
         return crate::emulator_swapper::install(root, runtime, owner, dispatch, chat, services);
     }

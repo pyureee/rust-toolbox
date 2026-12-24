@@ -16,6 +16,9 @@ pub struct Bank {
     open_window: Mutex<Option<String>>,
     window_wake: Mutex<Option<crate::transport::Wake>>,
     pub(crate) fps_mail: crate::fps::menu::Mail,
+    /// The mods with windows of their own over the game.
+    pub edge_screens: crate::screens::Screens<crate::edge_ui::Screen>,
+    pub preset_screens: crate::screens::Screens<crate::preset_switch::Screen>,
     sessions: Mutex<Vec<std::sync::Weak<crate::ports::Manager>>>,
     // Odd generations indicate a session-only Random override.
     pub(crate) dynamic_day_roll: AtomicU64,
@@ -36,6 +39,8 @@ impl Bank {
             open_window: Mutex::new(None),
             window_wake: Mutex::new(None),
             fps_mail: Default::default(),
+            edge_screens: Default::default(),
+            preset_screens: Default::default(),
             sessions: Mutex::new(Vec::new()),
             dynamic_day_roll: AtomicU64::new(0),
             dynamic_day_revision: AtomicU64::new(0),
@@ -221,6 +226,10 @@ impl Bank {
 
     pub(crate) fn request_window(&self, id: &str) {
         *self.open_window.lock().unwrap() = Some(id.to_owned());
+        self.wake_windows();
+    }
+    /// Lets the app look again at which windows should be open.
+    pub(crate) fn wake_windows(&self) {
         if let Some(wake) = self.window_wake.lock().unwrap().as_ref() {
             wake();
         }
@@ -311,6 +320,11 @@ impl Settings {
             "salt-remover" => (None, json!({"enabled":true})),
             "achievement-tracker" => (Some(1.0), crate::achievements::defaults()),
             "party-deaths-notifier" => (Some(1.0), crate::party_deaths::defaults()),
+            crate::scythe_counter::ID => (Some(1.0), crate::scythe_counter::defaults()),
+            crate::edge_ui::ID => (Some(3.0), crate::edge_ui::defaults()),
+            crate::preset_switch::ID => {
+                (Some(crate::preset_switch::options::VERSION), crate::preset_switch::options::defaults())
+            }
             crate::emulator_swapper::ID => (None, crate::emulator_swapper::defaults()),
             crate::tcc::ID => (None, serde_json::from_str(crate::tcc::SETTINGS)?),
             "broker-watcher" => (None, crate::broker_watcher::defaults()),
@@ -378,6 +392,12 @@ impl Settings {
                                         saved["data"].take(),
                                     );
                                 }
+                                crate::preset_switch::ID => {
+                                    saved["data"] = crate::preset_switch::options::migrate(
+                                        Some(previous),
+                                        saved["data"].take(),
+                                    );
+                                }
                                 "auto-pet" => saved["data"] = defaults.clone(),
                                 "auto-banker" => {
                                     let previous = saved["data"].as_object().unwrap();
@@ -418,7 +438,7 @@ impl Settings {
                                         saved["data"]["silent_mode"] = json!(false);
                                     }
                                 }
-                                "no-more-motes" | "justspamf" => {
+                                "no-more-motes" | "justspamf" | crate::edge_ui::ID => {
                                     let old = saved["data"].as_object().unwrap();
                                     let mut next = defaults.clone();
                                     for (key, value) in old {

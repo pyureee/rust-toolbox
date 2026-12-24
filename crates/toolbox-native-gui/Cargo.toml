@@ -14,6 +14,7 @@ compact-pr-records = ["toolbox-native/compact-pr-records"]
 [dependencies]
 anyhow = "1.0"
 async-channel = "2.5"
+chrono = "0.4.45"
 gpui = { git = "https://github.com/zed-industries/zed", rev = "4ce4b7b567acbe9a9f86a027458f8122c626d8a7" }
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "4ce4b7b567acbe9a9f86a027458f8122c626d8a7" }
 # Same crate GPUI decodes images with; used to hold the gear's stopped frame.

@@ -1,0 +1,72 @@
+//! The mod's own icons, from its `ui/icons.js`: 24 x 24, drawn with a line 1.8 wide.
+/// Group name, then each icon's id, name and shapes.
+pub const GROUPS: &[(&str, &[(&str, &str, &str)])] = &[
+    ("Роли", &[
+        ("shield", "Щит", r##"<path fill="currentColor" fill-opacity=".2" d="M12 2.5l7.5 2.8v5.9c0 4.9-3.2 9-7.5 10.3-4.3-1.3-7.5-5.4-7.5-10.3V5.3z"/><path d="M12 7v10M8 11h8"/>"##),
+        ("aegis", "Эгида", r##"<path fill="currentColor" fill-opacity=".2" d="M12 2.5l7.5 2.8v5.9c0 4.9-3.2 9-7.5 10.3-4.3-1.3-7.5-5.4-7.5-10.3V5.3z"/><circle cx="12" cy="11.5" r="3"/>"##),
+        ("sword", "Меч", r##"<path fill="currentColor" fill-opacity=".2" d="M20.5 3.5l-.8 4.2-9 9-3.4-3.4 9-9z"/><path d="M5 12.5l6.5 6.5M8 16l-4 4"/>"##),
+        ("swords", "Мечи", r##"<path d="M4 4l11 11M13.5 17.5l4-4M16.5 16.5L20 20M20 4L9 15M6.5 13.5l4 4M7.5 16.5L4 20"/>"##),
+        ("fist", "Кулак", r##"<path fill="currentColor" fill-opacity=".2" d="M6 11V8a1.5 1.5 0 0 1 3 0v-.5a1.5 1.5 0 0 1 3 0V8a1.5 1.5 0 0 1 3 0v1a1.5 1.5 0 0 1 3 0v4.5c0 4-2.7 7-6.2 7H11c-3 0-5-2.2-5-5z"/><path d="M9 8v3.5M12 8v3.5M15 9v3M6 12.5h4.5a1.5 1.5 0 0 1 0 3H9"/>"##),
+        ("heal", "Лечение", r##"<path fill="currentColor" fill-opacity=".2" d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z"/>"##),
+        ("heart", "Сердце", r##"<path fill="currentColor" fill-opacity=".2" d="M12 20s-8-4.7-8-10.2A4.3 4.3 0 0 1 12 7.5a4.3 4.3 0 0 1 8 2.3C20 15.3 12 20 12 20z"/>"##),
+        ("helmet", "Шлем", r##"<path fill="currentColor" fill-opacity=".2" d="M4 16a8 8 0 0 1 16 0v3h-6v-4h-4v4H4z"/><path d="M12 5v5"/>"##),
+        ("crown", "Корона", r##"<path fill="currentColor" fill-opacity=".2" d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 10H5z"/><path d="M5 21h14"/>"##),
+        ("star", "Звезда", r##"<path fill="currentColor" fill-opacity=".2" d="M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4-4.7-4.4 6.4-.8z"/>"##),
+        ("skull", "Череп", r##"<path fill="currentColor" fill-opacity=".2" d="M12 3a7 7 0 0 0-7 7c0 2.6 1.3 4.4 3 5.4V19h8v-3.6c1.7-1 3-2.8 3-5.4a7 7 0 0 0-7-7z"/><circle cx="9.3" cy="11" r="1.4" fill="currentColor"/><circle cx="14.7" cy="11" r="1.4" fill="currentColor"/><path d="M10.5 19v2M13.5 19v2"/>"##),
+        ("target", "Цель", r##"<circle fill="currentColor" fill-opacity=".2" cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1" fill="currentColor"/>"##),
+    ]),
+    ("Оружие", &[
+        ("axe", "Топор", r##"<path d="M5 20L15.5 6"/><path fill="currentColor" fill-opacity=".2" d="M13 4.5c2.8-1.3 6.3-.4 7.6 2.3.8 1.7.2 3.5-1 4.4-1.6-2.4-4-4-6.6-4.3z"/>"##),
+        ("hammer", "Молот", r##"<path fill="currentColor" fill-opacity=".2" d="M4 4.5h11v6H4z"/><path d="M9.5 10.5V21M15 6h2.5a2 2 0 0 1 2 2"/>"##),
+        ("lance", "Копьё", r##"<path d="M4 20L15 9"/><path fill="currentColor" fill-opacity=".2" d="M20.5 3.5l-1.8 6.3-3.5-3.5z"/><path d="M11.5 10.5l2 2"/>"##),
+        ("bow", "Лук", r##"<path fill="currentColor" fill-opacity=".2" d="M6 3c8.5 3 8.5 15 0 18z"/><path d="M3 12h16M16.5 9l3 3-3 3"/>"##),
+        ("staff", "Посох", r##"<path d="M5 21l9.5-12.5"/><circle fill="currentColor" fill-opacity=".2" cx="17" cy="6" r="3.2"/><path d="M17 1.5v1.3M21.5 6h-1.3M20.2 2.8l-.9.9"/>"##),
+        ("dagger", "Кинжал", r##"<path fill="currentColor" fill-opacity=".2" d="M20 4l-1.5 5.2-5.8 5.8-3.7-3.7L14.8 5.5z"/><path d="M7 9.8l7.2 7.2M9.3 15L5 19.3"/>"##),
+        ("scythe", "Коса", r##"<path d="M7 21L15 4"/><path fill="currentColor" fill-opacity=".2" d="M15 4C10.5 1.8 5 3 2.5 6.5 6.5 5.5 10.8 6 14 8.5z"/>"##),
+        ("gun", "Пушка", r##"<path fill="currentColor" fill-opacity=".2" d="M3 8h14l3 2v3h-8.5l-1 2.5V19H7v-4.5L6 13H3z"/><path d="M11 13v-2.5M20 8V6"/>"##),
+        ("chakram", "Диск", r##"<circle fill="currentColor" fill-opacity=".2" cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 1.5V4M12 20v2.5M1.5 12H4M20 12h2.5"/>"##),
+        ("fan", "Кулон", r##"<path fill="currentColor" fill-opacity=".2" d="M12 3l7 9-7 9-7-9z"/><path d="M12 7v10M8.5 12h7"/>"##),
+    ]),
+    ("Стихии", &[
+        ("flame", "Пламя", r##"<path fill="currentColor" fill-opacity=".2" d="M12 2.5c1 3.6 5.5 5.7 5.5 10.5a5.5 5.5 0 0 1-11 0c0-2.6 1.5-4.3 2.6-5.2.3 1.9 1.2 2.9 2.3 3.4C10.8 8.6 10.6 5.6 12 2.5z"/>"##),
+        ("bolt", "Молния", r##"<path fill="currentColor" fill-opacity=".2" d="M13.5 2L4.5 13.5h6.5L10 22l9-11.5h-6.5z"/>"##),
+        ("snow", "Лёд", r##"<path d="M12 2v20M3.3 7l17.4 10M20.7 7L3.3 17M9.5 3.5L12 6l2.5-2.5M9.5 20.5L12 18l2.5 2.5"/>"##),
+        ("drop", "Вода", r##"<path fill="currentColor" fill-opacity=".2" d="M12 3s6.5 6.6 6.5 11.3a6.5 6.5 0 0 1-13 0C5.5 9.6 12 3 12 3z"/>"##),
+        ("leaf", "Лист", r##"<path fill="currentColor" fill-opacity=".2" d="M5 19C5 10 11 4 20 4c0 9-6 15-15 15z"/><path d="M5 19l9-9"/>"##),
+        ("moon", "Луна", r##"<path fill="currentColor" fill-opacity=".2" d="M20 14.5A8.5 8.5 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>"##),
+        ("sun", "Солнце", r##"<circle fill="currentColor" fill-opacity=".2" cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/>"##),
+        ("wind", "Ветер", r##"<path d="M3 8h11a3 3 0 1 0-3-3M3 12h16a3 3 0 1 1-3 3M3 16h8"/>"##),
+    ]),
+    ("Разное", &[
+        ("eye", "Глаз", r##"<path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle fill="currentColor" fill-opacity=".2" cx="12" cy="12" r="3"/>"##),
+        ("flag", "Флаг", r##"<path fill="currentColor" fill-opacity=".2" d="M5 4h12l-2.5 4L17 12H5z"/><path d="M5 21V3"/>"##),
+        ("gem", "Кристалл", r##"<path fill="currentColor" fill-opacity=".2" d="M6.5 3h11l4 6L12 21 2.5 9z"/><path d="M2.5 9h19M8 9l4 12 4-12M9.5 3L8 9M14.5 3L16 9"/>"##),
+        ("potion", "Зелье", r##"<path fill="currentColor" fill-opacity=".2" d="M10 2.5v6l-5 8.5a3 3 0 0 0 2.6 4.5h8.8A3 3 0 0 0 19 17l-5-8.5v-6"/><path d="M8.5 2.5h7M7 15h10"/>"##),
+        ("wings", "Крылья", r##"<path fill="currentColor" fill-opacity=".2" d="M11 9C8 5 4 4 2 6c1.7.8 2.8 2.3 3 4-1 .2-2 .8-2.5 1.8 2.8 0 5 .8 6.5 3 1.3-1.5 2-3.6 2-5.8zM13 9c3-4 7-5 9-3-1.7.8-2.8 2.3-3 4 1 .2 2 .8 2.5 1.8-2.8 0-5 .8-6.5 3-1.3-1.5-2-3.6-2-5.8z"/>"##),
+        ("castle", "Данж", r##"<path fill="currentColor" fill-opacity=".2" d="M4 21V9h2.5V6H9v3h2V6h2v3h2V6h2.5v3H20v12z"/><path d="M10 21v-4a2 2 0 0 1 4 0v4"/>"##),
+        ("trophy", "Кубок", r##"<path fill="currentColor" fill-opacity=".2" d="M7 3.5h10v5a5 5 0 0 1-10 0z"/><path d="M7 5.5H4a3 3 0 0 0 3.2 4.3M17 5.5h3a3 3 0 0 1-3.2 4.3M12 13.5v4M8 21h8M9 17.5h6"/>"##),
+        ("book", "Книга", r##"<path fill="currentColor" fill-opacity=".2" d="M3 4.5h6a3 3 0 0 1 3 3V20a2.5 2.5 0 0 0-2.5-2.5H3zM21 4.5h-6a3 3 0 0 0-3 3V20a2.5 2.5 0 0 1 2.5-2.5H21z"/>"##),
+        ("paw", "Лапа", r##"<path fill="currentColor" fill-opacity=".2" d="M12 12c-3 0-5.5 3-5.5 5.3 0 1.8 1.3 2.7 2.8 2.7 1.1 0 1.7-.6 2.7-.6s1.6.6 2.7.6c1.5 0 2.8-.9 2.8-2.7C17.5 15 15 12 12 12z"/><circle cx="6" cy="10" r="1.8"/><circle cx="9.5" cy="6" r="1.8"/><circle cx="14.5" cy="6" r="1.8"/><circle cx="18" cy="10" r="1.8"/>"##),
+        ("clock", "Часы", r##"<circle fill="currentColor" fill-opacity=".2" cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>"##),
+        ("n1", "1", r##"<rect fill="currentColor" fill-opacity=".2" x="3" y="3" width="18" height="18" rx="4"/><text x="12" y="17" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, Arial, sans-serif" fill="currentColor" stroke="none">1</text>"##),
+        ("n2", "2", r##"<rect fill="currentColor" fill-opacity=".2" x="3" y="3" width="18" height="18" rx="4"/><text x="12" y="17" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, Arial, sans-serif" fill="currentColor" stroke="none">2</text>"##),
+        ("n3", "3", r##"<rect fill="currentColor" fill-opacity=".2" x="3" y="3" width="18" height="18" rx="4"/><text x="12" y="17" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, Arial, sans-serif" fill="currentColor" stroke="none">3</text>"##),
+        ("n4", "4", r##"<rect fill="currentColor" fill-opacity=".2" x="3" y="3" width="18" height="18" rx="4"/><text x="12" y="17" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, Arial, sans-serif" fill="currentColor" stroke="none">4</text>"##),
+        ("n5", "5", r##"<rect fill="currentColor" fill-opacity=".2" x="3" y="3" width="18" height="18" rx="4"/><text x="12" y="17" text-anchor="middle" font-size="14" font-weight="700" font-family="Segoe UI, Arial, sans-serif" fill="currentColor" stroke="none">5</text>"##),
+    ]),
+];
+/// The colors to choose from. The first, empty one goes by the icon.
+pub const COLORS: [&str; 11] = ["", "#5aa9ff", "#4fd6e0", "#6fe0a0", "#c8e05a", "#e0b44c", "#ff8a4c", "#ff6b6b", "#ff8ad8", "#b78cff", "#dce6f5"];
+/// The color of an icon nobody chose one for.
+pub const DEFAULT_COLORS: &[(&str, &str)] = &[
+    ("shield", "#5aa9ff"),
+    ("aegis", "#5aa9ff"),
+    ("helmet", "#5aa9ff"),
+    ("sword", "#ff8a4c"),
+    ("swords", "#ff8a4c"),
+    ("fist", "#ff8a4c"),
+    ("axe", "#ff8a4c"),
+    ("heal", "#6fe0a0"),
+    ("heart", "#ff8ad8"),
+    ("leaf", "#6fe0a0"),
+];

@@ -27,6 +27,8 @@ pub struct TextField {
     selecting: bool,
     /// How far long text is scrolled left to keep the cursor in view.
     scroll: Pixels,
+    /// The most letters that can be typed.
+    most: Option<usize>,
 }
 
 impl EventEmitter<TextEvent> for TextField {}
@@ -44,7 +46,19 @@ impl TextField {
             bounds: None,
             selecting: false,
             scroll: px(0.),
+            most: None,
         }
+    }
+    pub fn at_most(mut self, letters: usize) -> Self {
+        self.most = Some(letters);
+        self
+    }
+    /// As much of `text` as still fits when it takes the place of `range`.
+    fn fitting<'a>(&self, range: &Range<usize>, text: &'a str) -> &'a str {
+        let Some(most) = self.most else { return text };
+        let left = self.text.chars().count() - self.text[range.clone()].chars().count();
+        let end = text.char_indices().nth(most.saturating_sub(left)).map_or(text.len(), |(index, _)| index);
+        &text[..end]
     }
     pub fn set_placeholder(&mut self, text: &str) {
         self.placeholder = text.into();
@@ -282,6 +296,7 @@ impl EntityInputHandler for TextField {
             .map(|r| self.utf8_range(r))
             .or(self.marked.clone())
             .unwrap_or_else(|| self.selection());
+        let text = self.fitting(&range, text);
         self.text.replace_range(range.clone(), text);
         self.cursor = range.start + text.len();
         self.anchor = self.cursor;
@@ -300,6 +315,7 @@ impl EntityInputHandler for TextField {
             .map(|r| self.utf8_range(r))
             .or(self.marked.clone())
             .unwrap_or_else(|| self.selection());
+        let text = self.fitting(&range, text);
         self.text.replace_range(range.clone(), text);
         self.marked = (!text.is_empty()).then_some(range.start..range.start + text.len());
         let utf16 = self.to_utf16(range.start);

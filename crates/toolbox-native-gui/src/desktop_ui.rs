@@ -536,10 +536,19 @@ impl Launcher {
         cx.spawn(async move |view, cx| {
             while page_asked.ring().await.is_some() {
                 let Some(controller) = asked.upgrade() else { break };
-                let id = cx.background_executor()
-                    .spawn(async move { controller.lock().unwrap().take_mod_settings_request() })
+                let (id, screens) = cx.background_executor()
+                    .spawn(async move {
+                        let controller = controller.lock().unwrap();
+                        (controller.take_mod_settings_request(), controller.mod_screens())
+                    })
                     .await;
-                if view.update(cx, |view, cx| view.open_asked_page(id, cx)).is_err() {
+                let shown = view.update(cx, |view, cx| {
+                    if !view.closing {
+                        crate::mod_overlays::sync(screens, cx);
+                    }
+                    view.open_asked_page(id, cx);
+                });
+                if shown.is_err() {
                     break;
                 }
             }
@@ -894,6 +903,7 @@ impl Launcher {
         self.closing = true;
         // Right away: ending the connection can take a moment.
         crate::tcc_windows::stop(cx);
+        crate::mod_overlays::close(cx);
         #[cfg(feature = "shinra-preview")]
         if let Some(presence) = &mut self.presence {
             presence.update(None);
@@ -1045,7 +1055,10 @@ impl Launcher {
 
     fn toggle_engine(&mut self, cx: &mut Context<Self>) {
         let active = self.state.engine.is_some();
-        if active { crate::tcc_windows::stop(cx); }
+        if active {
+            crate::tcc_windows::stop(cx);
+            crate::mod_overlays::close(cx);
+        }
         #[cfg(feature = "shinra-preview")]
         if active {
             if let Some(presence) = &mut self.presence {
@@ -1325,6 +1338,10 @@ impl Launcher {
                 | "ngsp_100"
                 | "translate-chat"
                 | "achievement-tracker"
+                | "warrior-scythe-counter"
+                | "warrior-edge-ui"
+                | "battle-notify"
+                | "preset-switch"
                 | "emulator-swapper"
                 | "tcc"
                 | "priest-colors"
@@ -1347,6 +1364,15 @@ impl Launcher {
         }
         if id == toolbox_native::tcc::ID {
             self.tcc_window(toolbox_tcc::WindowId::Settings, cx);
+            return;
+        }
+        // Its settings belong to a character, so its own window needs a game.
+        if id == toolbox_native::preset_switch::ID {
+            let screens = self.controller.lock().unwrap().mod_screens();
+            if !crate::mod_overlays::open_presets(&screens) {
+                self.mod_settings_error = Some("Preset Switch has its own window. Turn the mod on, start TERA, then press Settings again.".into());
+                cx.notify();
+            }
             return;
         }
         #[cfg(feature = "shinra-preview")]
@@ -1601,13 +1627,14 @@ impl Launcher {
                 "nostrum-error" => ("true-everful-nostrum", ""),
                 _ => page.split_once(':').unwrap_or_default(),
             };
-            if matches!(id, "ngsp_100" | "true-everful-nostrum" | "translate-chat" | "fps-utils" | "tera-guide") {
+            if matches!(id, "ngsp_100" | "true-everful-nostrum" | "translate-chat" | "fps-utils" | "tera-guide" | "battle-notify") {
                 self.mod_settings(id, cx);
                 if let Some(editor) = self.mod_settings_tab.as_ref().and_then(|tab| tab.editor.clone()) {
                     editor.update(cx, |v, cx| match id {
                         "translate-chat" => v.preview_languages(state, cx),
                         "fps-utils" => v.preview_fps(state, cx),
                         "tera-guide" => v.preview_guide(state, cx),
+                        "battle-notify" => v.preview_notify(state, cx),
                         _ => v.preview_camera_input("5000", cx),
                     });
                 }
@@ -1702,6 +1729,10 @@ mod mod_index_tests {
             "ngsp_100",
             "translate-chat",
             "achievement-tracker",
+            "warrior-scythe-counter",
+            "warrior-edge-ui",
+            "battle-notify",
+            "preset-switch",
             "emulator-swapper",
             "tcc",
             "priest-colors",

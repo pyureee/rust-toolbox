@@ -1,0 +1,31 @@
+HOW TO CHANGE THE EDGE PICTURE
+
+1. Make or find a picture. It must be a real PNG (not a renamed JPG).
+   Square with a transparent background is best, for example 256 x 256.
+   Leave the middle see-through: the edge number is drawn under the picture.
+
+2. Save it in this folder as custom.png. Replace the old one if there is one.
+   Keep a copy of your picture somewhere else too.
+
+3. In Toolbox, open the Warrior Edge UI settings in My Mods and choose Your Own.
+   Or type this in the Toolbox chat channel in game:
+      edgeui laurel custom
+
+
+OTHER PICTURES THAT COME WITH THE MOD
+
+   edgeui laurel champ       (or diamond, gold, silver, bronze)
+   edgeui laurel none        no picture, only the ring and the number
+
+
+SIZE
+
+   edgeui scale 0.75         a bigger number makes it larger
+
+
+TWO EXTRA PICTURES, IF YOU WANT THEM
+
+   background.png            drawn behind everything
+   overlay.png               drawn over the number, but under the frame
+
+   Save them in this folder, then go to character select and back in.

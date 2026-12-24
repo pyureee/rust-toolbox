@@ -194,7 +194,7 @@ fn session_input_settings(
         )
         .unwrap();
     }
-    if id == "battle-notify" {
+    if id == "battle-notify" && !root.join("modules/battle-notify/config/common.json").exists() {
         let data = toolbox_native::test_env::docs_json("native-battle-reference.json")?;
         fs::create_dir_all(root.join("modules/battle-notify/config")).unwrap();
         for (name, value) in data["configs"].as_object().unwrap() {
@@ -5180,4 +5180,372 @@ fn a_missing_emulator_leaves_the_other_one_on() {
     assert!(dispatch.handle(raw, true, false).unwrap().is_some());
     assert_eq!(EmulatorGames::on(&game), [PING_REMOVER]);
     assert!(game.runtime_errors()[0].starts_with("[Emulator Swapper] Could not swap the emulator for this warrior"), "{:?}", game.runtime_errors());
+}
+
+#[test]
+fn scythes_are_counted_until_deadly_gamble_ends() {
+    let Some(mut game) = Achievements::new(&["warrior-scythe-counter"]) else { return };
+    let settings = game.bank.get("warrior-scythe-counter").unwrap();
+    assert_eq!(settings.data(), json!({"enabled":false,"print_as_combat_message":true,"print_to_chat":true}));
+    let gamble = |game: &mut Achievements, target: u32| {
+        packet(&mut game.s, "S_ABNORMALITY_BEGIN", 4, json!({"target":target,"source":1,"id":100801,"duration":10_000,"stacks":1}));
+    };
+    let hit = |game: &mut Achievements, who: u32, skill: u32| {
+        packet(&mut game.s, "S_ACTION_STAGE", 9, json!({"gameId":who,"templateId":10101,"skill":{"type":1,"npc":false,"huntingZoneId":0,"id":skill}}));
+    };
+    let wait = |game: &mut Achievements, ms: u64| {
+        game.time.fetch_add(ms, Ordering::AcqRel);
+        game.s.tick().unwrap();
+        game.shown()
+    };
+    gamble(&mut game, 1);
+    assert_eq!(wait(&mut game, 20_000), NO_MESSAGE, "Off until someone turns it on");
+    settings.change("enabled", json!(true), true).unwrap();
+    gamble(&mut game, 2);
+    assert_eq!(wait(&mut game, 20_000), NO_MESSAGE, "Someone else's");
+
+    gamble(&mut game, 1);
+    for (who, skill) in [(1, 300900), (1, 300930), (1, 380100), (1, 410131), (1, 410130), (2, 300900)] {
+        hit(&mut game, who, skill);
+    }
+    assert_eq!(wait(&mut game, 9_999), NO_MESSAGE);
+    assert_eq!(wait(&mut game, 1), ["screen: AERIAL: 1 / SCYTHE: 3", "chat: [Scythes] AERIAL: 1 / SCYTHE: 3"]);
+    // A new one in time starts again from nothing.
+    gamble(&mut game, 1);
+    hit(&mut game, 1, 380130);
+    assert_eq!(wait(&mut game, 5_000), NO_MESSAGE);
+    gamble(&mut game, 1);
+    settings.change("print_to_chat", json!(false), true).unwrap();
+    assert_eq!(wait(&mut game, 5_000), NO_MESSAGE);
+    assert_eq!(wait(&mut game, 5_000), ["screen: AERIAL: 0 / SCYTHE: 0"]);
+    assert_eq!(said(&mut game, "scythe"), ["[Scythes] disabled"].map(String::from));
+}
+
+#[test]
+fn a_warriors_edge_is_shown_in_its_window() {
+    let Some(mut game) = Achievements::new(&["warrior-edge-ui"]) else { return };
+    let screen = game.bank.edge_screens.all().remove(0);
+    assert!(!screen.now().open, "There is no app to show a window");
+    assert_eq!(said(&mut game, "edgeui"), ["[warrior-edge-ui] needs the Toolbox window"]);
+    game.bank.on_window_request(Arc::new(|| {}));
+    game.s.connection().dispatch.emitted_packets.clear();
+    packet(&mut game.s, "S_RETURN_TO_LOBBY", 1, json!({}));
+    game.login("Me");
+    assert!(screen.now().open);
+    packet(&mut game.s, "S_PLAYER_STAT_UPDATE", 14, json!({"edge":7}));
+    assert_eq!(screen.now().edge, 7);
+    assert_eq!(said(&mut game, "edgeui laurel champ"), ["[warrior-edge-ui] laurel set to champ"]);
+    assert_eq!(said(&mut game, "edgeui laurel wood"), NO_MESSAGE);
+    assert_eq!(said(&mut game, "edgeui scale 1.5"), ["[warrior-edge-ui] scale set to 1.5"]);
+    assert_eq!((screen.laurel().as_str(), screen.scale()), ("champ", 1.5));
+    packet(&mut game.s, "S_RETURN_TO_LOBBY", 1, json!({}));
+    assert!(!screen.now().open);
+}
+
+/// Preset Switch in a game that has told it everything.
+struct Presets {
+    game: Achievements,
+}
+const PRESETS: &str = "preset-switch";
+impl Presets {
+    fn new() -> Option<Self> {
+        let mut presets = Self { game: Achievements::new(&[PRESETS])? };
+        presets.server("S_CREST_INFO", 2, json!({"points":9,"pointsActive":5,"crests":[
+            {"id":1,"enable":true},{"id":2,"enable":true},{"id":3,"enable":false},{"id":4,"enable":false}]}));
+        presets.server("S_LOAD_EP_INFO", 2, json!({"level":1,"activePreset":0}));
+        presets.options(11);
+        presets.gear(&[(1, 501), (6, 502)], &[(1, 601)]);
+        presets.numbers("S_CHANGE_CARD_PRESET", &[0], true);
+        presets.servant(700, 71, true);
+        Some(presets)
+    }
+    fn server(&mut self, name: &str, version: u32, value: Value) {
+        packet(&mut self.game.s, name, version, value);
+    }
+    fn options(&mut self, on: u32) {
+        let option = |id: u32| json!({"group":10,"id":id,"active":id == on});
+        self.server("S_RP_SKILL_POLISHING_LIST", 1, json!({"optionEffects":[option(11), option(12)],"levelEffects":[]}));
+    }
+    fn gear(&mut self, worn: &[(u32, u32)], bag: &[(u32, u32)]) {
+        for (container, items) in [(14, worn), (0, bag)] {
+            let items: Vec<_> = items.iter().map(|(slot, dbid)| json!({"id":dbid + 88000,"dbid":dbid,"ownerId":77,"slot":slot,"amount":1,
+                "passivitySet":1,"crystals":[dbid + 9000, 0]})).collect();
+            self.server("S_ITEMLIST", 4, json!({"gameId":1,"container":container,"pocket":0,"numPockets":1,"size":40,"first":true,"more":false,"lastInBatch":true,"items":items}));
+        }
+    }
+    fn servant(&mut self, game: u32, dbid: u32, here: bool) {
+        if here {
+            self.server("S_REQUEST_SPAWN_SERVANT", 4, json!({"gameId":game,"dbid":dbid,"ownerId":1,"id":dbid + 1000,"type":0,"name":format!("Pet{dbid}")}));
+        } else {
+            self.server("S_REQUEST_DESPAWN_SERVANT", 1, json!({"gameId":game,"despawnType":0}));
+        }
+    }
+    fn start(&mut self, name: &str) -> usize {
+        if self.game.s.connection().dispatch.has_packet_padding(name) { 12 } else { 4 }
+    }
+    /// A packet that holds only numbers.
+    fn numbers(&mut self, name: &str, numbers: &[u32], incoming: bool) {
+        let mut raw = vec![0; self.start(name)];
+        raw.extend(numbers.iter().flat_map(|number| number.to_le_bytes()));
+        let d = &mut self.game.s.connection().dispatch;
+        let length = raw.len() as u16;
+        raw[..2].copy_from_slice(&length.to_le_bytes());
+        raw[2..4].copy_from_slice(&d.opcode_for_name(name).unwrap().to_le_bytes());
+        d.handle(raw, incoming, false).unwrap();
+        self.game.s.tick().unwrap();
+    }
+    /// What went to the server and what the player saw since the last time, as text.
+    fn seen(&mut self) -> Vec<String> {
+        let names = ["C_LOAD_EP_PAGE", "C_RQ_SKILL_POLISHING_CHANGE_OPTION", "C_RQ_SKILL_POLISHING_LIST", "C_CHANGE_CARD_PRESET",
+            "C_REQUEST_SPAWN_SERVANT", "C_CHANGE_EQUIP_PRESET", "C_CREST_APPLY", "C_CREST_APPLY_LIST", "S_PRIVATE_CHAT"];
+        let starts = names.map(|name| (name, self.start(name)));
+        let d = &mut self.game.s.connection().dispatch;
+        std::mem::take(&mut d.emitted_packets).into_iter().filter_map(|sent| {
+            let name = d.name_for_opcode(sent.opcode).unwrap().to_owned();
+            let (_, start) = starts.iter().find(|(known, _)| *known == name)?;
+            let mut read = |version| toolbox_native::game_model::packet(&d.parse_packet(&name, Some(version), &sent.data).unwrap());
+            Some(match name.as_str() {
+                "S_PRIVATE_CHAT" => read(1)["message"].as_str().unwrap().to_owned(),
+                "C_CREST_APPLY" => format!("glyph {} {}", read(2)["id"], read(2)["enable"]),
+                "C_CREST_APPLY_LIST" => format!("glyphs {}", read(2)["glyphs"]),
+                _ => {
+                    let numbers = sent.data[*start..].chunks(4).map(|bytes| u32::from_le_bytes(bytes.try_into().unwrap()).to_string());
+                    let numbers = if name == "C_CHANGE_EQUIP_PRESET" { sent.data.len().to_string() } else { numbers.collect::<Vec<_>>().join(" ") };
+                    format!("{name} {numbers}")
+                }
+            })
+        }).collect()
+    }
+    fn wait(&mut self, ms: u64) -> Vec<String> {
+        self.game.time.fetch_add(ms, Ordering::AcqRel);
+        self.game.s.tick().unwrap();
+        self.seen()
+    }
+    fn say(&mut self, command: &str) -> Vec<String> {
+        assert!(self.game.s.execute(command).unwrap());
+        self.game.s.tick().unwrap();
+        self.seen()
+    }
+    /// The player switches a talent page and a skill option by hand once.
+    fn learn(&mut self) {
+        self.numbers("C_LOAD_EP_PAGE", &[5], false);
+        self.server("TTB_S_LOAD_EP_PAGE", 1, json!({"activePreset":0}));
+        self.numbers("C_RQ_SKILL_POLISHING_CHANGE_OPTION", &[10, 11], false);
+        self.numbers("S_RP_SKILL_POLISHING_CHANGE_OPTION", &[11], true);
+        self.numbers("C_RQ_SKILL_POLISHING_LIST", &[3], false);
+        self.game.shown();
+    }
+}
+
+#[test]
+fn a_preset_brings_everything_back_step_by_step() {
+    let Some(mut presets) = Presets::new() else { return };
+    presets.learn();
+    assert_eq!(presets.say("preset save tank"), [
+        "[Preset Switch] Preset \"tank\" saved: equipment 2, glyphs 2, talent page 1, advancement options 1."]);
+    // Now everything is different.
+    presets.server("S_CREST_INFO", 2, json!({"crests":[{"id":1,"enable":true},{"id":2,"enable":false},{"id":3,"enable":true},{"id":4,"enable":false}]}));
+    presets.server("TTB_S_LOAD_EP_PAGE", 1, json!({"activePreset":2}));
+    presets.options(12);
+    presets.gear(&[(1, 601), (6, 502)], &[(1, 501)]);
+    presets.numbers("S_CHANGE_CARD_PRESET", &[3], true);
+    presets.servant(700, 71, false);
+    presets.seen();
+
+    // The page after 0 is 5 more than the game's number for it, so the template holds.
+    assert_eq!(presets.say("preset TANK"), ["C_LOAD_EP_PAGE 5"]);
+    assert_eq!(presets.say("preset tank"), ["[Preset Switch] Please wait, a switch is already in progress."]);
+    presets.server("TTB_S_LOAD_EP_PAGE", 1, json!({"activePreset":0}));
+    assert_eq!(presets.seen(), NO_MESSAGE);
+    assert_eq!(presets.wait(400), ["glyphs [1,2]"]);
+    // The server refuses the list, so the glyphs go one by one, first the one to turn off.
+    presets.server("S_CREST_CHANGE_FAIL", 1, json!({}));
+    assert_eq!(presets.wait(400), ["glyph 3 false"]);
+    presets.server("S_CREST_APPLY", 2, json!({"id":3,"enable":false}));
+    assert_eq!(presets.wait(400), ["glyph 2 true"]);
+    presets.server("S_CREST_APPLY", 2, json!({"id":2,"enable":true}));
+    assert_eq!(presets.wait(400), NO_MESSAGE);
+    assert_eq!(presets.wait(400), ["C_RQ_SKILL_POLISHING_CHANGE_OPTION 10 11"]);
+    presets.numbers("S_RP_SKILL_POLISHING_CHANGE_OPTION", &[11], true);
+    assert_eq!(presets.wait(400), ["C_RQ_SKILL_POLISHING_LIST 3"]);
+    presets.options(11);
+    // Header, two items and two crystals.
+    let length = presets.start("C_CHANGE_EQUIP_PRESET") + 16 + 2 * 20 + 2 * 12;
+    assert_eq!(presets.seen(), [format!("C_CHANGE_EQUIP_PRESET {length}")]);
+    presets.gear(&[(1, 501), (6, 502)], &[(1, 601)]);
+    assert_eq!(presets.wait(400), ["C_CHANGE_CARD_PRESET 0"]);
+    presets.numbers("S_CHANGE_CARD_PRESET", &[0], true);
+    assert_eq!(presets.wait(400), ["C_REQUEST_SPAWN_SERVANT 1 0 1071 71 0"]);
+    presets.servant(701, 71, true);
+    let done = presets.wait(400);
+    assert_eq!(done, ["[Preset Switch] Preset \"tank\": talents: ok | glyphs: ok (window open: set one by one) | advancement: changed 1 | equipment: ok (1) | cards: ok | servant: ok (1)"]);
+    let again = presets.say("preset tank");
+    assert_eq!(again, NO_MESSAGE, "The step after a finished part waits for nothing");
+    assert_eq!(presets.wait(400), ["[Preset Switch] Preset \"tank\": talents: already | glyphs: already | advancement: already 1 | equipment: already | cards: already | servant: already"]);
+    presets.game.quiet();
+}
+
+#[test]
+fn a_preset_without_answers_says_what_went_wrong() {
+    let Some(mut presets) = Presets::new() else { return };
+    let saved = presets.say("preset save dd");
+    assert!(saved[1].contains("talent page 1") && saved[1].contains("11"), "{saved:?}");
+    presets.say("preset part dd talents off");
+    presets.say("preset part dd polish off");
+    presets.say("preset glyphs dd off");
+    presets.gear(&[(6, 502)], &[]);
+    presets.numbers("S_CHANGE_CARD_PRESET", &[3], true);
+    presets.seen();
+    // The weapon is gone, so there is nothing to wear. The card preset never comes.
+    assert_eq!(presets.say("preset dd").len(), 1);
+    let mut seen = Vec::new();
+    for _ in 0..10 {
+        seen.extend(presets.wait(1000));
+    }
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert!(seen[1].contains("not in bag") && seen[1].contains("cards: the server did not confirm preset 1"), "{seen:?}");
+    // Fighting, dead, or switched off.
+    presets.server("S_USER_STATUS", 3, json!({"gameId":1,"status":1}));
+    assert_eq!(presets.say("preset dd"), ["[Preset Switch] Cannot switch in combat."]);
+    presets.server("S_USER_STATUS", 3, json!({"gameId":1,"status":0}));
+    presets.say("preset off");
+    assert_eq!(presets.say("preset dd"), ["[Preset Switch] The mod is disabled (preset on)."]);
+    presets.say("preset on");
+    // Leaving in the middle of a switch ends it.
+    presets.say("preset dd");
+    presets.server("S_RETURN_TO_LOBBY", 1, json!({}));
+    presets.seen();
+    assert_eq!(presets.wait(20_000), NO_MESSAGE);
+    presets.game.login("Me");
+    assert_eq!(presets.say("preset gone").len(), 1);
+    presets.game.quiet();
+}
+
+#[test]
+fn presets_are_saved_to_a_file_and_read_again() {
+    let Some(mut presets) = Presets::new() else { return };
+    presets.say("preset save dd");
+    assert_eq!(presets.say("preset copy dd dd-boss").len(), 1);
+    let said = presets.say("preset backup");
+    let folder = presets.game._root.path().join("modules/preset-switch/backups");
+    let file = fs::read_dir(&folder).unwrap().next().unwrap().unwrap().file_name().into_string().unwrap();
+    assert!(said[0].contains(&file) && file.starts_with("presets-backup_"), "{said:?}");
+    presets.say("preset del dd");
+    let said = presets.say(&format!("preset import {file}"));
+    assert!(said[0].contains("dd-boss → dd-boss-2"), "{said:?}");
+    assert_eq!(presets.say("preset list"), ["[Preset Switch] Presets of Me: dd-boss, dd, dd-boss-2"]);
+    assert_eq!(presets.say("preset lang ru"), ["[Preset Switch] Язык интерфейса: Русский."]);
+    assert_eq!(presets.say("preset list"), ["[Preset Switch] Пресеты Me: dd-boss, dd, dd-boss-2"]);
+}
+
+#[test]
+fn the_active_presets_servant_comes_after_entering_the_game() {
+    let Some(mut presets) = Presets::new() else { return };
+    presets.say("preset save dd");
+    presets.say("preset dd");
+    for _ in 0..5 {
+        presets.wait(500);
+    }
+    presets.server("S_RETURN_TO_LOBBY", 1, json!({}));
+    presets.game.login("Me");
+    presets.seen();
+    presets.game.s.connection().dispatch.emitted_packets.clear();
+    presets.server("S_LOAD_TOPO", 3, json!({"zone":7031}));
+    presets.server("S_SPAWN_ME", 3, json!({"gameId":1,"alive":true}));
+    let mut seen = presets.seen();
+    seen.extend(presets.wait(2500));
+    assert_eq!(seen, ["C_REQUEST_SPAWN_SERVANT 1 0 1071 71 0"]);
+}
+
+#[test]
+fn the_windows_get_news_and_their_buttons_work() {
+    use toolbox_native::preset_switch::{Action, Level, Scope, Source};
+    let Some(mut presets) = Presets::new() else { return };
+    let screen = presets.game.bank.preset_screens.all().remove(0);
+    presets.game.bank.on_window_request(Arc::new(|| {}));
+    assert!(!screen.windows().bar);
+    presets.say("preset bar");
+    assert!(screen.windows().bar && screen.in_game());
+    let mut act = |action: Action| {
+        screen.send(action);
+        presets.game.s.tick().unwrap();
+        presets.wait(120);
+        let seen: Vec<_> = (0..20).flat_map(|_| presets.wait(500)).collect();
+        (screen.view(), seen)
+    };
+    act(Action::Save("bad name".into()));
+    assert_eq!(screen.view().report.as_ref().unwrap().level, Level::Error);
+    let (view, _) = act(Action::Save("tank".into()));
+    let tank = &view.presets[0];
+    assert_eq!((view.character.as_deref(), tank.name.as_str(), tank.icon.as_str(), tank.active), (Some("Me"), "tank", "shield", true));
+    assert_eq!(tank.equip.as_ref().unwrap().len(), 2);
+    assert_eq!((tank.missing.len(), &view.current.crests), (2, &Some(2)));
+    act(Action::Update("tank".into(), json!({"parts":{"talents":false,"polish":false},"icon":"axe","color":"#ff0000"})));
+    let (view, _) = act(Action::SetScope("tank".into(), Scope::Shared));
+    let tank = &view.presets[0];
+    assert_eq!((tank.scope, tank.icon.as_str(), tank.missing.len(), &tank.characters), (Scope::Shared, "axe", 0, &vec!["Me".to_owned()]));
+    act(Action::Copy("tank".into()));
+    assert_eq!(screen.windows().edit, (1, "tank-2".into()));
+    act(Action::Move("tank-2".into(), false));
+    act(Action::Rename("tank-2".into(), "boss".into()));
+    let (view, _) = act(Action::Set("gui.iconSize", json!(500)));
+    assert_eq!(view.presets.iter().map(|preset| preset.name.as_str()).collect::<Vec<_>>(), ["boss", "tank"]);
+    assert_eq!(screen.settings.data()["gui"]["iconSize"], 96);
+    let (view, said) = act(Action::Apply("boss".into(), Source::Bar));
+    assert!(view.report.as_ref().unwrap().text.starts_with("\"boss\": "), "{:?}", view.report);
+    // The manager is open but not on the screen, so the bar's button answers in the chat.
+    assert_eq!(said.len(), 1, "{said:?}");
+    act(Action::Delete("boss".into()));
+    act(Action::CloseBar);
+    assert!(!screen.windows().bar);
+}
+
+#[test]
+fn battle_notify_uses_changed_alerts_right_away_without_repeating_old_news() {
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path().join("modules/battle-notify/config");
+    fs::create_dir_all(&folder).unwrap();
+    let alert = |message: &str| json!([{"type":"Added","target":"Self","abnormalities":[100100],"message":message}]);
+    fs::write(folder.join("warrior.json"), "[]").unwrap();
+    fs::write(folder.join("common.json"), alert("first").to_string()).unwrap();
+    fs::write(folder.join("common_styling.json"), "\"{chat}{white}\"").unwrap();
+    let bank = toolbox_native::settings::Bank::new(temp.path());
+    let time = Arc::new(AtomicU64::new(10_000));
+    let Some(mut s) = session_input_settings(temp.path(), "battle-notify", time.clone(), None, Some(bank.clone())) else {
+        return;
+    };
+    packet(&mut s, "S_LOGIN", 14, json!({"gameId":"42","templateId":10101,"name":"Me","alive":true}));
+    let step = |s: &mut ModSession, time: &AtomicU64| -> Vec<String> {
+        time.fetch_add(600, Ordering::AcqRel);
+        s.tick().unwrap();
+        time.fetch_add(600, Ordering::AcqRel);
+        s.tick().unwrap();
+        assert!(s.runtime_errors().is_empty(), "{:?}", s.runtime_errors());
+        let d = &mut s.connection().dispatch;
+        std::mem::take(&mut d.emitted_packets)
+            .into_iter()
+            .filter(|packet| d.name_for_opcode(packet.opcode) == Some("S_CHAT"))
+            .map(|packet| packet.data.iter().filter(|byte| byte.is_ascii_graphic()).map(|byte| char::from(*byte)).collect())
+            .collect()
+    };
+    let gain = |s: &mut ModSession| packet(s, "S_ABNORMALITY_BEGIN", 4, json!({"target":"42","id":100100,"duration":"60000","stacks":1}));
+    step(&mut s, &time);
+    gain(&mut s);
+    let said = step(&mut s, &time);
+    assert!(said.len() == 1 && said[0].contains("first"), "{said:?}");
+
+    fs::write(folder.join("common.json"), alert("second").to_string()).unwrap();
+    bank.bump_mod_config("battle-notify");
+    assert_eq!(step(&mut s, &time), [""; 0], "The buff started before the change");
+    gain(&mut s);
+    let said = step(&mut s, &time);
+    assert!(said.len() == 1 && said[0].contains("second"), "{said:?}");
+
+    let mut off = alert("second");
+    off[0]["enabled"] = json!(false);
+    fs::write(folder.join("common.json"), off.to_string()).unwrap();
+    bank.bump_mod_config("battle-notify");
+    step(&mut s, &time);
+    gain(&mut s);
+    assert_eq!(step(&mut s, &time), [""; 0]);
 }

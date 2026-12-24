@@ -621,6 +621,54 @@
                         "reloadable":  true
                     },
                     {
+                        "id":  "warrior-scythe-counter",
+                        "enabled":  false,
+                        "implementation":  "native-fixture",
+                        "sourceHash":  "e5a92525988c22426cce9d65d5026fd633f87d33c73fe2f349ea8df42b69dd6a",
+                        "settingsHash":  "cd50d381f83500da237340f9a7ce5da03cd7400f7491cfe91da39b852920900d",
+                        "dependencies":  [
+                                             "tera-game-state"
+                                         ],
+                        "conflicts":  [
+
+                                      ],
+                        "reason":  "Exact executable source revision recognized; native fixture coverage, gameplay qualification pending",
+                        "commandPrefix":  "Scythes",
+                        "reloadable":  false
+                    },
+                    {
+                        "id":  "warrior-edge-ui",
+                        "enabled":  false,
+                        "implementation":  "native-fixture",
+                        "sourceHash":  "dfad987a91802242fc7ec3dfa6f9fb1cc2d11342944a1b6d95bb84471e0f7236",
+                        "settingsHash":  "6c889b0a0acc8db89898fb52af592928f2f0ade2a20d72d81af2ee4e64ffcd43",
+                        "dependencies":  [
+                                             "tera-game-state"
+                                         ],
+                        "conflicts":  [
+
+                                      ],
+                        "reason":  "Exact executable source revision recognized; native fixture coverage, gameplay qualification pending",
+                        "commandPrefix":  "warrior-edge-ui",
+                        "reloadable":  false
+                    },
+                    {
+                        "id":  "preset-switch",
+                        "enabled":  false,
+                        "implementation":  "native-fixture",
+                        "sourceHash":  "32b93e77087a4da1a17e691288eca6ac346ab8fa2766f1ba196b6ddda47799e0",
+                        "settingsHash":  "88d483a25e478131ec6a15dff292a48ede836fa2b7708607150c389e58f16683",
+                        "dependencies":  [
+                                             "tera-game-state"
+                                         ],
+                        "conflicts":  [
+
+                                      ],
+                        "reason":  "Exact executable source revision recognized; native fixture coverage, gameplay qualification pending",
+                        "commandPrefix":  "Preset Switch",
+                        "reloadable":  true
+                    },
+                    {
                         "id":  "emulator-swapper",
                         "enabled":  false,
                         "implementation":  "native-fixture",
