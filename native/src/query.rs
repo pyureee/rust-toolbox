@@ -9,25 +9,7 @@ use std::{
 };
 pub type Wire = Arc<dyn Fn(u64, &str, Value) -> Result<()> + Send + Sync>;
 pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
-#[derive(Clone)]
-pub struct Request {
-    pub query: String,
-    pub arguments: Value,
-    pub find_all: bool,
-    pub children: bool,
-    pub attribute_filter: Value,
-}
-impl Request {
-    pub fn new(query: &str) -> Self {
-        Self {
-            query: query.into(),
-            arguments: Value::Null,
-            find_all: false,
-            children: true,
-            attribute_filter: Value::Null,
-        }
-    }
-}
+pub use toolbox_plugin::query::Request;
 pub(crate) type RawParser =
     Box<dyn FnOnce(&RawValue) -> std::result::Result<Reply, String> + Send>;
 struct Pending {

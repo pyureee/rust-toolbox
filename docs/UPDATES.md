@@ -37,7 +37,7 @@ only retrieves release information.
   `module-catalog.json`)
 - Any `config.json` or `settings.json`
 - `.lock` files
-- `logs\` and `update\`
+- `logs\`, `update\` and `plugins\`
 
 ## One-Time Maintainer Setup
 
@@ -57,11 +57,71 @@ only retrieves release information.
 1. Raise `version` in `[workspace.package]` of `Cargo.toml`.
 2. Run:
    ```powershell
-   .\scripts\make-update-package.ps1 -KeyFile <private-key-path> -ReleaseInputs <inputs-folder> -OutputDirectory dist\update-<version>
+   .\scripts\make-update-package.ps1 -KeyFile <private-key-path> -OutputDirectory dist\update-<version>
    ```
 3. Attach `rust-toolbox-update.zip`, `rust-toolbox-update.json`, and
-   `rust-toolbox-update.json.sig` (plus the installer and portable zip) to a
-   GitHub release tagged `v<version>`.
+   `rust-toolbox-update.json.sig` (plus the installer, the portable zip and the
+   mod packs) to a GitHub release tagged `v<version>`.
+
+## Mods and Their Files
+
+Core mods (`CORE` in `native/src/profile.rs`: Command, Tera Game State, Library,
+External Interface, Bugfix and Shinra Meter) are part of every install and always
+on. A new install also comes with Ping and Ping Remover, switched on (`STARTERS`
+in `native/src/mod_store.rs`). **Get Mods** adds the others, together with the
+mods they need, and switches them on. If a mod can't be on together with one that
+already is, it stays off and the Log page says why.
+
+The big files of a few mods are mod packs, `mod-<id>.zip`, downloaded from the
+release with the same version as the app. Their sizes and SHA-256 hashes are
+built into the app (`release/mod-packs.json`), so anything else is refused.
+
+- Updates never add or remove a mod. Someone who had every mod keeps them all.
+- Files from before mod packs are used as they are when they match.
+- When an update changes the files of a pack, the app gets the new ones for
+  mods that are on. For the others, turning the mod on downloads them first.
+- Removing a mod keeps its settings in `desktop-history\`. Its big files are
+  deleted at once, unless another mod uses them. Getting it again, or undoing
+  the removal, downloads them again.
+- A pack placed in `mod-packs\` in the install folder is used instead of a
+  download, for trying a build that isn't on GitHub.
+
+## Downloaded Mods
+
+Mods in `mods\` aren't in the app. Each one is a small DLL that the app loads
+into itself, so it gets game messages directly and its settings, switch and chat
+commands work like those of any other mod. They may use what core and starter
+mods offer, but no other mod.
+
+What the app itself shows of such a mod (its settings page, its window over the
+game) comes from the same folder: the parts outside of the crate's `mod` feature
+are built into the app, the rest only into the DLL.
+
+Not moved yet are mods that use another optional mod (Tera Guide with its core,
+Ninja Skill Effects and Priest Colors, Emulator Swapper) or parts inside the app
+(NGSP, Macro Maker, Packet Logger, Camera Control, TCC).
+
+They have their own releases, separate from the app:
+
+- All of them are attached to one GitHub pre-release with the tag `mods`:
+  `<mod>-<version>.dll` files and `mods.json`, the list of the newest versions
+  and their SHA-256 hashes, signed with the update key.
+- The app reads that list when it opens, unless automatic updates are off, and
+  with **Check for Mod Updates** in My Mods. This never looks at app releases,
+  and an app update check never looks at this list. One can fail without the other.
+- A mod update is only installed when somebody presses it. It needs no restart
+  of the app: the next Start uses it.
+- Mods that are on and have no file are fetched together when the app opens, for
+  example after an app update. Start waits for them; pressing it again doesn't.
+  Without its file only that mod is off.
+- Files are in `plugins\`, which app updates don't touch. The signature and the
+  hash are checked again every time a mod is loaded.
+- `mods.json` and the DLLs in `mod-packs\` of the install folder are used as
+  well, to try mods before they are published.
+
+To add one, copy `mods\afker`, and add it to `IDS` in `native/src/plugins.rs`, to
+`native/tests/support/built_in.rs` and to the dev-dependencies in
+`native/Cargo.toml`. To publish, see [Releasing](RELEASING.md).
 
 ## Code Map
 
@@ -71,4 +131,10 @@ only retrieves release information.
 | `native/src/updates/manifest.rs` | Package format, Ed25519 signing/verification, keygen |
 | `native/src/updates/stage.rs` | Download, verify, stage |
 | `native/src/updates/install.rs` | Apply, confirm, rollback, launcher lock |
+| `native/src/updates/packs.rs` | Mod packs: make, check, download, put in place |
+| `native/src/mod_store.rs` | What Get Mods offers, adding mods, freeing space |
+| `native/src/updates/plugins.rs` | The signed mod list, mod downloads and updates |
+| `native/src/plugins.rs` | Loading downloaded mods |
+| `native/src/plugins/host.rs` | What the app offers them |
+| `crates/toolbox-plugin` | What a downloaded mod is written with (the kit) |
 | `crates/toolbox-native-gui/src/launcher_main.rs` | `Rust Toolbox.exe` launcher |

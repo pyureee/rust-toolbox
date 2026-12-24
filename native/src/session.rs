@@ -18,7 +18,8 @@ pub struct ClientServices {
     pub logger: Option<Arc<crate::logger::registry::Registry>>,
     pub game_pid: u32,
     pub input: Option<Arc<dyn crate::input::Factory>>,
-    pub translation: Option<Arc<dyn crate::translate::backend::BackendFactory>>,
+    /// Stands in for the internet in tests.
+    pub web: Option<Arc<dyn toolbox_plugin::web::Web>>,
     pub external: Option<crate::external::Connection>,
     pub client_id: u64,
     pub server_id: serde_json::Value,
@@ -289,13 +290,26 @@ impl ModSession {
                     "camera-control" | "command" | "tera-game-state" | "library"
                 )
         }) {
-            manager.load(&module.id, base.dispatch_mut())?;
+            match manager.load(&module.id, base.dispatch_mut()) {
+                // A mod without its downloaded files must not keep the others from working.
+                Err(error) if crate::plugins::is_plugin(&module.id) || module.id == "shinra-meter-asura" => {
+                    let message = format!("[mods] {} is off for now: {error:#}", crate::ports::label(&module.id));
+                    chat.log(&message);
+                    runtime.record_error(message);
+                }
+                result => {
+                    result?;
+                }
+            }
         }
         // Dynamic Day is available as a live cosmetic setting. A legacy
         // profile's disabled flag must not require restarting the launcher.
         if profile.modules.iter().any(|module| module.id == "dynamic-day" && !module.enabled) {
             if let Err(error) = manager.load("dynamic-day", base.dispatch_mut()) {
-                runtime.record_error(format!("[Dynamic Day] {error:#}"));
+                // Only someone who uses the effect wants to hear that its file is missing.
+                if bank.get("dynamic-day").is_ok_and(|settings| settings.data_shared()["enabled"] == true) {
+                    runtime.record_error(format!("[Dynamic Day] {error:#}"));
+                }
             }
         }
         bank.track_session(&manager);

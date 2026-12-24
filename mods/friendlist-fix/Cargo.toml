@@ -1,0 +1,13 @@
+[package]
+name = "toolbox-mod-friendlist-fix"
+# Raise this to give people an update of this mod.
+version = "1.0.0"
+edition.workspace = true
+publish = false
+license.workspace = true
+description = "Fixes the crash and freeze of the friend list."
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+toolbox-plugin.workspace = true

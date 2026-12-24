@@ -53,92 +53,35 @@ $null = New-Item -ItemType Directory -Path (Join-Path $out 'modules') -Force
 Copy-Item -LiteralPath $launcherExe -Destination (Join-Path $out 'Rust Toolbox.exe') -Force
 Copy-Item -LiteralPath $appExe -Destination (Join-Path $out 'bin\electron.exe') -Force
 
-# 2. Clean defaults, protocol data, and default mod files from release/
+# 2. Clean defaults and protocol data from release/
 Copy-Item -Path (Join-Path $root 'release\defaults\*') -Destination $out -Recurse -Force
 Copy-Item -Path (Join-Path $root 'release\data\*') -Destination (Join-Path $out 'data') -Recurse -Force
-Copy-Item -Path (Join-Path $root 'release\modules\*') -Destination (Join-Path $out 'modules') -Recurse -Force
 
-# Ensure empty directories exist for fileless modules declared in profile.json
+# 3. The mod packs that this app will ask for
+$tool = Join-Path $root 'target\release\toolbox-native.exe'
+$packs = Join-Path $inputs 'mod-packs'
+& $tool mod-packs --check $packs | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'The mod packs do not match release\mod-packs.json. Run scripts\make-mod-packs.ps1.' }
+
+# 4. The mods a new install starts with (STARTERS in native\src\mod_store.rs). People pick
+# the rest in Get Mods: small ones are built into the app, big files come from the packs.
 $profile = Get-Content -Raw -LiteralPath (Join-Path $out 'profile.json') | ConvertFrom-Json
 if ($profile.checkIntegrity -ne $true) {
     throw 'profile.json must set checkIntegrity=true for patch 100 padded client packets.'
 }
-foreach ($m in $profile.modules) {
-    $modDir = Join-Path (Join-Path $out 'modules') $m.id
-    if (!(Test-Path -LiteralPath $modDir)) {
-        $null = New-Item -ItemType Directory -Path $modDir -Force
-    }
-}
+$local = Join-Path $out 'mod-packs'
+$null = New-Item -ItemType Directory -Path $local
+Copy-Item -Path (Join-Path $packs '*.zip') -Destination $local
+& $tool starter-profile $out | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Adding the starter mods failed.' }
+Remove-Item -LiteralPath $local -Recurse -Force
+Remove-Item -LiteralPath (Join-Path $out 'update') -Recurse -Force -ErrorAction SilentlyContinue
 
-# 3. Verified external DLL
+# Verified external DLL
 $dllOut = Join-Path $out ($gameClient.interfaceDll.Replace('/', '\'))
 $null = New-Item -ItemType Directory -Path (Split-Path -Parent $dllOut) -Force
 Copy-Item -LiteralPath $dllInput -Destination $dllOut -Force
 
-# 4. Explicit allowlist of optional external runtime assets (never user configs, logs, history, or .gpk files)
-$optionalDirs = @(
-    'modules\ping-remover-legacy\skills',
-    'modules\shinra-meter-asura\resources\data',
-    'modules\shinra-meter-asura\resources\icons',
-    'modules\shinra-meter-asura\resources\img',
-    'modules\shinra-meter-asura\resources\sound'
-)
-foreach ($relDir in $optionalDirs) {
-    $srcDir = Join-Path $inputs $relDir
-    if (Test-Path -LiteralPath $srcDir -PathType Container) {
-        $dstDir = Join-Path $out $relDir
-        $null = New-Item -ItemType Directory -Path $dstDir -Force
-        Copy-Item -Path (Join-Path $srcDir '*') -Destination $dstDir -Recurse -Force
-    }
-}
-$optionalFiles = @(
-    'modules\ping-remover-legacy\skills.json',
-    'modules\shinra-meter-asura\resources\artwork-manifest.json'
-)
-foreach ($relFile in $optionalFiles) {
-    $srcFile = Join-Path $inputs $relFile
-    if (Test-Path -LiteralPath $srcFile -PathType Leaf) {
-        $dstFile = Join-Path $out $relFile
-        $null = New-Item -ItemType Directory -Path (Split-Path -Parent $dstFile) -Force
-        Copy-Item -LiteralPath $srcFile -Destination $dstFile -Force
-    }
-}
-
-# Ninja Skill Effects base runtime data (never copy user config.json, launch.log, or generated selected.gpk)
-$ninjaBaseFiles = @(
-    'modules\ninja-skill-effects\data\routes.json',
-    'modules\ninja-skill-effects\data\palette.json',
-    'modules\ninja-skill-effects\data\extra.bin',
-    'modules\ninja-skill-effects\data\NinjaSkillColors.gpk',
-    'modules\ninja-skill-effects\data\S1UI_CardComposeWindow.gpk'
-)
-$ninjaAnchorSha256 = '812ce57e62351d84159bab36c44376bc3b78714f37f0dff8d03dfe2df5f21839'
-$ninjaPresent = @($ninjaBaseFiles | Where-Object { Test-Path -LiteralPath (Join-Path $inputs $_) -PathType Leaf })
-if ($ninjaPresent.Count -gt 0) {
-    if ($ninjaPresent.Count -ne $ninjaBaseFiles.Count) {
-        $missing = @($ninjaBaseFiles | Where-Object { $_ -notin $ninjaPresent })
-        throw "Incomplete Ninja Skill Effects data in ${inputs}: missing $($missing -join ', ')"
-    }
-    $routesSpec = Get-Content -Raw -LiteralPath (Join-Path $inputs 'modules\ninja-skill-effects\data\routes.json') | ConvertFrom-Json
-    $pkgHash = (Get-FileHash -LiteralPath (Join-Path $inputs 'modules\ninja-skill-effects\data\NinjaSkillColors.gpk') -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($pkgHash -ne $routesSpec.package.sha256.ToLowerInvariant()) {
-        throw "SHA-256 mismatch for NinjaSkillColors.gpk: got $pkgHash, expected $($routesSpec.package.sha256)"
-    }
-    $anchorHash = (Get-FileHash -LiteralPath (Join-Path $inputs 'modules\ninja-skill-effects\data\S1UI_CardComposeWindow.gpk') -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($anchorHash -ne $ninjaAnchorSha256) {
-        throw "SHA-256 mismatch for S1UI_CardComposeWindow.gpk: got $anchorHash, expected $ninjaAnchorSha256"
-    }
-    foreach ($relFile in $ninjaBaseFiles) {
-        $srcFile = Join-Path $inputs $relFile
-        $dstFile = Join-Path $out $relFile
-        $null = New-Item -ItemType Directory -Path (Split-Path -Parent $dstFile) -Force
-        Copy-Item -LiteralPath $srcFile -Destination $dstFile -Force
-    }
-}
-
-# Priest Colors packages (never the user's config.json)
-. (Join-Path $PSScriptRoot 'priest-colors-data.ps1')
-Copy-PriestColorsData -From $inputs -To $out
 
 # 5. Layout check via Rust Toolbox.exe --check-layout
 $layout = Start-Process -FilePath (Join-Path $out 'Rust Toolbox.exe') -ArgumentList '--check-layout' -WindowStyle Hidden -PassThru -Wait
@@ -152,24 +95,9 @@ if ($inspect.ready_to_start -ne $true -or $inspect.native_game_bridge -ne $true 
     throw "Profile inspection failed: $inspectRaw"
 }
 
-# 7. Reject disallowed extensions inside the assembled folder (only the verified GPKs of Ninja Skill Effects and Priest Colors are allowlisted)
-$allowedGpks = @(
-    'modules/ninja-skill-effects/data/ninjaskillcolors.gpk',
-    'modules/ninja-skill-effects/data/s1ui_cardcomposewindow.gpk',
-    'modules/priest-colors/data/celestial-gold.gpk',
-    'modules/priest-colors/data/sakura.gpk',
-    'modules/priest-colors/data/s1ui_cardcomposewindow.gpk'
-)
+# 7. Reject disallowed extensions inside the assembled folder (GPKs only come in mod packs)
 $badExts = @('.pdb', '.js', '.cjs', '.mjs', '.node', '.ahk', '.key', '.gpk')
-$badFiles = @(Get-ChildItem -LiteralPath $out -Recurse -File | Where-Object {
-    $ext = $_.Extension.ToLowerInvariant()
-    if ($ext -notin $badExts) { return $false }
-    if ($ext -eq '.gpk') {
-        $rel = $_.FullName.Substring($out.TrimEnd('\').Length + 1).Replace('\', '/').ToLowerInvariant()
-        return $rel -notin $allowedGpks
-    }
-    $true
-})
+$badFiles = @(Get-ChildItem -LiteralPath $out -Recurse -File | Where-Object { $_.Extension.ToLowerInvariant() -in $badExts })
 if ($badFiles.Count) {
     throw "Disallowed files in assembled release: $($badFiles.FullName -join ', ')"
 }

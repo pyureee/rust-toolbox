@@ -1142,7 +1142,7 @@ fn reload_and_unload_load_while_logged_in_hydrates_tables_and_preserves_state() 
             logger: None,
             game_pid: 0,
             input: Some(Arc::new(NoInput)),
-            translation: None,
+            web: None,
             external: None,
             client_id: 1,
             server_id: json!(1),

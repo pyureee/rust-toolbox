@@ -3,21 +3,18 @@ Makes the three files a GitHub release attaches so installed copies update
 themselves: rust-toolbox-update.zip, rust-toolbox-update.json and
 rust-toolbox-update.json.sig. See docs/UPDATES.md.
 
-  scripts\make-update-package.ps1 -KeyFile <private signing key> -OutputDirectory <new folder> [-ReleaseInputs <inputs folder>]
+  scripts\make-update-package.ps1 -KeyFile <private signing key> -OutputDirectory <new folder>
 
 The version comes from [workspace.package] in Cargo.toml, which is also what
 the built programs report; tag the GitHub release v<that version>.
 The package holds the launcher ("Rust Toolbox.exe") and the app
-(bin\electron.exe). -ReleaseInputs copies and verifies the 5 base
-modules\ninja-skill-effects\data\* files (never config.json or selected.gpk)
-and the 3 modules\priest-colors\data\* files.
+(bin\electron.exe). The big files of mods are not in it: see make-mod-packs.ps1.
 -ExtraFrom adds every file in a folder laid out like the install folder (for
 example data\data.json); settings files are refused.
 #>
 param(
     [Parameter(Mandatory = $true)][string]$KeyFile,
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
-    [string]$ReleaseInputs,
     [string]$ExtraFrom,
     [switch]$SkipBuild,
     [switch]$Offline
@@ -47,42 +44,6 @@ try {
     $null = New-Item -ItemType Directory -Path (Join-Path $stage 'bin')
     if ($ExtraFrom) {
         Copy-Item -Path (Join-Path (Resolve-Path -LiteralPath $ExtraFrom) '*') -Destination $stage -Recurse
-    }
-    if ($ReleaseInputs) {
-        $inputs = (Resolve-Path -LiteralPath $ReleaseInputs).ProviderPath
-        $ninjaBaseFiles = @(
-            'modules\ninja-skill-effects\data\routes.json',
-            'modules\ninja-skill-effects\data\palette.json',
-            'modules\ninja-skill-effects\data\extra.bin',
-            'modules\ninja-skill-effects\data\NinjaSkillColors.gpk',
-            'modules\ninja-skill-effects\data\S1UI_CardComposeWindow.gpk'
-        )
-        $ninjaAnchorSha256 = '812ce57e62351d84159bab36c44376bc3b78714f37f0dff8d03dfe2df5f21839'
-        foreach ($relFile in $ninjaBaseFiles) {
-            $srcFile = Join-Path $inputs $relFile
-            if (!(Test-Path -LiteralPath $srcFile -PathType Leaf)) {
-                throw "Missing required Ninja Skill Effects file in ${inputs}: $relFile"
-            }
-        }
-        $routesSpec = Get-Content -Raw -LiteralPath (Join-Path $inputs 'modules\ninja-skill-effects\data\routes.json') | ConvertFrom-Json
-        $pkgHash = (Get-FileHash -LiteralPath (Join-Path $inputs 'modules\ninja-skill-effects\data\NinjaSkillColors.gpk') -Algorithm SHA256).Hash.ToLowerInvariant()
-        if ($pkgHash -ne $routesSpec.package.sha256.ToLowerInvariant()) {
-            throw "SHA-256 mismatch for NinjaSkillColors.gpk: got $pkgHash, expected $($routesSpec.package.sha256)"
-        }
-        $anchorHash = (Get-FileHash -LiteralPath (Join-Path $inputs 'modules\ninja-skill-effects\data\S1UI_CardComposeWindow.gpk') -Algorithm SHA256).Hash.ToLowerInvariant()
-        if ($anchorHash -ne $ninjaAnchorSha256) {
-            throw "SHA-256 mismatch for S1UI_CardComposeWindow.gpk: got $anchorHash, expected $ninjaAnchorSha256"
-        }
-        foreach ($relFile in $ninjaBaseFiles) {
-            $srcFile = Join-Path $inputs $relFile
-            $dstFile = Join-Path $stage $relFile
-            $null = New-Item -ItemType Directory -Path (Split-Path -Parent $dstFile) -Force
-            Copy-Item -LiteralPath $srcFile -Destination $dstFile -Force
-        }
-    }
-    if ($ReleaseInputs) {
-        . (Join-Path $PSScriptRoot 'priest-colors-data.ps1')
-        Copy-PriestColorsData -From $inputs -To $stage
     }
     Copy-Item -LiteralPath $launcher -Destination (Join-Path $stage 'Rust Toolbox.exe') -Force
     Copy-Item -LiteralPath $app -Destination (Join-Path $stage 'bin\electron.exe') -Force

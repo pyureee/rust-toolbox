@@ -386,7 +386,7 @@ impl Engine {
                                         .and_then(|pid| u32::try_from(pid).ok())
                                         .unwrap_or(0),
                                     input: None,
-                                    translation: None,
+                                    web: None,
                                     external: external.as_ref().map(|hub| {
                                         crate::external::Connection {
                                             hub: hub.clone(),

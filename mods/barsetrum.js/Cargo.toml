@@ -1,0 +1,13 @@
+[package]
+name = "toolbox-mod-barsetrum-js"
+# Raise this to give people an update of this mod.
+version = "1.0.0"
+edition.workspace = true
+publish = false
+license.workspace = true
+description = "Uses an item from your premium bar for you, on Ninja and Berserker."
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+toolbox-plugin.workspace = true

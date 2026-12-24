@@ -42,6 +42,14 @@ pub struct ViewState {
     pub settings: Value,
     #[serde(serialize_with = "serialize_arc")]
     pub modules: Arc<[Module]>,
+    /// The mods that can still be added.
+    #[serde(serialize_with = "serialize_arc")]
+    pub offers: Arc<[crate::mod_store::Offer]>,
+    /// Added mods that still need their files, with the size of the download.
+    #[serde(serialize_with = "serialize_arc")]
+    pub incomplete: Arc<std::collections::BTreeMap<String, u64>>,
+    /// Downloaded mods with a newer version. Has nothing to do with updates of the app.
+    pub mod_updates: Arc<std::collections::BTreeMap<String, crate::mod_store::ModUpdate>>,
     pub startup_blocker: Option<String>,
 }
 #[derive(Clone, PartialEq, Eq, Serialize)]
@@ -137,6 +145,27 @@ pub struct ModScreens {
     pub edges: Vec<Arc<crate::edge_ui::Screen>>,
     pub presets: Vec<Arc<crate::preset_switch::Screen>>,
 }
+impl ModScreens {
+    /// The same screens as the last time, for every mod that is still running.
+    pub fn of(bank: &crate::settings::Bank, root: &Path) -> Self {
+        use crate::{edge_ui, preset_switch};
+        let running = |id| {
+            let settings = bank.get(id).ok();
+            bank.desks.of(id).into_iter().filter_map(move |desk| Some((desk, settings.clone()?)))
+        };
+        Self {
+            edges: running(edge_ui::ID)
+                .map(|(desk, settings)| desk.page(|| edge_ui::Screen::new(desk.clone(), settings, root)))
+                .collect(),
+            presets: running(preset_switch::ID)
+                .map(|(desk, settings)| desk.page(|| preset_switch::Screen::new(desk.clone(), settings)))
+                .collect(),
+        }
+    }
+}
+fn day_on() -> serde_json::Map<String, Value> {
+    [("enabled".to_owned(), Value::Bool(true))].into_iter().collect()
+}
 pub struct Controller {
     root: PathBuf,
     profile: Profile,
@@ -146,6 +175,9 @@ pub struct Controller {
     details: Arc<std::collections::BTreeMap<String, crate::desktop::ModDetails>>,
     // Rebuilt only on profile replacement; active UI polls share immutable metadata.
     view_modules: Arc<[Module]>,
+    offers: Arc<[crate::mod_store::Offer]>,
+    incomplete: Arc<std::collections::BTreeMap<String, u64>>,
+    mod_updates: Arc<std::collections::BTreeMap<String, crate::mod_store::ModUpdate>>,
     logs: Mutex<Logs>,
     log_version: AtomicU64,
     preferences: Preferences,
@@ -242,7 +274,8 @@ impl Controller {
         self.root.join("modules/shinra-meter-asura/resources")
     }
     pub fn open(root: &Path) -> Result<Self> {
-        let profile = Profile::load(root)?;
+        let mut profile = Profile::load(root)?;
+        let core = crate::desktop::lock(root).and_then(|_lock| crate::mod_store::keep_core(root, &mut profile));
         let editor = Some(CameraStore::load(&root.join(&profile.camera_settings))?);
         let details = crate::desktop::catalog(root, &profile.modules)?;
         let preferences = std::fs::read(root.join("desktop-ui.json"))
@@ -256,6 +289,9 @@ impl Controller {
         let controller = Self {
             root: root.to_owned(),
             view_modules: Arc::from(profile.modules.as_slice()),
+            offers: crate::mod_store::offers(root, &profile).into(),
+            incomplete: Arc::new(crate::mod_store::incomplete(root, &profile)),
+            mod_updates: Arc::new(crate::mod_store::updates(root, &profile)),
             profile,
             engine: None,
             tcc: Default::default(),
@@ -277,6 +313,9 @@ impl Controller {
             "INFO",
             format!("[launcher] Profile loaded from {}", root.display()),
         );
+        if let Err(error) = core {
+            controller.note("ERR", format!("[mods] Couldn't turn on every core mod: {error:#}"));
+        }
         Ok(controller)
     }
     pub fn fast_connect_settings(&self) -> (crate::transport::FastConnectConfig, Option<String>) {
@@ -327,6 +366,13 @@ impl Controller {
     fn replace_profile(&mut self, profile: Profile) {
         self.view_modules = Arc::from(profile.modules.as_slice());
         self.profile = profile;
+        self.look_at_files();
+    }
+    /// Which mods can be added and which lack files, for the window.
+    fn look_at_files(&mut self) {
+        self.offers = crate::mod_store::offers(&self.root, &self.profile).into();
+        self.incomplete = Arc::new(crate::mod_store::incomplete(&self.root, &self.profile));
+        self.mod_updates = Arc::new(crate::mod_store::updates(&self.root, &self.profile));
     }
     fn refresh_startup_blocker(&mut self) {
         self.startup_blocker = self
@@ -402,6 +448,9 @@ impl Controller {
             engine: snapshot,
             settings,
             modules: self.view_modules.clone(),
+            offers: self.offers.clone(),
+            incomplete: self.incomplete.clone(),
+            mod_updates: self.mod_updates.clone(),
             startup_blocker: self.startup_blocker.clone(),
         }
     }
@@ -410,8 +459,11 @@ impl Controller {
     }
     /// Latest sample from the existing native pinger, not a new probe.
     pub fn display_ping_ms(&self) -> Option<u64> {
-        self.engine.as_ref()?;
-        crate::pinger::display_ping_ms()
+        // Pinger puts the time and the ping in one number: `mods/pinger.js`.
+        let last = self.engine.as_ref()?.settings.number("pinger.js.display").load(Ordering::Acquire);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64;
+        let fresh = now.checked_sub(last >> 20).is_some_and(|age| age < 3_000);
+        (last != 0 && fresh).then_some(last & 0xF_FFFF)
     }
     pub fn snapshot(&self) -> ViewState {
         let snapshot = self.engine.as_ref().map(Engine::snapshot);
@@ -951,8 +1003,7 @@ impl Controller {
     }
     /// The running games' ends of the mods' own windows.
     pub fn mod_screens(&self) -> ModScreens {
-        let Some(engine) = &self.engine else { return ModScreens::default() };
-        ModScreens { edges: engine.settings.edge_screens.all(), presets: engine.settings.preset_screens.all() }
+        self.engine.as_ref().map(|engine| ModScreens::of(&engine.settings, &self.root)).unwrap_or_default()
     }
     pub fn tcc(&self) -> Arc<crate::tcc::Host> {
         self.tcc.clone()
@@ -1009,13 +1060,14 @@ impl Controller {
         let _lock = crate::desktop::lock(&self.root)?;
         let mut profile = Profile::load(&self.root)?;
         let history = crate::desktop::remove(&self.root, &mut profile, id)?;
+        crate::mod_store::removed(&self.root, &profile, id);
         self.replace_profile(profile);
         self.last_change = Some(history);
         self.refresh_startup_blocker();
         self.touch();
         self.note(
             "INFO",
-            format!("[mods] Removed {id}; its files are retained in desktop-history"),
+            format!("[mods] Removed {id}. Its settings are kept in desktop-history"),
         );
         Ok(())
     }
@@ -1031,23 +1083,68 @@ impl Controller {
         self.note("INFO", "[mods] Restored the previous module and settings");
         Ok(())
     }
-    /// Adds the mods that came with an update to this person's list.
-    pub fn add_new_mods(&mut self) -> Result<()> {
+    /// The packs to download before [`Self::add_mod`], by ID.
+    pub fn mod_downloads(&self, id: &str) -> Vec<String> {
+        crate::mod_store::downloads_of(&self.root, &self.profile, id)
+    }
+    /// After a check for mod updates.
+    pub fn refresh_mod_files(&mut self) {
+        self.look_at_files();
+        self.touch();
+    }
+    /// Adds a mod from this version, switched on, or puts the missing files of one in place.
+    pub fn add_mod(&mut self, id: &str) -> Result<()> {
         self.stopped()?;
-        if crate::desktop::has_new_mods(&self.profile) {
-            return Ok(());
+        let _lock = crate::desktop::lock(&self.root)?;
+        let mut profile = Profile::load(&self.root)?;
+        let known = profile.modules.len();
+        let added = crate::mod_store::add(&self.root, &mut profile, id);
+        let new = profile.modules.len() > known;
+        // Also after an error: some files may be in place.
+        self.replace_profile(profile);
+        self.touch();
+        let off = added?;
+        self.details = Arc::new(crate::desktop::catalog(&self.root, &self.profile.modules)?);
+        if new && id == crate::dynamic_day::ID {
+            crate::dynamic_day::update_settings(&*self.dynamic_day_settings()?, day_on())?;
         }
-        let added = crate::desktop::add_new_mods(&self.root)?;
-        if added.is_empty() {
-            return Ok(());
+        #[cfg(feature = "shinra-preview")]
+        {
+            *self.meter_cache.lock().unwrap() = None;
+            self.meter_prefs_seq.fetch_add(1, Ordering::Release);
         }
-        self.refresh()?;
-        let names = added.iter().map(|id| self.details[*id].name.as_str()).collect::<Vec<_>>();
-        self.note(
-            "INFO",
-            format!("[mods] New: {}. Turn them on or off in My Mods.", names.join(", ")),
-        );
+        self.last_change = None;
+        self.refresh_startup_blocker();
+        let name = self.details.get(id).map_or(id, |detail| &detail.name);
+        self.note("INFO", if let Some(why) = off {
+            format!("[mods] Added {name}, but it is off: {why}")
+        } else if new {
+            format!("[mods] Added {name}. It is on.")
+        } else {
+            format!("[mods] The files for {name} are in place.")
+        });
         Ok(())
+    }
+    /// After the files of a mod came: adds it, or puts them in place. `turn_on`: its switch was
+    /// pressed before they were here.
+    pub fn finish_mod(&mut self, id: &str, turn_on: bool) -> Result<()> {
+        let placed = crate::mod_store::downloads(&self.root, &self.profile, id).is_empty();
+        if self.engine.is_some() && placed && !turn_on && self.installed(id, id).is_ok() {
+            // Started without waiting for it. It joins at the next connection.
+            self.refresh_mod_files();
+            return Ok(());
+        }
+        self.add_mod(id)?;
+        match (turn_on, id) {
+            (false, _) => Ok(()),
+            // It only has a live switch.
+            (true, crate::dynamic_day::ID) => self.update_dynamic_day(day_on()).map(|_| ()),
+            (true, _) => self.set_module_enabled(id, true),
+        }
+    }
+    /// Right after starting an installed copy: frees the space of files no mod uses.
+    pub fn tidy_mod_files(&mut self) -> Result<()> {
+        crate::mod_store::tidy(&self.root)
     }
     pub fn install_module(&mut self, source: &Path) -> Result<()> {
         self.stopped()?;
@@ -1117,7 +1214,7 @@ impl Controller {
             engine.settings.update_dynamic_day(changes)?;
         } else {
             let _lock = crate::desktop::lock(&self.root)?;
-            self.dynamic_day_settings()?.update_dynamic_day(changes)?;
+            crate::dynamic_day::update_settings(&*self.dynamic_day_settings()?, changes)?;
         }
         self.touch();
         self.read_dynamic_day()
@@ -1378,7 +1475,7 @@ impl Controller {
             }
             engine.settings.bump_mod_config(id);
             if id == crate::edge_ui::ID {
-                engine.settings.edge_screens.all().iter().for_each(|screen| screen.bell.ring());
+                engine.settings.desks.of(id).iter().for_each(|desk| desk.bell.ring());
             }
         } else {
             self.stopped()?;

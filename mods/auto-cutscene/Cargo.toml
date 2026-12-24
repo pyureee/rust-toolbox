@@ -1,0 +1,13 @@
+[package]
+name = "toolbox-mod-auto-cutscene"
+# Raise this to give people an update of this mod.
+version = "1.0.0"
+edition.workspace = true
+publish = false
+license.workspace = true
+description = "Skips cutscenes."
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+toolbox-plugin.workspace = true

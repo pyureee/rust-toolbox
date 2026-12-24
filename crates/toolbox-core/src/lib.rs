@@ -2,6 +2,7 @@ pub mod catalog;
 pub mod codec;
 pub mod crypto;
 pub mod dispatch;
+pub mod hooks;
 pub mod management;
 pub mod native_settings;
 pub mod profile;

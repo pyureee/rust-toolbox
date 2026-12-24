@@ -9,6 +9,9 @@ use toolbox_core::{PaddingTable, ProtocolCatalog, ProxyConnection};
 use toolbox_native::{camera::CameraStore, profile::{Module, Profile}, session::{ClientServices, ModSession}, tcc::Host, transport::ConnectionHandler};
 use toolbox_tcc::{Action, GameAction as A, Tcc};
 
+#[path = "support/built_in.rs"]
+mod built_in;
+
 struct Game {
     s: ModSession,
     host: Arc<Host>,
@@ -67,7 +70,7 @@ impl Game {
             ..serde_json::from_str(include_str!("../../release/defaults/profile.json")).unwrap()
         };
         let services = ClientServices {
-            logger: Some(logger), game_pid: 4242, input: None, translation: None, external: None, client_id: 1, server_id: json!(2800), server_name: "Asura".into(),
+            logger: Some(logger), game_pid: 4242, input: None, web: None, external: None, client_id: 1, server_id: json!(2800), server_name: "Asura".into(),
             language: "eur".into(), queries: broker.clone(), data: Some(data), settings: toolbox_native::settings::Bank::new(root), random: Arc::new(|| 0.5),
         };
         let s = ModSession::with_clock_services(root, &config, connection, CameraStore::load(&root.join("camera-control.json")).unwrap(), Arc::new(|_| Ok(())),
@@ -243,6 +246,7 @@ fn a_closed_connection_leaves_no_game_behind() {
 /// A new installation with every mod of the release switched on, TCC too.
 #[test]
 fn tcc_gets_along_with_all_other_mods() {
+    built_in::use_mods();
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../release");
     let shipped: Profile = serde_json::from_str(&fs::read_to_string(repo.join("defaults/profile.json")).unwrap()).unwrap();
     // One emulator at a time, and what needs the running app is tested with it.
@@ -271,6 +275,7 @@ fn tcc_gets_along_with_all_other_mods() {
 /// Every mod is off in a new installation, so each must work with only what My Mods turns on with it.
 #[test]
 fn each_mod_works_with_only_what_it_needs() {
+    built_in::use_mods();
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../release");
     let shipped: Profile = serde_json::from_str(&fs::read_to_string(repo.join("defaults/profile.json")).unwrap()).unwrap();
     let Some(installed) = toolbox_native::test_env::release_path("modules") else { return };

@@ -65,7 +65,7 @@ fn session(root: &std::path::Path, hub: Arc<Hub>, server: Value) -> Option<ModSe
             logger: None,
             game_pid: 0,
             input: None,
-            translation: None,
+            web: None,
             external: Some(Connection {
                 hub,
                 language: "GER".into(),

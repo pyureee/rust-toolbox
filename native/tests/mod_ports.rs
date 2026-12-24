@@ -1,3 +1,5 @@
+#[path = "support/built_in.rs"]
+mod built_in;
 mod support;
 use serde_json::{json, Value};
 use std::{
@@ -63,6 +65,7 @@ fn connection(source: &std::path::Path) -> ProxyConnection {
     connection
 }
 fn profile(modules: Vec<Module>) -> Profile {
+    built_in::use_mods();
     Profile {
         format_version: 2,
         interface_listen: "127.0.0.1:0".parse().unwrap(),
@@ -85,7 +88,7 @@ fn client_services(
         logger: None,
         game_pid: 0,
         input: None,
-        translation: None,
+        web: None,
         external: None,
         client_id: 1,
         server_id: json!(1),
@@ -399,7 +402,7 @@ fn session_input_settings(
         let settings = bank.unwrap_or_else(|| toolbox_native::settings::Bank::new(root));
         Some(toolbox_native::session::ClientServices {
             input,
-            translation: Some(Arc::new(support::TranslationFactory)),
+            web: Some(Arc::new(support::Translator)),
             ..client_services(broker.clone(), data, settings)
         })
     } else {
@@ -4281,6 +4284,10 @@ struct Achievements {
 }
 impl Achievements {
     fn new(modules: &[&str]) -> Option<Self> {
+        Self::with(modules, None)
+    }
+    /// `bank`: of another connection in the same Toolbox.
+    fn with(modules: &[&str], bank: Option<Arc<toolbox_native::settings::Bank>>) -> Option<Self> {
         let source = toolbox_native::test_env::reference_dir()?;
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
@@ -4320,7 +4327,7 @@ impl Achievements {
             broker.receive(1, json!({"id":question["id"],"success":true,"data":rows})).unwrap();
             data.poll().unwrap();
         }
-        let bank = toolbox_native::settings::Bank::new(root);
+        let bank = bank.unwrap_or_else(|| toolbox_native::settings::Bank::new(root));
         let services = client_services(broker.clone(), data, bank.clone());
         let modules = ["command", "tera-game-state"].iter().chain(modules).map(|id| module(id)).collect();
         let config = profile(modules);
@@ -4340,6 +4347,9 @@ impl Achievements {
         let mut game = Self { s, time, bank, broker, asked, _root: temp };
         game.login("Me");
         Some(game)
+    }
+    fn screens(&self) -> toolbox_native::frontend::ModScreens {
+        toolbox_native::frontend::ModScreens::of(&self.bank, self._root.path())
     }
     /// Whether the game gets the packet.
     fn packet(&mut self, name: &str, version: u32, value: Value, fake: bool) -> bool {
@@ -5310,7 +5320,7 @@ fn scythes_are_counted_until_deadly_gamble_ends() {
 #[test]
 fn a_warriors_edge_is_shown_in_its_window() {
     let Some(mut game) = Achievements::new(&["warrior-edge-ui"]) else { return };
-    let screen = game.bank.edge_screens.all().remove(0);
+    let screen = game.screens().edges.remove(0);
     assert!(!screen.now().open, "There is no app to show a window");
     assert_eq!(said(&mut game, "edgeui"), ["[warrior-edge-ui] needs the Toolbox window"]);
     game.bank.on_window_request(Arc::new(|| {}));
@@ -5326,6 +5336,19 @@ fn a_warriors_edge_is_shown_in_its_window() {
     assert_eq!((screen.laurel().as_str(), screen.scale()), ("champ", 1.5));
     packet(&mut game.s, "S_RETURN_TO_LOBBY", 1, json!({}));
     assert!(!screen.now().open);
+    game.login("Me");
+    assert!(screen.now().open);
+    // The player closes it.
+    screen.closed();
+    assert!(!screen.now().open);
+    packet(&mut game.s, "S_PLAYER_STAT_UPDATE", 14, json!({"edge":3}));
+    assert_eq!(said(&mut game, "edgeui laurel gold"), NO_MESSAGE);
+    assert!(Arc::ptr_eq(&screen, &game.screens().edges[0]) && !screen.now().open);
+    said(&mut game, "edgeui");
+    assert_eq!(screen.now(), toolbox_native::edge_ui::Now { open: true, edge: 0 });
+    let bank = game.bank.clone();
+    drop(game);
+    assert!(!screen.now().open && bank.desks.of("warrior-edge-ui").is_empty());
 }
 
 /// Preset Switch in a game that has told it everything.
@@ -5547,7 +5570,7 @@ fn the_active_presets_servant_comes_after_entering_the_game() {
 fn the_windows_get_news_and_their_buttons_work() {
     use toolbox_native::preset_switch::{Action, Level, Scope, Source};
     let Some(mut presets) = Presets::new() else { return };
-    let screen = presets.game.bank.preset_screens.all().remove(0);
+    let screen = presets.game.screens().presets.remove(0);
     presets.game.bank.on_window_request(Arc::new(|| {}));
     assert!(!screen.windows().bar);
     presets.say("preset bar");
@@ -5574,7 +5597,7 @@ fn the_windows_get_news_and_their_buttons_work() {
     assert_eq!(screen.windows().edit, (1, "tank-2".into()));
     act(Action::Move("tank-2".into(), false));
     act(Action::Rename("tank-2".into(), "boss".into()));
-    let (view, _) = act(Action::Set("gui.iconSize", json!(500)));
+    let (view, _) = act(Action::Set("gui.iconSize".into(), json!(500)));
     assert_eq!(view.presets.iter().map(|preset| preset.name.as_str()).collect::<Vec<_>>(), ["boss", "tank"]);
     assert_eq!(screen.settings.data()["gui"]["iconSize"], 96);
     let (view, said) = act(Action::Apply("boss".into(), Source::Bar));
@@ -5584,6 +5607,25 @@ fn the_windows_get_news_and_their_buttons_work() {
     act(Action::Delete("boss".into()));
     act(Action::CloseBar);
     assert!(!screen.windows().bar);
+}
+
+#[test]
+fn another_connection_takes_the_windows_over() {
+    let Some(mut presets) = Presets::new() else { return };
+    presets.game.bank.on_window_request(Arc::new(|| {}));
+    presets.say("preset bar");
+    presets.say("preset gui");
+    let first = presets.game.screens().presets.remove(0);
+    assert!(first.windows().bar && first.windows().manager);
+    first.manager_seen(true);
+    let mut other = Achievements::with(&[PRESETS], Some(presets.game.bank.clone())).unwrap();
+    other.s.tick().unwrap();
+    let second = presets.game.screens().presets.remove(1);
+    assert!(!first.windows().bar && !first.windows().manager);
+    assert!(second.windows().bar && second.windows().manager && second.in_game());
+    drop(other);
+    assert!(!second.windows().bar);
+    assert!(presets.game.screens().presets.iter().map(Arc::as_ptr).eq([Arc::as_ptr(&first)]));
 }
 
 #[test]

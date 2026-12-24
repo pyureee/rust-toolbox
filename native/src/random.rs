@@ -2,7 +2,7 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc,
 };
-pub type Random = Arc<dyn Fn() -> f64 + Send + Sync>;
+pub use toolbox_plugin::random::{range, Random};
 pub fn system() -> Random {
     let seed = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -23,7 +23,4 @@ pub fn system() -> Random {
             }
         }
     })
-}
-pub fn range(random: &Random, min: u64, max: u64) -> u64 {
-    min + (random() * ((max - min + 1) as f64)).floor() as u64
 }

@@ -5,37 +5,13 @@ use crate::{
     runtime::{Owner, Runtime},
 };
 use anyhow::Result;
-use serde::{Deserialize, Serialize};
 use std::{
     sync::{Arc, Mutex},
     time::Instant,
 };
 use toolbox_core::{Dispatch, FieldValue, HookFilter, HookOptions, ParsedHookOutcome};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum State {
-    Invalid,
-    CharacterLobby,
-    Ingame,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Event {
-    EnterCharacterLobby,
-    LeaveCharacterLobby,
-    EnterGame,
-    LeaveGame,
-    EnterLoadingScreen,
-    LeaveLoadingScreen,
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Snapshot {
-    pub state: State,
-    pub loading: bool,
-    pub is_tba: bool,
-    pub language: Option<u32>,
-    pub account_name: Option<String>,
-    pub account_id: Option<u64>,
-}
+pub use toolbox_plugin::game::{Event, Snapshot, State};
 type Listener = Arc<dyn Fn(Event, Instant) + Send + Sync>;
 pub struct GameState {
     state: Mutex<Snapshot>,

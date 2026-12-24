@@ -44,17 +44,7 @@ pub(super) struct Blob {
 impl Manifest {
     /// Checks the signature over the exact manifest bytes, then what it lists.
     pub fn verify(bytes: &[u8], signature: &str, public_key: &str) -> Result<Self> {
-        let key = STANDARD
-            .decode(public_key.trim())
-            .ok()
-            .filter(|key| key.len() == 32)
-            .context("The update signing key built into this copy is invalid")?;
-        let signature = STANDARD
-            .decode(signature.trim())
-            .map_err(|_| anyhow!("The update's signature is unreadable, so it was not installed"))?;
-        UnparsedPublicKey::new(&ED25519, &key)
-            .verify(bytes, &signature)
-            .map_err(|_| anyhow!("The update's signature doesn't match, so it was not installed"))?;
+        verify_signature(bytes, signature, public_key)?;
         let manifest: Manifest =
             serde_json::from_slice(bytes).context("The update's file list is unreadable")?;
         manifest.validate()?;
@@ -103,10 +93,27 @@ impl Manifest {
     }
 }
 
+pub(super) fn verify_signature(bytes: &[u8], signature: &str, public_key: &str) -> Result<()> {
+    let key = STANDARD
+        .decode(public_key.trim())
+        .ok()
+        .filter(|key| key.len() == 32)
+        .context("The update signing key built into this copy is invalid")?;
+    let signature = STANDARD
+        .decode(signature.trim())
+        .map_err(|_| anyhow!("The update's signature is unreadable, so it was not installed"))?;
+    UnparsedPublicKey::new(&ED25519, &key)
+        .verify(bytes, &signature)
+        .map_err(|_| anyhow!("The update's signature doesn't match, so it was not installed"))
+}
+pub(super) fn sign(bytes: &[u8], private_key: &str) -> Result<String> {
+    Ok(STANDARD.encode(key_pair(private_key)?.sign(bytes).as_ref()))
+}
+
 /// Whether an update may write `path`, given relative to the install folder
 /// with `/` between parts. Settings and logs stay the user's: an update never
 /// writes a top-level .json file, a config.json or settings.json, a .lock
-/// file, or anything in logs/ or update/.
+/// file, or anything in logs/, update/ or plugins/ (downloaded mods).
 pub(super) fn check_path(path: &str) -> Result<()> {
     let parts: Vec<&str> = path.split('/').collect();
     let reserved = |part: &str| {
@@ -132,7 +139,7 @@ pub(super) fn check_path(path: &str) -> Result<()> {
     let protected = (parts.len() == 1 && name.ends_with(".json"))
         || matches!(name.as_str(), "config.json" | "settings.json")
         || name.ends_with(".lock")
-        || matches!(first.as_str(), "logs" | "update");
+        || matches!(first.as_str(), "logs" | "update" | "plugins");
     ensure!(
         !protected,
         "The update lists {path}, a settings or log file that updates never replace"
@@ -258,7 +265,7 @@ pub fn make_package(from: &Path, version: &str, private_key: &str, out: &Path) -
     })
 }
 
-fn collect(folder: &Path, prefix: String, paths: &mut Vec<String>) -> Result<()> {
+pub(super) fn collect(folder: &Path, prefix: String, paths: &mut Vec<String>) -> Result<()> {
     for entry in fs::read_dir(folder).with_context(|| format!("Reading {}", folder.display()))? {
         let entry = entry?;
         let name = entry

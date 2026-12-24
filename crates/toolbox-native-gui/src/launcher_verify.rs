@@ -106,7 +106,7 @@ pub async fn exercise_launcher(
         "Mod search failed"
     );
     checks.push("Mod search");
-    click(handle, 270., 195., cx)?;
+    click(handle, 390., 195., cx)?;
     settle(handle, cx).await;
     ensure!(
         handle.update(cx, |view, _, _| view.tab == Tab::Settings)?,
@@ -702,6 +702,119 @@ mod news_tests {
         assert_eq!(pick("mod-filter-disabled"), ModFilter::Enabled);
         assert_eq!(pick("mod-filter-all"), ModFilter::Disabled);
         assert_eq!(pick("mod-filter-all"), ModFilter::All);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_new_install_picks_its_mods_with_a_click() {
+        let root = std::env::temp_dir().join(format!("toolbox-get-mods-{}", std::process::id()));
+        let packaged = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../release");
+        toolbox_native::profile::init_demo(&root).unwrap();
+        for name in ["camera-control.json", "module-catalog.json", "desktop-ui.json"] {
+            std::fs::copy(packaged.join("defaults").join(name), root.join(name)).unwrap();
+        }
+        let mut profile = toolbox_native::profile::Profile::load(&root).unwrap();
+        profile.modules = toolbox_native::mod_store::starter_profile().modules;
+        // External Interface listens on a fixed address, which a Toolbox that is in use already has. The meter needs it.
+        // Without Command this isn't an install whose core mods are looked after.
+        profile.modules.retain(|module| !matches!(module.id.as_str(), "command" | "external-interface" | "shinra-meter-asura"));
+        profile.modules.iter_mut().for_each(|module| module.dependencies.clear());
+        toolbox_native::desktop::write_json(&root.join("profile.json"), &profile).unwrap();
+        let controller = Controller::open(&root).unwrap();
+        let app = gpui::TestAppContext::single();
+        let window = app
+            .update(|cx| {
+                let bounds = gpui::Bounds { origin: gpui::point(px(0.), px(0.)), size: gpui::size(px(1295.), px(708.)) };
+                let options = gpui::WindowOptions {
+                    window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
+                    ..Default::default()
+                };
+                cx.open_window(options, |_, cx| cx.new(|cx| Launcher::new(controller, true, cx)))
+            })
+            .unwrap();
+        let mut view = gpui::VisualTestContext::from_window(window.into(), &app);
+        view.run_until_parked();
+        let click = |view: &mut gpui::VisualTestContext, button: &'static str| {
+            view.update(|window, cx| {
+                let _ = window.draw(cx);
+            });
+            let bounds = view.debug_bounds(button).unwrap_or_else(|| panic!("{button} is not on the page"));
+            view.simulate_click(bounds.center(), gpui::Modifiers::default());
+            view.run_until_parked();
+        };
+        let has = |view: &mut gpui::VisualTestContext, id: &str| {
+            window.update(&mut view.cx, |view, _, _| view.state.modules.iter().any(|module| module.id == id)).unwrap()
+        };
+        let search = |view: &mut gpui::VisualTestContext, text: &str| {
+            window.update(&mut view.cx, |view, _, cx| view.filter.update(cx, |field, cx| field.set_text(text.into(), cx))).unwrap();
+            view.run_until_parked();
+        };
+        window.update(&mut view.cx, |view, _, cx| { view.tab = Tab::Store; cx.notify(); }).unwrap();
+        search(&mut view, "camera");
+        click(&mut view, "get-camera-control");
+        assert!(has(&mut view, "camera-control") && root.join("modules/camera-control").is_dir());
+        let shown = window.update(&mut view.cx, |view, _, _| view.offers_shown().len()).unwrap();
+        assert_eq!(shown, window.update(&mut view.cx, |view, _, _| {
+            view.offers_shown().iter().filter(|&&at| view.state.offers[at].id != "camera-control").count()
+        }).unwrap());
+        // Nothing can be added while the engine runs.
+        search(&mut view, "Packet Logger");
+        window.update(&mut view.cx, |view, _, _| view.controller.lock().unwrap().start().unwrap()).unwrap();
+        view.executor().advance_clock(Duration::from_secs(2));
+        view.run_until_parked();
+        click(&mut view, "get-packet-logger");
+        assert!(!has(&mut view, "packet-logger"));
+        window.update(&mut view.cx, |view, _, _| view.controller.lock().unwrap().stop().unwrap()).unwrap();
+        view.executor().advance_clock(Duration::from_secs(2));
+        view.run_until_parked();
+        // Start waits for a mod that is still coming.
+        window.update(&mut view.cx, |view, _, cx| {
+            view.get_mods(vec!["packet-logger".into()], cx);
+            view.toggle_engine(cx);
+            assert!(view.store.then_start && !view.busy);
+        }).unwrap();
+        view.run_until_parked();
+        view.executor().advance_clock(Duration::from_secs(2));
+        view.run_until_parked();
+        assert!(has(&mut view, "packet-logger"));
+        window.update(&mut view.cx, |view, _, _| {
+            assert!(!view.store.then_start && view.state.engine.is_some());
+            view.controller.lock().unwrap().stop().unwrap();
+        }).unwrap();
+        view.executor().advance_clock(Duration::from_secs(2));
+        view.run_until_parked();
+        // Pressed again, it starts right away.
+        window.update(&mut view.cx, |view, _, cx| {
+            view.store.preview();
+            view.toggle_engine(cx);
+            assert!(view.store.then_start && !view.busy);
+            view.toggle_engine(cx);
+            assert!(!view.store.then_start && view.busy);
+            view.store = Default::default();
+        }).unwrap();
+        view.run_until_parked();
+        view.executor().advance_clock(Duration::from_secs(2));
+        view.run_until_parked();
+        window.update(&mut view.cx, |view, _, _| view.controller.lock().unwrap().stop().unwrap()).unwrap();
+        view.executor().advance_clock(Duration::from_secs(2));
+        view.run_until_parked();
+        // My Mods leads back to the rest.
+        search(&mut view, "");
+        window.update(&mut view.cx, |view, _, cx| { view.tab = Tab::Mods; cx.notify(); }).unwrap();
+        click(&mut view, "open-get-mods");
+        assert!(window.update(&mut view.cx, |view, _, _| view.tab == Tab::Store).unwrap());
+        // Every small mod at once, in a queue. Big files that can't be had leave a message.
+        window.update(&mut view.cx, |view, _, _| view.state.offers = view.state.offers.iter().filter(|offer| offer.download == 0 && !offer.plugin).cloned().collect()).unwrap();
+        click(&mut view, "get-all-mods");
+        let left = window.update(&mut view.cx, |view, _, _| {
+            assert!(!view.store.busy());
+            view.state.offers.iter().map(|offer| (offer.id.clone(), offer.download > 0 || offer.plugin)).collect::<Vec<_>>()
+        }).unwrap();
+        assert!(!left.is_empty() && left.iter().all(|(_, big)| *big), "{left:?}");
+        window.update(&mut view.cx, |_, window, _| window.remove_window()).unwrap();
+        view.run_until_parked();
+        view.executor().advance_clock(Duration::from_secs(2));
+        view.run_until_parked();
         std::fs::remove_dir_all(root).unwrap();
     }
 

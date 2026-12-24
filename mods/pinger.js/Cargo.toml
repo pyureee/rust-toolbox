@@ -1,0 +1,13 @@
+[package]
+name = "toolbox-mod-pinger-js"
+# Raise this to give people an update of this mod.
+version = "1.0.0"
+edition.workspace = true
+publish = false
+license.workspace = true
+description = "Shows your ping and tells you how good your connection is."
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+toolbox-plugin.workspace = true

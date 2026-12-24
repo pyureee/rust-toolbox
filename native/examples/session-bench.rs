@@ -193,7 +193,7 @@ fn main() -> anyhow::Result<()> {
     let recorder = Arc::new(support::InputRecorder::default());
     let services = ClientServices {
         logger: None, game_pid: 0, input: Some(recorder.clone()),
-        translation: Some(Arc::new(support::TranslationFactory)),
+        web: Some(Arc::new(support::Translator)),
         external: Some(toolbox_native::external::Connection {
             hub: toolbox_native::external::Hub::bind("127.0.0.1:0".parse()?, "127.0.0.1:0".parse()?)?,
             language: "GER".into(), server: json!({"id":1}),

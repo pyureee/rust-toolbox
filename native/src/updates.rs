@@ -14,6 +14,8 @@ use std::{cmp::Ordering, time::Duration};
 
 mod install;
 mod manifest;
+pub mod packs;
+pub mod plugins;
 mod stage;
 
 // Retry transport failures only. Never retry invalid signatures, sizes, hashes,

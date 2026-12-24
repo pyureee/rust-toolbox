@@ -1,0 +1,22 @@
+[package]
+name = "toolbox-plugin"
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[features]
+# For the app: lets mods use its connections.
+host = []
+
+[dependencies]
+anyhow = "1.0"
+indexmap = { version = "2", features = ["serde"] }
+serde = { version = "1.0", features = ["derive"] }
+# The app and the mods hand each other JSON values, so these features have to be the app's.
+serde_json = { version = "1.0", features = ["float_roundtrip", "raw_value", "preserve_order"] }
+tempfile = "3"
+toolbox-core = { path = "../toolbox-core" }
+
+[build-dependencies]
+sha2 = "0.10"

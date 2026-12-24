@@ -1,5 +1,7 @@
 //! All currently recognized implementations in one isolated native session.
 //! No game, scanner, injector, meter, input automation or visible UI is started.
+#[path = "support/built_in.rs"]
+mod built_in;
 mod support;
 use serde_json::{json, Value};
 use std::sync::{
@@ -17,6 +19,7 @@ use toolbox_native::{
 };
 #[test]
 fn complete_import_preserves_flags_and_all_supported_ports_coexist_in_one_session() {
+    built_in::use_mods();
     let Some(source) = toolbox_native::test_env::reference_dir() else {
         return;
     };
@@ -36,14 +39,10 @@ fn complete_import_preserves_flags_and_all_supported_ports_coexist_in_one_sessio
             .enabled
     );
     assert!(profile.ensure_startable().is_err());
-    assert_eq!(
-        profile
-            .modules
-            .iter()
-            .filter(|m| m.implementation == "native-fixture")
-            .count(),
-        41
-    );
+    let other: Vec<_> = profile.modules.iter()
+        .filter(|m| m.implementation != "native-fixture").map(|m| m.id.as_str()).collect();
+    // The old Toolbox's own versions of these aren't the ones that were ported.
+    assert_eq!(other, ["cards", "shinra-meter-asura", "tera-guide"]);
     // Qualification profile only: never changes the actual imported/preview flags.
     for module in &mut profile.modules {
         if module.implementation != "native-fixture" {
@@ -144,7 +143,7 @@ fn complete_import_preserves_flags_and_all_supported_ports_coexist_in_one_sessio
             logger: None,
             game_pid: 0,
             input: Some(Arc::new(support::InputRecorder::default())),
-            translation: Some(Arc::new(support::TranslationFactory)),
+            web: Some(Arc::new(support::Translator)),
             external: Some(toolbox_native::external::Connection {
                 hub: toolbox_native::external::Hub::bind(
                     "127.0.0.1:0".parse().unwrap(),
@@ -169,7 +168,8 @@ fn complete_import_preserves_flags_and_all_supported_ports_coexist_in_one_sessio
         .modules
         .iter()
         .filter(|module| {
-            module.enabled
+            // Its switch is a setting, so it always runs.
+            (module.enabled || module.id == "dynamic-day")
                 && !matches!(
                     module.id.as_str(),
                     "camera-control" | "command" | "tera-game-state"
@@ -253,7 +253,9 @@ fn complete_import_preserves_flags_and_all_supported_ports_coexist_in_one_sessio
     assert!(session.library.lock().unwrap().as_ref().unwrap().is_me(111));
     assert!(session.ping.lock().unwrap().is_some());
     assert!(session.model.as_ref().unwrap().me.is(111));
-    assert!(session.execute("toolbox unload library").unwrap());
+    session.execute("toolbox unload library").unwrap();
+    assert!(session.active_modules().contains(&"library".to_owned()), "Core mods stay");
+    assert!(session.execute("toolbox unload ping").unwrap());
     assert!(!session
         .active_modules()
         .contains(&"ping-remover-legacy".to_owned()));

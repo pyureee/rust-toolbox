@@ -41,11 +41,12 @@ optionally `-GameCookedPc` / `-SkillSnapshot`).
 ## Assemble a Portable Release Folder
 
 Supply a folder containing `bin\tera-client-interface-64.dll` (matching the
-SHA-256 in `release\defaults\game-client.json`) and any optional runtime asset
-directories (`modules\ping-remover-legacy\skills`,
-`modules\shinra-meter-asura\resources\{data,icons,img,sound}`, and the 5 base
+SHA-256 in `release\defaults\game-client.json`) and `mod-packs\` with the packs
+listed in `release\mod-packs.json`. To make the packs, the folder also needs
+`modules\ping-remover-legacy\skills` and `skills.json`,
+`modules\shinra-meter-asura\resources\{data,icons,img,sound}`, the 5 base
 files in `modules\ninja-skill-effects\data\`, and the 3 in
-`modules\priest-colors\data\`):
+`modules\priest-colors\data\`; then run `scripts\make-mod-packs.ps1`:
 
 ```powershell
 .\scripts\assemble-release.ps1 -ReleaseInputs <inputs-folder> -OutputDirectory dist\release

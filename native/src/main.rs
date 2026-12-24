@@ -18,7 +18,7 @@ fn output(value: Value) -> Result<()> {
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.is_empty() || args == ["--help"] {
-        println!("Native Rust Toolbox test build\n  toolbox-native init-demo --profile <new directory>\n  toolbox-native serve --profile <native directory>\n  toolbox-native inspect --profile <native directory>\n  toolbox-native install-mod --profile <native directory> --from <mod folder>\n  toolbox-native import-profile --from <Toolbox directory> --profile <new directory> --protocol <version> --major <patch> [--minor <patch>]\n  toolbox-native update-keygen <new private key file>\n  toolbox-native update-package --from <release folder> --version <x.y.z> --key <private key file> --out <new folder>\n\nOrdinary imports and demos stay offline. A checksum-pinned game-client manifest enables the native game bridge.\nserve accepts one JSON control per stdin line: status, settings, set, camera, stop. EOF stops all workers.");
+        println!("Native Rust Toolbox test build\n  toolbox-native init-demo --profile <new directory>\n  toolbox-native serve --profile <native directory>\n  toolbox-native inspect --profile <native directory>\n  toolbox-native install-mod --profile <native directory> --from <mod folder>\n  toolbox-native import-profile --from <Toolbox directory> --profile <new directory> --protocol <version> --major <patch> [--minor <patch>]\n  toolbox-native update-keygen <new private key file>\n  toolbox-native update-package --from <release folder> --version <x.y.z> --key <private key file> --out <new folder>\n  toolbox-native mod-packs --from <install folder> --out <new folder>\n  toolbox-native mod-packs --check <folder>\n  toolbox-native mod-list --from <folder> --key <private key file> --out <folder> [--published <mods.json>]\n  toolbox-native mod-list --published-check\n  toolbox-native starter-profile <install folder>\n\nOrdinary imports and demos stay offline. A checksum-pinned game-client manifest enables the native game bridge.\nserve accepts one JSON control per stdin line: status, settings, set, camera, stop. EOF stops all workers.");
         return Ok(());
     }
     if args[0] == "import-profile" {
@@ -109,6 +109,42 @@ fn main() -> Result<()> {
                 toolbox_native::updates::PACKAGE_SIGNATURE
             ]
         }));
+    }
+    if args[0] == "mod-packs" {
+        // mod-packs --from <install folder> --out <new folder>, or --check <folder with the packs>
+        return match args[1..].iter().map(String::as_str).collect::<Vec<_>>()[..] {
+            ["--from", from, "--out", out] => {
+                let packs = toolbox_native::mod_store::make_packs(&PathBuf::from(from), &PathBuf::from(out))?;
+                output(json!(packs.iter().map(|pack| json!({"archive": pack.archive, "bytes": pack.size})).collect::<Vec<_>>()))
+            }
+            ["--check", folder] => output(json!(toolbox_native::updates::packs::check(&PathBuf::from(folder))?)),
+            _ => bail!("Use mod-packs --from <install folder> --out <new folder>, or mod-packs --check <folder>"),
+        };
+    }
+    if args[0] == "mod-list" {
+        // mod-list --from <folder with <mod>.dll> --key <private key file> --out <folder> [--published <mods.json>]
+        // mod-list --published-check
+        return match args[1..].iter().map(String::as_str).collect::<Vec<_>>()[..] {
+            ["--from", from, "--key", key, "--out", out, ref rest @ ..] => {
+                let published = match rest {
+                    [] => None,
+                    ["--published", list] => Some(PathBuf::from(list)),
+                    _ => bail!("Use --published <mods.json>"),
+                };
+                let key = std::fs::read_to_string(key)?;
+                output(json!(toolbox_native::updates::plugins::make(
+                    &PathBuf::from(from), published.as_deref(), &key, &PathBuf::from(out)
+                )?))
+            }
+            ["--published-check"] => output(json!(toolbox_native::updates::plugins::all_published(env!("CARGO_PKG_VERSION"))?)),
+            _ => bail!("Use mod-list --from <folder> --key <file> --out <folder> [--published <mods.json>], or mod-list --published-check"),
+        };
+    }
+    if args[0] == "starter-profile" {
+        // starter-profile <install folder>: the mods a new install starts with, and their files.
+        anyhow::ensure!(args.len() == 2, "Use starter-profile <install folder>");
+        let profile = toolbox_native::mod_store::make_starter(&PathBuf::from(&args[1]))?;
+        return output(json!(profile.modules.iter().map(|module| &module.id).collect::<Vec<_>>()));
     }
     if args[0] == "install-mod" {
         // The GUI's "Install mod folder", for a mod with a compiled native port.

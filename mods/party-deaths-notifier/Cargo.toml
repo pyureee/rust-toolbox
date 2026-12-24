@@ -1,0 +1,18 @@
+[package]
+name = "toolbox-mod-party-deaths-notifier"
+# Raise this to give people an update of this mod.
+version = "1.0.0"
+edition.workspace = true
+publish = false
+license.workspace = true
+description = "Shows a beam of light where a party member died."
+
+[features]
+# Without it there is only what the settings page in the app uses.
+default = ["mod"]
+mod = []
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+toolbox-plugin.workspace = true

@@ -14,9 +14,7 @@ use std::{
         Arc, Mutex,
     },
 };
-use toolbox_core::{
-    Dispatch, FieldValue, HookFilter, HookOptions, ParsedHookOutcome, RawHookOutcome,
-};
+use toolbox_core::Dispatch;
 pub type Millis = Arc<dyn Fn() -> u64 + Send + Sync>;
 pub fn implemented(id: &str) -> bool {
     if cfg!(feature = "shinra-preview") && id == "shinra-meter-asura" {
@@ -130,30 +128,8 @@ pub fn revision_matches(info: &toolbox_core::ModInfo, files: &BTreeMap<String, S
         .iter()
         .all(|key| info.options.get(*key) == revision["options"].get(*key))
 }
-fn label(id: &str) -> &str {
-    match id {
-        "afker" => "AFKer",
-        "no-more-motes" => "nmm",
-        "auto-cutscene" => "auto-cutscene",
-        "salt-remover" => "Salt Remover",
-        _ => id,
-    }
-}
-fn integer(value: Option<&FieldValue>) -> Option<i64> {
-    match value {
-        Some(FieldValue::Int32(value)) => Some((*value).into()),
-        Some(FieldValue::UInt32(value)) => Some((*value).into()),
-        Some(FieldValue::UInt16(value)) => Some((*value).into()),
-        Some(FieldValue::Byte(value)) => Some((*value).into()),
-        _ => None,
-    }
-}
-fn string(value: Option<&FieldValue>) -> Option<&str> {
-    if let Some(FieldValue::String(value)) = value {
-        Some(value)
-    } else {
-        None
-    }
+pub(crate) fn label(id: &str) -> &str {
+    revisions_shared()[id]["label"].as_str().unwrap_or(id)
 }
 type Poll = Arc<dyn Fn(&mut Dispatch) -> Result<()> + Send + Sync>;
 pub(crate) struct Port {
@@ -164,6 +140,12 @@ pub(crate) struct Port {
     pub(crate) poll: Option<Poll>,
     pub(crate) save_state: Option<Arc<dyn Fn() -> Value + Send + Sync>>,
     pub(crate) restore_state: Option<Arc<dyn Fn(Value) + Send + Sync>>,
+}
+impl Port {
+    /// For a mod that has nothing to save, clean up or look at.
+    pub(crate) fn new(owner: &Owner) -> Self {
+        Self { owner: owner.clone(), settings: None, save: false, cleanup: None, poll: None, save_state: None, restore_state: None }
+    }
 }
 #[derive(Clone)]
 pub struct Services {
@@ -184,13 +166,6 @@ pub struct Services {
     /// reports then belongs to a block cancel.
     pub lancer_blocks_predicted: Arc<std::sync::atomic::AtomicBool>,
     pub pr_cache: Arc<Mutex<crate::prediction::app::SessionCache>>,
-}
-impl Services {
-    /// The name a mod puts before its chat messages: the saved one, unless it is empty.
-    pub(crate) fn label(&self, id: &str, fallback: &str) -> String {
-        let saved = self.labels.get(id).filter(|label| !label.is_empty());
-        saved.map_or(fallback, String::as_str).to_owned()
-    }
 }
 pub struct Manager {
     runtime: Runtime,
@@ -374,7 +349,10 @@ impl Manager {
     ) -> Result<bool> {
         match action {
             "load" => self.load(name, dispatch),
-            "unload" => self.unload(name, dispatch),
+            "unload" => {
+                ensure!(!crate::profile::is_core(&name.to_lowercase()), "{name} is a core mod. It is always on");
+                self.unload(name, dispatch)
+            }
             "reload" => {
                 let id = name.to_lowercase();
                 if matches!(
@@ -540,327 +518,13 @@ fn install(
     if id == "shinra-meter-asura" {
         return crate::shinra::install(root, runtime, owner, dispatch, chat, clock, services);
     }
-    if !matches!(
-        id,
-        "afker" | "auto-cutscene" | "no-more-motes" | "salt-remover" | "tera-swear-words"
-    ) {
-        return crate::extra_ports::install(
+    if crate::plugins::is_plugin(id) {
+        return crate::plugins::install(id, root, runtime, owner, dispatch, chat, clock, services);
+    }
+    crate::extra_ports::install(
             id, root, runtime, owner, dispatch, chat, clock, services,
-        );
-    }
-    let prefix = services.label(id, label(id));
-    let settings = if id == "tera-swear-words" {
-        None
-    } else {
-        Some(services.settings.get(id)?)
-    };
-    let mut cleanup = None;
-    match id {
-        "afker" => {
-            let settings = settings.as_ref().unwrap().clone();
-            let moved = Arc::new(Mutex::new(Some(clock())));
-            let updated = moved.clone();
-            let time = clock.clone();
-            let loc_type = dispatch
-                .flat_layout("C_PLAYER_LOCATION", Some(5))
-                .ok()
-                .flatten()
-                .and_then(|layout| layout.field("type"));
-            runtime.hook_lazy_readonly(
-                owner,
-                dispatch,
-                "C_PLAYER_LOCATION",
-                5,
-                HookOptions::default(),
-                move |dispatch, view, _, _| {
-                    let matched = match (loc_type, view.flat()) {
-                        (Some(field), Some(reader)) => {
-                            matches!(reader.read_u32(field), Some(0 | 1 | 5 | 6))
-                        }
-                        _ => view.parsed(dispatch).ok().is_some_and(|event| {
-                            matches!(integer(event.get("type")), Some(0 | 1 | 5 | 6))
-                        }),
-                    };
-                    if matched {
-                        *updated.lock().unwrap() = Some(time());
-                    }
-                    None
-                },
-            )?;
-            let moved_ref = moved.clone();
-            let enabled = settings.clone();
-            runtime.hook_raw(
-                owner,
-                dispatch,
-                "C_RETURN_TO_LOBBY",
-                HookOptions::default(),
-                move |_, _, _, _, _, _| {
-                    let last = moved_ref.lock().unwrap().unwrap_or(0);
-                    if enabled.enabled("enabled") && clock().saturating_sub(last) >= 3_600_000 {
-                        RawHookOutcome::Silenced
-                    } else {
-                        RawHookOutcome::Pass
-                    }
-                },
-            )?;
-            runtime.register_command(owner, &["afker"], move |_, dispatch, _| {
-                let enabled = settings.toggle("enabled", true)?;
-                chat.message(
-                    dispatch,
-                    Some(&prefix),
-                    if enabled { "Enabled" } else { "Disabled" },
-                )?;
-                Ok(Value::Null)
-            })?;
-            cleanup = Some(Arc::new(move || {
-                *moved.lock().unwrap() = None;
-            }) as Arc<dyn Fn() + Send + Sync>);
-        }
-        "auto-cutscene" => {
-            let settings = settings.as_ref().unwrap().clone();
-            let gate = settings.clone();
-            runtime.hook_parsed(
-                owner,
-                dispatch,
-                "S_PLAY_MOVIE",
-                1,
-                HookOptions::default(),
-                move |dispatch, event, _, _| {
-                    if !gate.enabled("enable") {
-                        return ParsedHookOutcome::Pass;
-                    }
-                    let mut reply = event.clone();
-                    reply.insert("unk".into(), FieldValue::Byte(1));
-                    let _ = dispatch.write_message(true, "C_END_MOVIE", Some(1), &reply);
-                    ParsedHookOutcome::Silenced
-                },
-            )?;
-            runtime.register_command(owner, &["skip"], move |_, dispatch, args| {
-                if args.is_empty() {
-                    let enabled = settings.toggle("enable", true)?;
-                    chat.message(
-                        dispatch,
-                        Some(&prefix),
-                        if enabled { ": Enabled" } else { ": Disabled" },
-                    )?;
-                }
-                Ok(Value::Null)
-            })?;
-        }
-        "no-more-motes" => {
-            let settings = settings.as_ref().unwrap().clone();
-            let gate = settings.clone();
-            runtime.hook_parsed(
-                owner,
-                dispatch,
-                "S_SPAWN_DROPITEM",
-                9,
-                HookOptions::default(),
-                move |_, event, _, _| {
-                    let id = integer(event.get("item"));
-                    if gate.enabled("enabled")
-                        && (matches!(id, Some(8001 | 8002))
-                            || (gate.enabled("mysticMode")
-                                && id.is_some_and(|id| (8008..=8023).contains(&id))))
-                    {
-                        ParsedHookOutcome::Silenced
-                    } else {
-                        ParsedHookOutcome::Pass
-                    }
-                },
-            )?;
-            runtime.register_command(owner, &["nmm"], move |_, dispatch, args| {
-                if args.first().is_none_or(String::is_empty) {
-                    let enabled = settings.toggle("enabled", true)?;
-                    chat.message(
-                        dispatch,
-                        Some(&prefix),
-                        if enabled { " enabled" } else { " disabled" },
-                    )?;
-                }
-                if args.first().is_some_and(|value| value == "mystic") {
-                    let enabled = settings.toggle("mysticMode", false)?;
-                    chat.message(
-                        dispatch,
-                        Some(&prefix),
-                        if enabled {
-                            "Mystic Mode enabled"
-                        } else {
-                            "Mystic Mode disabled"
-                        },
-                    )?;
-                }
-                Ok(Value::Null)
-            })?;
-        }
-        "salt-remover" => {
-            let settings = settings.as_ref().unwrap().clone();
-            let gate = settings.clone();
-            let options = HookOptions {
-                order: 999999999.0,
-                filter: HookFilter {
-                    fake: None,
-                    ..Default::default()
-                },
-                once: false,
-            };
-            runtime.hook_parsed(
-                owner,
-                dispatch,
-                "S_SYSTEM_MESSAGE",
-                1,
-                options,
-                move |dispatch, event, _, _| {
-                    if gate.enabled("enabled") {
-                        if let Some(message) = string(event.get("message")) {
-                            if dispatch
-                                .parse_system_message(message)
-                                .is_ok_and(|message| SALT_MESSAGES.contains(&message.id.as_str()))
-                            {
-                                return ParsedHookOutcome::Silenced;
-                            }
-                        }
-                    }
-                    ParsedHookOutcome::Pass
-                },
-            )?;
-            let gate = settings.clone();
-            runtime.hook_raw(
-                owner,
-                dispatch,
-                "S_ABNORMALITY_FAIL",
-                options,
-                move |_, _, _, _, _, _| {
-                    if gate.enabled("enabled") {
-                        RawHookOutcome::Silenced
-                    } else {
-                        RawHookOutcome::Pass
-                    }
-                },
-            )?;
-            let gate = settings.clone();
-            runtime.hook_parsed(
-                owner,
-                dispatch,
-                "S_CREST_MESSAGE",
-                2,
-                options,
-                move |_, event, _, _| {
-                    if integer(event.get("type")) == Some(6) && gate.enabled("enabled") {
-                        ParsedHookOutcome::Silenced
-                    } else {
-                        ParsedHookOutcome::Pass
-                    }
-                },
-            )?;
-            runtime.register_command(owner, &["salt"], move |_, dispatch, args| {
-                if args.is_empty() {
-                    let enabled = settings.toggle("enabled", true)?;
-                    chat.message(
-                        dispatch,
-                        Some(&prefix),
-                        if enabled {
-                            "Salt remover enabled"
-                        } else {
-                            "Salt remover disabled"
-                        },
-                    )?;
-                }
-                Ok(Value::Null)
-            })?;
-        }
-        "tera-swear-words" => {
-            for (name, version) in [
-                ("S_CHAT", 3),
-                ("S_WHISPER", 3),
-                ("S_PRIVATE_CHAT", 1),
-                ("C_CHAT", 1),
-                ("C_WHISPER", 1),
-            ] {
-                runtime.hook_parsed(
-                    owner,
-                    dispatch,
-                    name,
-                    version,
-                    HookOptions {
-                        order: 100.0,
-                        ..Default::default()
-                    },
-                    |_, event, _, _| {
-                        if let Some(FieldValue::String(message)) = event.get_mut("message") {
-                            *message = unfilter(message);
-                        }
-                        ParsedHookOutcome::Modified
-                    },
-                )?;
-            }
-        }
-        _ => anyhow::bail!("No native port for {id}"),
-    }
-    Ok(Port {
-        owner: owner.clone(),
-        settings,
-        save: matches!(id, "afker" | "no-more-motes"),
-        cleanup,
-        poll: None,
-        save_state: None,
-        restore_state: None,
-    })
+        )
 }
-pub fn unfilter(message: &str) -> String {
-    let mut output = String::new();
-    let mut remaining = message;
-    while let Some(start) = remaining.find("<FONT>") {
-        output.push_str(&remaining[..start]);
-        let tail = &remaining[start + 6..];
-        let Some(end) = tail.find("</FONT>") else {
-            output.push_str(&remaining[start..]);
-            return output;
-        };
-        let content = &tail[..end];
-        if content
-            .chars()
-            .any(|c| matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}'))
-        {
-            output.push_str("<FONT>");
-            remaining = tail;
-            continue;
-        }
-        output.push_str("<FONT></FONT>");
-        output.push_str(content);
-        remaining = &tail[end + 7..];
-    }
-    output.push_str(remaining);
-    output
-}
-const SALT_MESSAGES: &[&str] = &[
-    "SMT_GACHA_REWARD",
-    "SMT_MAX_ENCHANT_SUCCEED",
-    "SMT_PREMIUMCOMPOSE_REWARD",
-    "SMT_SKILL_FAIL_CATEGORY",
-    "SMT_ITEM_USED",
-    "SMT_ITEM_DELETED",
-    "SMT_CONVERT_EVENT_SEED_SUCCESS",
-    "SMT_CONVERT_EVENT_SEED_FAIL",
-    "SMT_ENCHANT_FAILED",
-    "SMT_BATTLE_PARTY_DIE",
-    "SMT_BATTLE_PARTY_RESURRECT",
-    "SMT_CANNOT_TAKE_EQUIPMENT_EXP",
-    "SMT_BAN_PARTY_PARTYPLAYER_BF_FAIL",
-    "SMT_HUNTINGZONE_EVENT_ANNOUNCE",
-    "SMT_GOLDENBELL_MESSAGE",
-    "SMT_FISHING_REWARD",
-    "SMT_GQUEST_NORMAL_ACCEPT",
-    "SMT_GQUEST_NORMAL_COMPLETE",
-    "SMT_GQUEST_NORMAL_FAIL_OVERTIME",
-    "SMT_GQUEST_NORMAL_END_NOTICE",
-    "SMT_GQUEST_NORMAL_CARRYOUT",
-    "SMT_GQUEST_OCCUPY_ACCEPT",
-    "SMT_GQUEST_OCCUPY_COMPLETE",
-    "SMT_GQUEST_OCCUPY_FAIL_OVERTIME",
-    "SMT_GQUEST_NORMAL_CANCEL",
-    "SMT_GQUEST_FAIL_ACCEPT",
-];
 
 fn compute_reload_order(
     original_order: &[String],

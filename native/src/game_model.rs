@@ -6,7 +6,7 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use indexmap::IndexMap;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, HashSet},
     sync::{
@@ -14,79 +14,9 @@ use std::{
         Arc, Mutex,
     },
 };
-use toolbox_core::{Dispatch, FieldValue, HookFilter, HookOptions, Name};
-pub type Packet = BTreeMap<Name, FieldValue>;
-pub fn value(field: &FieldValue) -> Value {
-    match field {
-        FieldValue::Bool(v) => json!(v),
-        FieldValue::Byte(v) => json!(v),
-        FieldValue::Int16(v) => json!(v),
-        FieldValue::UInt16(v) => json!(v),
-        FieldValue::Int32(v) => json!(v),
-        FieldValue::UInt32(v) => json!(v),
-        FieldValue::Int64(v) => json!(v),
-        FieldValue::UInt64(v) => json!(v),
-        FieldValue::Float(v) => json!(f64::from(*v)),
-        FieldValue::Double(v) | FieldValue::Angle(v) => json!(v),
-        FieldValue::String(v) => json!(v),
-        FieldValue::Array(v) => Value::Array(v.iter().map(value).collect()),
-        FieldValue::Object(v) => Value::Object(packet(v)),
-        FieldValue::Vec3(v) | FieldValue::Vec3fa(v) => json!({"x":v.x,"y":v.y,"z":v.z}),
-        FieldValue::SkillId(v) | FieldValue::SkillId32(v) => {
-            json!({"id":v.id,"type":v.kind,"npc":v.npc,"huntingZoneId":v.hunting_zone_id,"reserved":v.reserved})
-        }
-        FieldValue::Customize(v) => {
-            json!({"unk":v.unk,"skinColor":v.skin_color,"faceStyle":v.face_style,"faceDecal":v.face_decal,"hairStyle":v.hair_style,"hairColor":v.hair_color,"voice":v.voice,"tattoos":v.tattoos})
-        }
-        FieldValue::Bytes(v) => json!({"type":"Buffer","data":v}),
-    }
-}
-pub fn packet(fields: &Packet) -> Map<String, Value> {
-    fields
-        .iter()
-        .map(|(name, field)| (name.to_string(), value(field)))
-        .collect()
-}
-/// Only the named fields of a packet, for one that is too big to convert whole.
-pub fn fields(fields: &Packet, names: &[&str]) -> Value {
-    let field = |name: &&str| Some((name.to_string(), value(fields.get(*name)?)));
-    Value::Object(names.iter().filter_map(field).collect())
-}
-
-/// Converts a parsed packet to JSON at most once per `(Dispatch::current_packet_epoch, version)`
-/// on the current session thread so multiple hooks observing the same packet share one `Arc<Value>`.
-pub fn shared_packet(dispatch: &Dispatch, version: u32, fields: &Packet) -> Arc<Value> {
-    let epoch = dispatch.current_packet_epoch();
-    if epoch == 0 {
-        return Arc::new(Value::Object(packet(fields)));
-    }
-    use std::cell::RefCell;
-    thread_local! {
-        static CACHE: RefCell<[(u64, u32, Option<Arc<Value>>); 4]> =
-            const { RefCell::new([(0, 0, None), (0, 0, None), (0, 0, None), (0, 0, None)]) };
-        static NEXT_SLOT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    }
-    CACHE.with(|cache| {
-        {
-            let slots = cache.borrow();
-            for &(cached_epoch, cached_ver, ref val) in slots.iter() {
-                if cached_epoch == epoch && cached_ver == version {
-                    if let Some(arc) = val {
-                        return Arc::clone(arc);
-                    }
-                }
-            }
-        }
-        let arc = Arc::new(Value::Object(packet(fields)));
-        let slot = NEXT_SLOT.with(|next| {
-            let i = next.get();
-            next.set((i + 1) & 3);
-            i
-        });
-        cache.borrow_mut()[slot] = (epoch, version, Some(Arc::clone(&arc)));
-        arc
-    })
-}
+use toolbox_core::{Dispatch, FieldValue, HookFilter, HookOptions};
+pub use toolbox_plugin::game_model::{fields, packet, value, Abnormality, Container, InventoryItem, Item, Packet};
+pub use toolbox_plugin::host::shared_packet;
 fn options() -> HookOptions {
     HookOptions {
         order: -10000.0,
@@ -211,12 +141,6 @@ pub struct Me {
     runtime: Runtime,
     clock: Millis,
     abnormalities: Mutex<Option<IndexMap<u32, Abnormality>>>,
-}
-#[derive(Clone)]
-pub struct Abnormality {
-    pub id: u32,
-    pub stacks: u32,
-    pub until: i128,
 }
 impl Me {
     pub fn new(data: Arc<ClientData>, runtime: Runtime, clock: Millis) -> Arc<Self> {
@@ -650,12 +574,6 @@ impl Me {
 }
 
 #[derive(Clone)]
-pub struct InventoryItem {
-    pub fields: Map<String, Value>,
-    pub data: Option<crate::client_data::Attributes>,
-}
-pub type Item = Arc<Mutex<InventoryItem>>;
-#[derive(Clone)]
 pub struct Pocket {
     pub size: Value,
     pub loot_priority: Value,
@@ -686,15 +604,6 @@ pub struct Inventory {
     state: Mutex<InventoryState>,
     me: Arc<Me>,
     runtime: Runtime,
-}
-#[derive(Clone, Copy)]
-pub enum Container {
-    All,
-    Equipment,
-    Bag,
-    Pocket(u32),
-    Pockets,
-    BagOrPockets,
 }
 impl Inventory {
     pub fn new(me: Arc<Me>, runtime: Runtime) -> Arc<Self> {

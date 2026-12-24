@@ -73,7 +73,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     if matches!(
         args.first().and_then(|arg| arg.to_str()),
-        Some("--update-check" | "--update-download")
+        Some("--update-check" | "--update-download" | "--mod-download" | "--mod-check")
     ) {
         return run_update_helper(&root, &args);
     }
@@ -161,6 +161,20 @@ fn run_update_helper(root: &Path, args: &[OsString]) -> Result<(), Box<dyn std::
                 }
             })?;
             Ok(serde_json::json!({ "ok": version }))
+        })(),
+        // Mods have their own list, so this never looks at app releases.
+        "--mod-check" => updates::plugins::check(root, current).map(|()| serde_json::json!({ "ok": "" })),
+        "--mod-download" => (|| -> anyhow::Result<serde_json::Value> {
+            let names: Vec<String> = args.iter().skip(2).filter_map(|arg| arg.to_str()).map(str::to_owned).collect();
+            let mut shown = u64::MAX;
+            toolbox_native::mod_store::download(root, current, &names, &mut |done, total| {
+                let percent = done.saturating_mul(100) / total.max(1);
+                if percent != shown {
+                    shown = percent;
+                    write_helper_line(&serde_json::json!({ "progress": [done, total] }));
+                }
+            })?;
+            Ok(serde_json::json!({ "ok": "" }))
         })(),
         _ => Err(anyhow::anyhow!("Unknown update helper mode")),
     };

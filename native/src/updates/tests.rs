@@ -97,15 +97,15 @@ fn unset_repository_contacts_nothing() {
 
 /// A loopback stand-in for GitHub: serves `files` by path (404 otherwise)
 /// and records each request line.
-struct FakeGitHub {
-    base: String,
-    files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+pub(super) struct FakeGitHub {
+    pub(super) base: String,
+    pub(super) files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     requests: Arc<Mutex<Vec<String>>>,
     interrupt: Arc<Mutex<Option<String>>>,
 }
 
 impl FakeGitHub {
-    fn start() -> Self {
+    pub(super) fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let files: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::default();
@@ -610,4 +610,119 @@ fn release_notes_are_short_plain_text() {
     assert_eq!(r.notes, "Faster startup  •  Fix latency");
     assert!(release_summary("").contains("No summary"));
     assert!(release_summary(&"界".repeat(500)).chars().count() <= 240);
+}
+
+mod mod_files {
+    use super::*;
+    use crate::updates::packs::{self, Pack};
+
+    /// A pack of two files, served by a stand-in for GitHub.
+    fn pack(github: &FakeGitHub, version: &str) -> (Pack, String) {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("in/modules/some-mod");
+        fs::create_dir_all(folder.join("data")).unwrap();
+        fs::write(folder.join("data/big.gpk"), format!("effects {version}").repeat(500)).unwrap();
+        fs::write(folder.join("list.json"), format!("[{version:?}]")).unwrap();
+        fs::write(folder.join("config.json"), "{}").unwrap();
+        let out = temp.path().join("out");
+        let packs = packs::make(&temp.path().join("in"), &["some-mod".into()], &|path| path.ends_with("config.json"), &out).unwrap();
+        let archive = fs::read(out.join("mod-some-mod.zip")).unwrap();
+        github.files.lock().unwrap().insert(format!("/{version}/mod-some-mod.zip"), archive);
+        (packs[0].clone(), format!("{}/{version}/mod-some-mod.zip", github.base))
+    }
+    fn big(root: &Path) -> String {
+        fs::read_to_string(root.join("modules/some-mod/data/big.gpk")).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_pack_is_downloaded_checked_and_put_in_place() {
+        let github = FakeGitHub::start();
+        let (one, url) = pack(&github, "one");
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let settings = root.join("modules/some-mod/config.json");
+        fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        fs::write(&settings, "mine").unwrap();
+        assert!(!one.is_ready(root));
+        assert!(packs::place_pack(root, &one).is_err());
+        let mut seen = (0, 0);
+        packs::fetch(root, "0.4.0", &one, &url, &mut |done, total| seen = (done, total)).unwrap();
+        assert_eq!(seen, (one.size, one.size));
+        // Nothing changes for the mod until it is put in place.
+        assert!(!one.is_ready(root) && big(root).is_empty());
+        // Downloaded already: no second download.
+        packs::fetch(root, "0.4.0", &one, &url, &mut |_, _| {}).unwrap();
+        assert_eq!(github.requests.lock().unwrap().len(), 1);
+        packs::place_pack(root, &one).unwrap();
+        assert!(one.is_ready(root) && big(root).starts_with("effects one"));
+        assert_eq!(fs::read_to_string(&settings).unwrap(), "mine");
+        assert_eq!(fs::read_dir(root.join("update/mods")).unwrap().count(), 0);
+
+        // A later version with other files: the old ones don't count anymore.
+        let (two, url) = pack(&github, "two");
+        assert!(one.is_ready(root) && !two.is_ready(root));
+        packs::fetch(root, "0.4.1", &two, &url, &mut |_, _| {}).unwrap();
+        packs::place_pack(root, &two).unwrap();
+        assert!(two.is_ready(root) && !one.is_ready(root) && big(root).starts_with("effects two"));
+
+        // Leaving frees the space and keeps the settings.
+        two.delete_from(&root.join("modules/some-mod"));
+        assert!(!two.is_ready(root) && !root.join("modules/some-mod/data").exists());
+        assert_eq!(fs::read_to_string(&settings).unwrap(), "mine");
+    }
+
+    #[test]
+    fn a_wrong_or_missing_pack_changes_nothing() {
+        let github = FakeGitHub::start();
+        let (one, url) = pack(&github, "one");
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let key = "/one/mod-some-mod.zip".to_owned();
+        let good = github.files.lock().unwrap().remove(&key).unwrap();
+        let error = packs::fetch(root, "0.4.0", &one, &url, &mut |_, _| {}).unwrap_err();
+        assert!(error.to_string().contains("aren't on GitHub for version 0.4.0"), "{error:#}");
+        let mut bad = good.clone();
+        *bad.last_mut().unwrap() ^= 1;
+        github.files.lock().unwrap().insert(key, bad);
+        assert!(packs::fetch(root, "0.4.0", &one, &url, &mut |_, _| {}).is_err());
+        assert!(!root.join("modules").exists() && !root.join("update/mods/some-mod").exists());
+        // A copy placed by hand is used instead, but only the right one.
+        let local = root.join(packs::LOCAL_FOLDER);
+        fs::create_dir_all(&local).unwrap();
+        fs::write(local.join(&one.archive), &good).unwrap();
+        let before = github.requests.lock().unwrap().len();
+        packs::fetch(root, "0.4.0", &one, &url, &mut |_, _| {}).unwrap();
+        assert_eq!(github.requests.lock().unwrap().len(), before);
+        // Damaged after the download: refused before anything is replaced.
+        fs::create_dir_all(root.join("modules/some-mod/data")).unwrap();
+        fs::write(root.join("modules/some-mod/data/big.gpk"), "old").unwrap();
+        fs::write(root.join("update/mods/some-mod/list.json"), "[\"bad\"]").unwrap();
+        assert!(packs::place_pack(root, &one).is_err());
+        assert_eq!(big(root), "old");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_in_use_waits_and_the_next_try_continues() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let github = FakeGitHub::start();
+        let (one, url) = pack(&github, "one");
+        let (two, next) = pack(&github, "two");
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        packs::fetch(root, "0.4.0", &one, &url, &mut |_, _| {}).unwrap();
+        packs::place_pack(root, &one).unwrap();
+        packs::fetch(root, "0.4.1", &two, &next, &mut |_, _| {}).unwrap();
+        // The game reads the second file.
+        let game = fs::OpenOptions::new().read(true).share_mode(1).open(root.join("modules/some-mod/list.json")).unwrap();
+        let error = packs::place_pack(root, &two).unwrap_err();
+        assert!(error.to_string().contains("Close TERA"), "{error:#}");
+        assert!(!one.is_ready(root) && !two.is_ready(root));
+        drop(game);
+        let asked = github.requests.lock().unwrap().len();
+        packs::fetch(root, "0.4.1", &two, &next, &mut |_, _| {}).unwrap();
+        assert_eq!(github.requests.lock().unwrap().len(), asked, "nothing is downloaded twice");
+        packs::place_pack(root, &two).unwrap();
+        assert!(two.is_ready(root));
+    }
 }

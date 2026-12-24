@@ -195,7 +195,7 @@ impl Manager {
         self.language().fill(key, values).into()
     }
     pub(super) fn set(&self, key: &'static str, value: impl Into<Value>) {
-        self.screen.send(Action::Set(key, value.into()));
+        self.screen.send(Action::Set(key.into(), value.into()));
     }
 
     /// The mod or its settings have news.

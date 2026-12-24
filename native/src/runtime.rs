@@ -1,6 +1,5 @@
 //! Cloneable session resource handle. Locks are never held during callbacks.
 use anyhow::{ensure, Context, Result};
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -13,31 +12,7 @@ use toolbox_core::{
     CowHookOutcome, Dispatch, EventMetadata, FieldValue, HookOptions, Name, PacketView,
     ParsedHookOutcome, RawHookOutcome,
 };
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum Scope {
-    Global,
-    Client(u64),
-    Network(u64),
-}
-#[derive(Clone, Debug)]
-pub struct Owner {
-    id: u64,
-    pub module: String,
-    pub scope: Scope,
-    tag: String,
-    active: Arc<AtomicBool>,
-}
-impl Owner {
-    pub fn is_active(&self) -> bool {
-        self.active.load(Ordering::Acquire)
-    }
-    pub fn hook_tag(&self) -> &str {
-        &self.tag
-    }
-    pub(crate) fn identity(&self) -> usize {
-        Arc::as_ptr(&self.active) as usize
-    }
-}
+pub use toolbox_plugin::runtime::{Owner, Scope};
 type Callback = Arc<dyn Fn(&mut Runtime, &mut Dispatch, &Value) -> Result<()> + Send + Sync>;
 type Command = Arc<dyn Fn(&mut Runtime, &mut Dispatch, &[String]) -> Result<Value> + Send + Sync>;
 #[derive(Clone)]
@@ -138,6 +113,11 @@ impl Runtime {
             .owners
             .get(&(module.to_lowercase(), scope.clone()))
             .map(|owner| owner.as_ref().clone())
+    }
+    /// An error once the owner is unloaded.
+    pub(crate) fn check(&self, owner: &Owner) -> Result<()> {
+        ensure!(self.state.lock().unwrap().valid(owner), "Module scope is unloaded");
+        Ok(())
     }
     fn enter(&self) -> Result<Depth> {
         let depth = self.depth.fetch_add(1, Ordering::AcqRel);
@@ -383,7 +363,7 @@ impl Runtime {
             Arc::make_mut(entries).retain(|entry| entry.id != id);
         }
     }
-    pub(crate) fn has_listeners(&self, event: &str) -> bool {
+    pub fn has_listeners(&self, event: &str) -> bool {
         self.state
             .lock()
             .unwrap()

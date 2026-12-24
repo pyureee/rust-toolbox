@@ -75,7 +75,7 @@ pub(super) fn stage_with(
         }).await?;
         anyhow::Ok((bytes, signature, manifest))
     })?;
-    extract(&archive, &manifest, &incoming.path().join(install::STAGED_FILES))?;
+    extract(&archive, &manifest.files, &incoming.path().join(install::STAGED_FILES), true)?;
     fs::remove_file(&archive)?;
     fs::write(incoming.path().join(PACKAGE_MANIFEST), &bytes)?;
     fs::write(incoming.path().join(PACKAGE_SIGNATURE), &signature)?;
@@ -88,6 +88,43 @@ pub(super) fn stage_with(
     }
     install::clear_skipped(install);
     Ok(manifest.version)
+}
+
+/// Downloads one archive, checked against `expected`. Blocks until it is done.
+pub(super) fn download_archive(
+    url: &str,
+    current: &str,
+    path: &Path,
+    expected: &Blob,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(async {
+        let client = reqwest::Client::builder()
+            .no_hickory_dns()
+            .connect_timeout(Duration::from_secs(10))
+            .read_timeout(Duration::from_secs(30))
+            .build()?;
+        let mut transfer = DownloadState::default();
+        super::retry_transfer(async || {
+            download(&client, url, current, path, expected, &mut transfer, progress).await
+        }).await
+    })
+}
+
+/// A small file, in memory.
+pub(super) fn download_small(url: &str, current: &str, limit: usize) -> Result<Vec<u8>> {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    runtime.block_on(async {
+        let client = reqwest::Client::builder()
+            .no_hickory_dns()
+            .connect_timeout(Duration::from_secs(10))
+            .read_timeout(Duration::from_secs(30))
+            .build()?;
+        super::retry_transfer(async || fetch_small(&client, url, current, limit).await).await
+    })
 }
 
 fn request(client: &reqwest::Client, url: &str, current: &str) -> reqwest::RequestBuilder {
@@ -214,11 +251,11 @@ async fn download(
     Ok(())
 }
 
-/// Unpacks only the files the signed list names, checking each one.
-fn extract(archive: &Path, manifest: &Manifest, into: &Path) -> Result<()> {
+/// Unpacks only the listed files, checking each one.
+pub(super) fn extract(archive: &Path, files: &[Blob], into: &Path, flush: bool) -> Result<()> {
     let mut zip = zip::ZipArchive::new(fs::File::open(archive)?)
         .context("The update package isn't a readable zip")?;
-    for entry in &manifest.files {
+    for entry in files {
         let mut source = match zip.by_name(&entry.path) {
             Ok(source) => source,
             Err(_) => bail!("The update package is missing {}", entry.path),
@@ -232,7 +269,9 @@ fn extract(archive: &Path, manifest: &Manifest, into: &Path) -> Result<()> {
             "{} in the update package is damaged",
             entry.path
         );
-        out.sync_all()?;
+        if flush {
+            out.sync_all()?;
+        }
     }
     Ok(())
 }

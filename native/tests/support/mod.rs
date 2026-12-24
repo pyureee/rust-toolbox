@@ -3,58 +3,56 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
-use toolbox_native::{
-    translate::backend::{Backend, BackendFactory, Completion, Request},
-    transport::WakeSlot,
-};
-pub struct TranslationFactory;
-struct Client {
-    ready: Mutex<Vec<Completion>>,
-    closed: AtomicBool,
+use toolbox_native::transport::WakeSlot;
+use toolbox_plugin::web::{self, Answer, Reply, Web};
+/// Answers what Translate Chat asks the internet.
+pub struct Translator;
+struct Ready(Mutex<Option<std::result::Result<Answer, String>>>);
+impl Reply for Ready {
+    fn poll(&self) -> Option<std::result::Result<Answer, String>> {
+        self.0.lock().unwrap().take()
+    }
 }
-pub fn translated(text: &str, target: &str) -> std::result::Result<Option<String>, String> {
+fn translated(text: &str, source: &str, target: &str) -> std::result::Result<String, String> {
     if text == "network failure" {
         return Err("fixture network failure".into());
     }
-    Ok(Some(match (text, target) {
+    Ok(match (text, target) {
+        ("какой это язык", _) => format!("from {source} to {target}"),
         ("hello world", "ja") => "こんにちは".into(),
         ("hello world", _) => "Hallo Welt".into(),
         ("Привет мир", _) => "Grüße von mir".into(),
         ("unchanged", _) => "unchanged".into(),
         ("format-only", _) => "你好".into(),
         _ => format!("translated:{text}"),
-    }))
+    })
 }
-impl BackendFactory for TranslationFactory {
-    fn create(&self, _wake: WakeSlot) -> Result<Arc<dyn Backend>> {
-        Ok(Arc::new(Client {
-            ready: Mutex::new(vec![]),
-            closed: AtomicBool::new(false),
-        }))
-    }
-}
-impl Backend for Client {
-    fn submit(&self, request: Request) -> Result<()> {
-        anyhow::ensure!(
-            !self.closed.load(Ordering::Acquire),
-            "Closed fixture translator"
-        );
-        self.ready.lock().unwrap().push(Completion {
-            id: request.id,
-            result: if request.text == "какой это язык" {
-                Ok(Some(format!("from {} to {}", request.source, request.target)))
-            } else {
-                translated(&request.text, &request.target)
-            },
+/// One value of a form, readable again.
+fn field(form: &str, name: &str) -> String {
+    let value = form.split('&').find_map(|part| part.strip_prefix(name)?.strip_prefix('=')).unwrap();
+    let mut bytes = value.bytes();
+    let mut text = vec![];
+    while let Some(byte) = bytes.next() {
+        text.push(match byte {
+            b'+' => b' ',
+            b'%' => {
+                let code = [bytes.next().unwrap(), bytes.next().unwrap()];
+                u8::from_str_radix(std::str::from_utf8(&code).unwrap(), 16).unwrap()
+            }
+            byte => byte,
         });
-        Ok(())
     }
-    fn take(&self) -> Vec<Completion> {
-        std::mem::take(&mut *self.ready.lock().unwrap())
-    }
-    fn close(&self) {
-        self.closed.store(true, Ordering::Release);
-        self.ready.lock().unwrap().clear();
+    String::from_utf8(text).unwrap()
+}
+impl Web for Translator {
+    fn send(&self, request: web::Request, _wake: Option<toolbox_plugin::transport::Wake>) -> Result<Box<dyn Reply>> {
+        let form = String::from_utf8(request.body)?;
+        let answer = translated(&field(&form, "q"), &field(&form, "sl"), &field(&form, "tl"));
+        let answer = answer.map(|text| Answer {
+            status: 200,
+            body: serde_json::json!({"sentences":[{"trans":text}]}).to_string().into_bytes(),
+        });
+        Ok(Box::new(Ready(Mutex::new(Some(answer)))))
     }
 }
 

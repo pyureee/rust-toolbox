@@ -19,24 +19,80 @@ crossbeam-channel = "0.5"
 chrono = "0.4.45"
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 indexmap = { version = "2", features = ["serde"] }
-icu_collator = "2"
-icu_locale_core = "2"
 reqwest = { version = "0.12", default-features = false, features = ["native-tls", "hickory-dns"] }
 # Update packages: Ed25519 signatures and the release zip (both already in Cargo.lock).
 ring = "0.17"
 zip = { version = "=9.5.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 tokio = { version = "1", features = ["rt", "time", "net", "sync", "macros"] }
 serde = { version = "1.0", features = ["derive"] }
-regex = "1"
-roxmltree = "0.21"
 # Settings keep their order, like in the app, where GPUI switches this on.
 serde_json = { version = "1.0", features = ["float_roundtrip", "raw_value", "preserve_order"] }
 sha2 = "0.10"
 tempfile = "3"
 toolbox-core = { path = "../crates/toolbox-core" }
 toolbox-meter = { path = "../meter", optional = true }
+toolbox-plugin = { path = "../crates/toolbox-plugin", features = ["host"] }
 toolbox-tcc = { path = "../tcc" }
+# What the app itself needs from downloaded mods.
+toolbox-mod-achievement-tracker = { path = "../mods/achievement-tracker", default-features = false }
+toolbox-mod-auto-boss-cards = { path = "../mods/auto-boss-cards", default-features = false }
+toolbox-mod-auto-pot = { path = "../mods/auto-pot", default-features = false }
+toolbox-mod-battle-notify = { path = "../mods/battle-notify", default-features = false }
+toolbox-mod-broker-watcher = { path = "../mods/broker-watcher", default-features = false }
+toolbox-mod-dynamic-day = { path = "../mods/dynamic-day", default-features = false }
+toolbox-mod-fps-utils = { path = "../mods/fps-utils", default-features = false }
+toolbox-mod-lotus-cycle = { path = "../mods/lotus-cycle", default-features = false }
+toolbox-mod-party-deaths-notifier = { path = "../mods/party-deaths-notifier", default-features = false }
+toolbox-mod-preset-switch = { path = "../mods/preset-switch", default-features = false }
+toolbox-mod-resistance-tracker = { path = "../mods/resistance-tracker", default-features = false }
+toolbox-mod-translate-chat = { path = "../mods/translate-chat", default-features = false }
+toolbox-mod-true-everful-nostrum = { path = "../mods/true-everful-nostrum", default-features = false }
+toolbox-mod-warrior-edge-ui = { path = "../mods/warrior-edge-ui", default-features = false }
+toolbox-mod-warrior-scythe-counter = { path = "../mods/warrior-scythe-counter", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "=0.62.2", features = ["Win32_Media_Speech", "Win32_System_Com", "Win32_Globalization"] }
 windows-sys = { version = "0.61.2", features = ["Win32_Media", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_Globalization", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Diagnostics_Debug", "Win32_System_Memory", "Win32_Security"] }
+
+[dev-dependencies]
+# Tests run the downloaded mods without a DLL.
+toolbox-mod-achievement-tracker = { path = "../mods/achievement-tracker" }
+toolbox-mod-afker = { path = "../mods/afker" }
+toolbox-mod-anti-bodyblock = { path = "../mods/anti-bodyblock" }
+toolbox-mod-anywhere = { path = "../mods/anywhere" }
+toolbox-mod-auto-banker = { path = "../mods/auto-banker" }
+toolbox-mod-auto-boss-cards = { path = "../mods/auto-boss-cards" }
+toolbox-mod-auto-cutscene = { path = "../mods/auto-cutscene" }
+toolbox-mod-auto-loot = { path = "../mods/auto-loot" }
+toolbox-mod-auto-negotiate = { path = "../mods/auto-negotiate" }
+toolbox-mod-auto-pet = { path = "../mods/auto-pet" }
+toolbox-mod-auto-pot = { path = "../mods/auto-pot" }
+toolbox-mod-auto-vanguard = { path = "../mods/auto-vanguard" }
+toolbox-mod-auto-wine = { path = "../mods/auto-wine" }
+toolbox-mod-backstabs-manager = { path = "../mods/backstabs-manager" }
+toolbox-mod-barsetrum-js = { path = "../mods/barsetrum.js" }
+toolbox-mod-battle-notify = { path = "../mods/battle-notify" }
+toolbox-mod-broker-watcher = { path = "../mods/broker-watcher" }
+toolbox-mod-card-fusion = { path = "../mods/card-fusion" }
+toolbox-mod-dynamic-day = { path = "../mods/dynamic-day" }
+toolbox-mod-fps-utils = { path = "../mods/fps-utils" }
+toolbox-mod-friendlist-fix = { path = "../mods/friendlist-fix" }
+toolbox-mod-generic-box-opener-item-user = { path = "../mods/generic-box-opener-item-user" }
+toolbox-mod-instant-everything = { path = "../mods/instant-everything" }
+toolbox-mod-itemcachelight = { path = "../mods/itemcachelight" }
+toolbox-mod-justspamf = { path = "../mods/justspamf" }
+toolbox-mod-lotus-cycle = { path = "../mods/lotus-cycle" }
+toolbox-mod-no-more-delayed-buffs = { path = "../mods/no-more-delayed-buffs" }
+toolbox-mod-no-more-motes = { path = "../mods/no-more-motes" }
+toolbox-mod-nomoreinventorylag-master = { path = "../mods/nomoreinventorylag-master" }
+toolbox-mod-party-deaths-notifier = { path = "../mods/party-deaths-notifier" }
+toolbox-mod-pinger-js = { path = "../mods/pinger.js" }
+toolbox-mod-preset-switch = { path = "../mods/preset-switch" }
+toolbox-mod-resistance-tracker = { path = "../mods/resistance-tracker" }
+toolbox-mod-salt-remover = { path = "../mods/salt-remover" }
+toolbox-mod-tera-swear-words = { path = "../mods/tera-swear-words" }
+toolbox-mod-translate-chat = { path = "../mods/translate-chat" }
+toolbox-mod-true-everful-nostrum = { path = "../mods/true-everful-nostrum" }
+toolbox-mod-warrior-edge-ui = { path = "../mods/warrior-edge-ui" }
+toolbox-mod-warrior-scythe-counter = { path = "../mods/warrior-scythe-counter" }
+toolbox-mod-yarm = { path = "../mods/yarm" }

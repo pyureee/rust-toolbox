@@ -1251,7 +1251,7 @@ mod tests {
                 logger: None,
                 game_pid: 1,
                 input: Some(Arc::new(FakeFactory(session.clone()))),
-                translation: None,
+                web: None,
                 external: None,
                 client_id: 1,
                 server_id: json!(1),

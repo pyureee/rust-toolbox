@@ -23,6 +23,13 @@ pub struct Module {
     #[serde(default)]
     pub reloadable: bool,
 }
+/// The mods Toolbox can't do without. They are always there and always on, so other mods
+/// can count on them.
+pub const CORE: [&str; 6] =
+    ["command", "tera-game-state", "library", "external-interface", "shinra-meter-asura", "bugfix"];
+pub fn is_core(id: &str) -> bool {
+    CORE.contains(&id)
+}
 impl Module {
     /// Whether this build can run the mod, so that it can be on.
     pub fn is_ported(&self) -> bool {

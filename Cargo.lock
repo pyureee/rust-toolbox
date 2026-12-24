@@ -5671,7 +5671,7 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "toolbox-core"
-version = "0.2.71"
+version = "0.4.0-beta.4"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5699,6 +5699,438 @@ dependencies = [
 ]
 
 [[package]]
+name = "toolbox-mod-achievement-tracker"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-afker"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-anti-bodyblock"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "indexmap",
+ "serde_json",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-anywhere"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-auto-banker"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-auto-boss-cards"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "indexmap",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toolbox-core",
+ "toolbox-native",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-auto-cutscene"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-auto-loot"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "indexmap",
+ "serde_json",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-auto-negotiate"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-auto-pet"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-auto-pot"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "tempfile",
+ "toolbox-core",
+ "toolbox-native",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-auto-vanguard"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-auto-wine"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "tempfile",
+ "toolbox-core",
+ "toolbox-native",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-backstabs-manager"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-barsetrum-js"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-battle-notify"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "indexmap",
+ "serde_json",
+ "tempfile",
+ "toolbox-core",
+ "toolbox-native",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-broker-watcher"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "chrono",
+ "indexmap",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toolbox-core",
+ "toolbox-native",
+ "toolbox-plugin",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "toolbox-mod-card-fusion"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-dynamic-day"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "serde_json",
+ "tempfile",
+ "toolbox-native",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-fps-utils"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "indexmap",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toolbox-core",
+ "toolbox-native",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-friendlist-fix"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-generic-box-opener-item-user"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-instant-everything"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-itemcachelight"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "sha2",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-justspamf"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-lotus-cycle"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "indexmap",
+ "serde_json",
+ "tempfile",
+ "toolbox-core",
+ "toolbox-native",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-no-more-delayed-buffs"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-no-more-motes"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-nomoreinventorylag-master"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-party-deaths-notifier"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-pinger-js"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-preset-switch"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "crossbeam-channel",
+ "indexmap",
+ "regex",
+ "ring",
+ "roxmltree 0.21.2",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toolbox-core",
+ "toolbox-native",
+ "toolbox-plugin",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "toolbox-mod-resistance-tracker"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "indexmap",
+ "serde_json",
+ "tempfile",
+ "toolbox-core",
+ "toolbox-native",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-salt-remover"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-tera-swear-words"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-translate-chat"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "icu_collator",
+ "icu_locale_core",
+ "indexmap",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toolbox-core",
+ "toolbox-native",
+ "toolbox-plugin",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "toolbox-mod-true-everful-nostrum"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toolbox-core",
+ "toolbox-native",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-warrior-edge-ui"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toolbox-core",
+ "toolbox-native",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-warrior-scythe-counter"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-yarm"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "toolbox-plugin",
+]
+
+[[package]]
 name = "toolbox-native"
 version = "0.1.0"
 dependencies = [
@@ -5708,13 +6140,9 @@ dependencies = [
  "chrono",
  "crossbeam-channel",
  "flate2",
- "icu_collator",
- "icu_locale_core",
  "indexmap",
- "regex",
  "reqwest",
  "ring",
- "roxmltree 0.21.2",
  "serde",
  "serde_json",
  "sha2",
@@ -5722,6 +6150,47 @@ dependencies = [
  "tokio",
  "toolbox-core",
  "toolbox-meter",
+ "toolbox-mod-achievement-tracker",
+ "toolbox-mod-afker",
+ "toolbox-mod-anti-bodyblock",
+ "toolbox-mod-anywhere",
+ "toolbox-mod-auto-banker",
+ "toolbox-mod-auto-boss-cards",
+ "toolbox-mod-auto-cutscene",
+ "toolbox-mod-auto-loot",
+ "toolbox-mod-auto-negotiate",
+ "toolbox-mod-auto-pet",
+ "toolbox-mod-auto-pot",
+ "toolbox-mod-auto-vanguard",
+ "toolbox-mod-auto-wine",
+ "toolbox-mod-backstabs-manager",
+ "toolbox-mod-barsetrum-js",
+ "toolbox-mod-battle-notify",
+ "toolbox-mod-broker-watcher",
+ "toolbox-mod-card-fusion",
+ "toolbox-mod-dynamic-day",
+ "toolbox-mod-fps-utils",
+ "toolbox-mod-friendlist-fix",
+ "toolbox-mod-generic-box-opener-item-user",
+ "toolbox-mod-instant-everything",
+ "toolbox-mod-itemcachelight",
+ "toolbox-mod-justspamf",
+ "toolbox-mod-lotus-cycle",
+ "toolbox-mod-no-more-delayed-buffs",
+ "toolbox-mod-no-more-motes",
+ "toolbox-mod-nomoreinventorylag-master",
+ "toolbox-mod-party-deaths-notifier",
+ "toolbox-mod-pinger-js",
+ "toolbox-mod-preset-switch",
+ "toolbox-mod-resistance-tracker",
+ "toolbox-mod-salt-remover",
+ "toolbox-mod-tera-swear-words",
+ "toolbox-mod-translate-chat",
+ "toolbox-mod-true-everful-nostrum",
+ "toolbox-mod-warrior-edge-ui",
+ "toolbox-mod-warrior-scythe-counter",
+ "toolbox-mod-yarm",
+ "toolbox-plugin",
  "toolbox-tcc",
  "windows 0.62.2",
  "windows-sys 0.61.2",
@@ -5730,7 +6199,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-native-gui"
-version = "0.2.71"
+version = "0.4.0-beta.4"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -5747,6 +6216,19 @@ dependencies = [
  "unicode-segmentation",
  "windows 0.62.2",
  "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "toolbox-plugin"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "indexmap",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "toolbox-core",
 ]
 
 [[package]]

@@ -1,20 +1,6 @@
 //! Bounded, in-memory mod-console delivery. File export is a separate command.
 use std::collections::VecDeque;
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Level {
-    Info,
-    Debug,
-    Error,
-}
-impl Level {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Info => "INFO",
-            Self::Debug => "DEBUG",
-            Self::Error => "ERR",
-        }
-    }
-}
+pub use toolbox_plugin::console::Level;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
     pub level: Level,

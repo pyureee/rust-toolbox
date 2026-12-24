@@ -10,19 +10,19 @@ use std::{
         Arc, Mutex,
     },
 };
+/// A setting of Pinger.
+const PINGER_AFTER_BOSS: &str = "reportAfterBoss";
+
 pub struct Bank {
+    this: std::sync::Weak<Bank>,
     root: PathBuf,
+    /// The pages and windows of downloaded mods.
+    pub desks: toolbox_plugin::desk::Desks,
+    numbers: Mutex<std::collections::HashMap<String, Arc<AtomicU64>>>,
     stores: Mutex<std::collections::HashMap<String, Arc<Settings>>>,
     open_window: Mutex<Option<String>>,
     window_wake: Mutex<Option<crate::transport::Wake>>,
-    pub(crate) fps_mail: crate::fps::menu::Mail,
-    /// The mods with windows of their own over the game.
-    pub edge_screens: crate::screens::Screens<crate::edge_ui::Screen>,
-    pub preset_screens: crate::screens::Screens<crate::preset_switch::Screen>,
     sessions: Mutex<Vec<std::sync::Weak<crate::ports::Manager>>>,
-    // Odd generations indicate a session-only Random override.
-    pub(crate) dynamic_day_roll: AtomicU64,
-    pub(crate) dynamic_day_revision: AtomicU64,
     mod_config_revisions: Mutex<std::collections::HashMap<String, u64>>,
     mod_config_seq: AtomicU64,
     reload_requests: Mutex<std::collections::HashMap<String, u64>>,
@@ -33,17 +33,15 @@ pub struct Bank {
 }
 impl Bank {
     pub fn new(root: &Path) -> Arc<Self> {
-        Arc::new(Self {
+        Arc::new_cyclic(|this| Self {
+            this: this.clone(),
+            desks: Default::default(),
+            numbers: Default::default(),
             root: root.to_owned(),
             stores: Mutex::new(std::collections::HashMap::new()),
             open_window: Mutex::new(None),
             window_wake: Mutex::new(None),
-            fps_mail: Default::default(),
-            edge_screens: Default::default(),
-            preset_screens: Default::default(),
             sessions: Mutex::new(Vec::new()),
-            dynamic_day_roll: AtomicU64::new(0),
-            dynamic_day_revision: AtomicU64::new(0),
             mod_config_revisions: Mutex::new(std::collections::HashMap::new()),
             mod_config_seq: AtomicU64::new(0),
             reload_requests: Mutex::new(std::collections::HashMap::new()),
@@ -85,36 +83,13 @@ impl Bank {
         Ok(settings)
     }
     pub fn update_dynamic_day(&self, changes: serde_json::Map<String, Value>) -> Result<()> {
-        let settings = self.get("dynamic-day")?;
-        let resume_mode =
-            changes.contains_key("timeType") || changes.get("enabled") == Some(&Value::Bool(false));
-        settings.update_dynamic_day(changes)?;
-        if resume_mode {
-            let _ = self
-                .dynamic_day_roll
-                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-                    (n & 1 != 0).then(|| n.wrapping_add(1))
-                });
-        }
-        self.dynamic_day_revision.fetch_add(1, Ordering::Release);
-        self.wake_all();
-        Ok(())
+        crate::dynamic_day::update(self, changes)
     }
     pub fn request_dynamic_day_roll(&self) -> Result<()> {
-        ensure!(
-            self.get("dynamic-day")?.data_shared()["enabled"] == true,
-            "Enable the Dynamic Day effect first"
-        );
-        let _ = self
-            .dynamic_day_roll
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-                Some(n.wrapping_add(2) | 1)
-            });
-        self.wake_all();
-        Ok(())
+        crate::dynamic_day::request_roll(self)
     }
     pub fn dynamic_day_random_active(&self) -> bool {
-        self.dynamic_day_roll.load(Ordering::Acquire) & 1 != 0
+        crate::dynamic_day::random_active(self)
     }
 
     pub fn bump_mod_config(&self, id: &str) {
@@ -212,18 +187,34 @@ impl Bank {
 
     /// What the Fps Utils page can show about each running game.
     pub fn fps_games(&self) -> Vec<crate::fps::menu::Game> {
-        let games = self.fps_mail.games();
+        let games = crate::fps::menu::games(&self.desks);
         if !games.is_empty() {
             self.wake_all();
         }
         games
     }
     pub fn fps_command(&self, game: u64, command: &[&str]) -> Result<()> {
-        self.fps_mail.send(game, command.iter().map(|part| (*part).to_owned()).collect())?;
+        crate::fps::menu::send(&self.desks, game, command.iter().map(|part| (*part).to_owned()).collect())?;
         self.wake_all();
         Ok(())
     }
 
+    /// A desk between a running mod and its page or window. It is there as long as the mod keeps it.
+    pub(crate) fn open_desk(&self, id: &str, game: u64) -> Arc<dyn toolbox_plugin::api::Desk> {
+        let bank = self.this.clone();
+        let wake = move || {
+            if let Some(bank) = bank.upgrade() {
+                bank.wake_all();
+            }
+        };
+        let desk = toolbox_plugin::desk::Desk::new(id, game, Arc::new(wake));
+        self.desks.add(&desk);
+        desk.seat()
+    }
+    /// A number that a mod shares with its page, 0 at first. It isn't saved.
+    pub(crate) fn number(&self, name: &str) -> Arc<AtomicU64> {
+        self.numbers.lock().unwrap().entry(name.to_owned()).or_default().clone()
+    }
     pub(crate) fn request_window(&self, id: &str) {
         *self.open_window.lock().unwrap() = Some(id.to_owned());
         self.wake_windows();
@@ -246,15 +237,7 @@ impl Bank {
     }
 }
 
-pub fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(value) => *value,
-        Value::Number(value) => value.as_f64().is_some_and(|value| value != 0.0),
-        Value::String(value) => !value.is_empty(),
-        _ => true,
-    }
-}
+pub use toolbox_plugin::settings::truthy;
 struct SettingsInner {
     document: Value,
     data_shared: Arc<Value>,
@@ -283,7 +266,7 @@ impl Settings {
                 json!({"silent_mode":false,"login_message":true,"private_channel_name":"Toolbox","public_enable":true,"hide_module_names":false}),
             ),
             "anti-bodyblock" => (None, json!({"enabled":true})),
-            "pinger.js" => (None, json!({"enabled":true, crate::pinger::AFTER_BOSS:false})),
+            "pinger.js" => (None, json!({"enabled":true, PINGER_AFTER_BOSS:false})),
             "barsetrum.js" => (None, json!({"enabled":false})),
             "afker" => (Some(81.3), json!({"enabled":true,"logs":false})),
             "auto-wine" => (Some(1.0), json!({"enabled":true})),
@@ -496,8 +479,8 @@ impl Settings {
                 document["enabled"] = json!(id != "barsetrum.js");
             }
             // Files from before this setting don't have it.
-            if id == "pinger.js" && !document[crate::pinger::AFTER_BOSS].is_boolean() {
-                document[crate::pinger::AFTER_BOSS] = json!(false);
+            if id == "pinger.js" && !document[PINGER_AFTER_BOSS].is_boolean() {
+                document[PINGER_AFTER_BOSS] = json!(false);
             }
             if id == "broker-watcher" {
                 crate::broker_watcher::validate_settings_value(&document)?;
@@ -526,17 +509,6 @@ impl Settings {
         #[cfg(feature = "memory-profile")]
         crate::memory_profile::register(&value);
         Ok(value)
-    }
-    pub(crate) fn update_dynamic_day(&self, changes: serde_json::Map<String, Value>) -> Result<()> {
-        for (key, value) in &changes {
-            crate::dynamic_day::validate_setting(key, value)?;
-        }
-        self.mutate(true, |data| {
-            for (key, value) in changes {
-                data[key] = value;
-            }
-            Ok(())
-        })
     }
     pub fn data_shared(&self) -> Arc<Value> {
         Arc::clone(&self.inner.lock().unwrap().data_shared)

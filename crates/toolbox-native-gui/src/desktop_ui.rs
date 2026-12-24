@@ -17,6 +17,8 @@ use toolbox_native::{
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Mods,
+    /// Get Mods: the ones that aren't added yet.
+    Store,
     Logs,
     Settings,
     ModSettings,
@@ -156,6 +158,10 @@ fn download_via_launcher(
     if let Some(mut stdin) = child.stdin.take() {
         serde_json::to_writer(&mut stdin, release)?;
     }
+    follow_helper(child, progress)
+}
+/// Reads what the helper reports until it ends.
+fn follow_helper(mut child: std::process::Child, progress: &mut dyn FnMut(u64, u64)) -> anyhow::Result<String> {
     let stdout = child
         .stdout
         .take()
@@ -316,6 +322,7 @@ impl ModIndex {
 
 mod news;
 mod saved_features;
+mod store;
 pub struct Launcher {
     saved_features: saved_features::Flags,
     live_modules: Option<std::collections::BTreeSet<String>>,
@@ -332,6 +339,8 @@ pub struct Launcher {
     mod_index: std::cell::OnceCell<ModIndex>,
     mod_filter_cache: Option<(String, ModFilter, Vec<usize>)>,
     mod_rows: crate::lazy_row::Rows,
+    /// Adding mods from the Get Mods page.
+    store: store::Store,
     log_rows_cache: Option<(
         Arc<[Arc<toolbox_native::frontend::UiLog>]>,
         LogLevel,
@@ -765,6 +774,7 @@ impl Launcher {
             mod_index: std::cell::OnceCell::new(),
             mod_filter_cache: None,
             mod_rows: Default::default(),
+            store: Default::default(),
             log_rows_cache: None,
             tab: Tab::Logs,
             mod_settings_tab: None,
@@ -826,7 +836,7 @@ impl Launcher {
             tcc: (false, false),
         };
         view.start_updates(verification, cx);
-        view.add_new_mods();
+
         view.sync_tcc(cx);
         view
     }
@@ -1055,6 +1065,13 @@ impl Launcher {
 
     fn toggle_engine(&mut self, cx: &mut Context<Self>) {
         let active = self.state.engine.is_some();
+        // Mods that are still coming would be missing in the game. Pressed again, it doesn't wait.
+        let waits = !active && !self.busy && self.store.busy();
+        if waits && !std::mem::replace(&mut self.store.then_start, true) {
+            cx.notify();
+            return;
+        }
+        self.store.then_start = false;
         if active {
             crate::tcc_windows::stop(cx);
             crate::mod_overlays::close(cx);
@@ -1155,18 +1172,7 @@ impl Launcher {
         })
         .detach();
     }
-    /// Runs once an update is known to work. An older version, put back after a
-    /// failed update, could not start with mods it does not have.
-    fn add_new_mods(&mut self) {
-        let state = {
-            let mut controller = self.controller.lock().unwrap();
-            if let Err(error) = controller.add_new_mods() {
-                controller.note("WARN", format!("[mods] Couldn't add new mods: {error:#}"));
-            }
-            controller.snapshot()
-        };
-        self.adopt_state(state);
-    }
+
     /// At startup: confirm a just-installed update works, report what the
     /// launcher did, and look for a newer release in the background.
     fn start_updates(&mut self, verification: bool, cx: &mut Context<Self>) {
@@ -1176,7 +1182,27 @@ impl Launcher {
         };
         // This window opening is what tells the launcher the new version works.
         updates::confirm_started(&install);
-        if let Some(result) = updates::take_result(&install) {
+        // Only now: an older version that comes back after a failed update has no Get Mods.
+        {
+            let mut controller = self.controller.lock().unwrap();
+            if let Err(error) = controller.tidy_mod_files() {
+                controller.note("WARN", format!("[mods] Couldn't clean up unused mod files: {error:#}"));
+            }
+        }
+        let result = updates::take_result(&install);
+        let updated = result.as_ref().is_some_and(|result| result.installed);
+        if !verification && (updated || !self.state.auto_updates_off) {
+            // Mods that are on can't work without their files. An app update may have changed those.
+            let on = self.state.modules.iter()
+                .filter(|module| module.enabled || self.mod_active(module)).map(|module| &module.id);
+            let missing: Vec<_> = on.filter(|id| self.state.incomplete.contains_key(*id)).cloned().collect();
+            if missing.is_empty() {
+                self.check_mods(false, cx);
+            } else {
+                self.get_mods(missing, cx);
+            }
+        }
+        if let Some(result) = result {
             let controller = self.controller.lock().unwrap();
             if result.installed {
                 controller.note("INFO", format!("[updates] Updated to version {}.", result.version));
@@ -1584,10 +1610,22 @@ impl Launcher {
         }
         self.tab = match page {
             "mods" => Tab::Mods,
+            page if page == "store" || page.starts_with("store:") => Tab::Store,
             "settings" => Tab::Settings,
             page if page.starts_with("update-") => Tab::Settings,
             _ => Tab::Logs,
         };
+        #[cfg(feature = "ui-verify")]
+        if page == "mods:update" {
+            let update = toolbox_native::mod_store::ModUpdate { version: "1.0.1".into(), download: 150_000 };
+            self.state.mod_updates = Arc::new([("afker".to_owned(), update)].into());
+            self.state.incomplete = Default::default();
+        }
+        #[cfg(feature = "ui-verify")]
+        if page == "store:busy" {
+            self.store.preview();
+
+        }
         #[cfg(feature = "ui-verify")]
         if matches!(page, "macro-class" | "macro-menu") {
             self.mod_settings("macro-maker", cx);
@@ -1700,6 +1738,7 @@ mod mod_index_tests {
             loggers: Arc::default(), engine: None, settings: serde_json::Value::Null,
             total_logs: 0, transparency: 0, theme_color: String::new(), clean_start: false, auto_updates_off: false,
             last_change: None, startup_blocker: None, profile: Default::default(),
+            offers: Arc::from([]), incomplete: Default::default(), mod_updates: Default::default(),
         };
         let index = ModIndex::new(&state);
         let ids = |needle| index.filter(&state.modules, needle).into_iter()

@@ -43,7 +43,7 @@ pub fn sync(wanted: ModScreens, cx: &mut App) {
         }
         match EdgeWindow::open(screen.clone(), true, cx) {
             Ok(window) => {
-                listen(&screen.bell, cx, move |cx| window.update(cx, |view, window, cx| view.refresh(window, cx)).is_ok());
+                listen(&screen.desk.bell, cx, move |cx| window.update(cx, |view, window, cx| view.refresh(window, cx)).is_ok());
                 open.edges.push(Edge { screen: screen.clone(), window });
             }
             Err(error) => {
@@ -67,7 +67,7 @@ pub fn sync(wanted: ModScreens, cx: &mut App) {
         let presets = Presets::new(screen.clone(), true, cx);
         presets.update(cx, |presets, cx| presets.refresh(cx));
         let weak = presets.downgrade();
-        listen(&screen.bell, cx, move |cx| weak.update(cx, |presets, cx| presets.refresh(cx)).is_ok());
+        listen(&screen.desk.bell, cx, move |cx| weak.update(cx, |presets, cx| presets.refresh(cx)).is_ok());
         open.presets.push(presets);
     }
     cx.set_global(open);
@@ -137,12 +137,12 @@ pub fn sample_presets() -> preset_switch::View {
 /// Opens one of the windows for a picture: `edge:10`, `bar`, `manager:look`, `manager:edit:tank`.
 #[cfg(all(feature = "ui-verify", feature = "shinra-preview"))]
 pub fn preview(root: &std::path::Path, page: &str, cx: &mut App) -> anyhow::Result<AnyWindowHandle> {
+    let settings = |id: &str| toolbox_native::settings::Settings::load(&root.join("modules").join(id).join("config.json"), id);
     if let Some(edge) = page.strip_prefix("edge:") {
-        return Ok(EdgeWindow::open(edge_ui::Screen::sample(root, edge.parse()?)?, false, cx)?.into());
+        let screen = edge_ui::Screen::sample(settings(edge_ui::ID)?, root, edge.parse()?);
+        return Ok(EdgeWindow::open(screen, false, cx)?.into());
     }
-    let file = root.join("modules").join(preset_switch::ID).join("config.json");
-    let settings = toolbox_native::settings::Settings::load(&file, preset_switch::ID)?;
-    let screen = preset_switch::Screen::sample(settings, sample_presets());
+    let screen = preset_switch::Screen::sample(settings(preset_switch::ID)?, sample_presets());
     let presets = Presets::new(screen, false, cx);
     presets.update(cx, |presets, cx| presets.refresh(cx));
     let (bar, manager) = presets.read(cx).windows();

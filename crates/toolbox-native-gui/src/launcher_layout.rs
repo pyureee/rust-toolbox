@@ -213,6 +213,24 @@ fn switch_track(p: Palette, on: bool, large: bool) -> gpui::Div {
         )
 }
 
+/// Why something can't be changed while Toolbox runs.
+fn running_note(text: &'static str, p: Palette) -> gpui::Div {
+    div()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .px(px(12.))
+        .py(px(9.))
+        .rounded(px(10.))
+        .border_1()
+        .border_color(tint_alpha(p.accent(), 0.4))
+        .bg(tint_alpha(p.accent(), 0.1))
+        .text_size(px(12.5))
+        .child(icon("lock", p.accent(), 15.))
+        .child(text)
+}
+
 fn segments(p: Palette) -> gpui::Div {
     div()
         .flex()
@@ -929,9 +947,11 @@ impl Launcher {
                 },
             ]
         };
+        let waits = !active && self.store.then_start;
         hero.child(
             div()
                 .id("btn-start-stop")
+                .debug_selector(|| "start-stop".into())
                 .w(px(if compact { 128. } else { 150. }))
                 .h(px(48.))
                 .flex_shrink_0()
@@ -951,9 +971,11 @@ impl Launcher {
                         .hover(move |s| s.bg(rgb(hover)).shadow(glow(0.7)))
                         .active(move |s| s.bg(rgb(pressed)).shadow(glow(0.3)))
                 })
-                .child(icon(if active { "stop" } else { "play" }, ink, 17.))
+                .when(!waits, |d| d.child(icon(if active { "stop" } else { "play" }, ink, 17.)))
                 .child(if self.busy {
                     "Working…"
+                } else if waits {
+                    "Getting mods…"
                 } else if active {
                     "Stop"
                 } else {
@@ -1010,6 +1032,7 @@ impl Launcher {
         let actions: Option<AnyElement> = match (self.show_logger, self.tab) {
             (false, Tab::Logs) => Some(self.log_actions(p, cx)),
             (false, Tab::Mods) => Some(self.mods_actions(p, cx)),
+            (false, Tab::Store) => Some(self.store_actions(p, compact)),
             _ => None,
         };
         div()
@@ -1024,6 +1047,7 @@ impl Launcher {
             .border_color(tint_alpha(0xffffff, 0.09))
             .child(nav("Log", "log", Tab::Logs, cx))
             .child(nav("My Mods", "mods", Tab::Mods, cx))
+            .child(nav("Get Mods", "download", Tab::Store, cx))
             .child(nav("Settings", "settings", Tab::Settings, cx))
             .when_some(self.mod_settings_tab.as_ref(), |d, page| {
                 let selected = self.tab == Tab::ModSettings && !self.show_logger;
@@ -1447,6 +1471,224 @@ impl Launcher {
             .child(list)
             .into_any_element()
     }
+    fn store_actions(&self, p: Palette, compact: bool) -> AnyElement {
+        search_box(p)
+            .h(px(36.))
+            .min_w(px(150.))
+            .max_w(px(300.))
+            .child(div().flex_1().min_w_0().child(self.filter.clone()))
+            .when(!compact, |d| {
+                d.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(12.))
+                        .text_color(rgb(p.faint()))
+                        .child(format!("{} of {}", self.offers_shown().len(), self.state.offers.len())),
+                )
+            })
+            .into_any_element()
+    }
+    /// Every mod that isn't in My Mods yet, each with a button that adds it.
+    fn store_page(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let running = self.state.engine.is_some();
+        let shown = self.offers_shown();
+        let message = |text: &'static str| {
+            div().p(px(32.)).flex().flex_col().items_center().gap(px(12.)).text_color(rgb(p.muted())).child(text)
+        };
+        let body: AnyElement = if self.state.offers.is_empty() {
+            message("You have every mod.").into_any_element()
+        } else if shown.is_empty() {
+            message("No mods match.").into_any_element()
+        } else {
+            let mut grid = div().w_full().flex().flex_col().gap(px(8.)).p(px(10.));
+            for pair in shown.chunks(2) {
+                let key = pair.iter().map(|&at| self.state.offers[at].id.as_str()).collect::<Vec<_>>().join("\n");
+                let (view, pair) = (cx.entity(), pair.to_vec());
+                grid = grid.child(self.mod_rows.row(Some(format!("get\n{key}").into()), move |cx| {
+                    view.update(cx, |view, cx| {
+                        let mut line = div().w_full().flex().items_start().gap(px(8.));
+                        for col in 0..2 {
+                            let card = pair.get(col).and_then(|&at| view.state.offers.get(at));
+                            line = line.child(
+                                div().flex_1().min_w_0().children(card.map(|offer| view.offer_card(offer, p, running, cx))),
+                            );
+                        }
+                        line.into_any_element()
+                    })
+                }));
+            }
+            grid.into_any_element()
+        };
+        // The files of a pack that several mods share are downloaded once.
+        let mut packs: Vec<u64> = self.state.offers.iter().map(|offer| offer.download).filter(|size| *size > 0).collect();
+        packs.sort_unstable();
+        packs.dedup();
+        let total: u64 = packs.iter().sum();
+        let all = if total == 0 { "Get All".to_owned() } else { format!("Get All ({})", store::megabytes(total)) };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .w_full()
+                    .h(px(38.))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(13.))
+                            .text_color(rgb(p.muted()))
+                            .child("Pick the mods you want. They are switched on right away."),
+                    )
+                    .when(!self.state.offers.is_empty(), |d| {
+                        d.child(
+                            settings_action("get-all-mods", p)
+                                .debug_selector(|| "get-all-mods".into())
+                                .child(all)
+                                .when(running, |d| d.opacity(0.4).cursor_default())
+                                .on_click(cx.listener(|view, _, _, cx| {
+                                    let ids: Vec<String> = view.state.offers.iter().map(|offer| offer.id.clone()).collect();
+                                    view.get_mods(ids, cx);
+                                })),
+                        )
+                    }),
+            )
+            .when(running, |d| d.child(running_note("Stop Toolbox to add mods.", p)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(p.soft_edge())
+                    .bg(tint_alpha(p.ink(), 0.022))
+                    .overflow_hidden()
+                    .child(div().id("get-mods-scroll").flex_1().min_h_0().overflow_y_scroll().child(body)),
+            )
+            .into_any_element()
+    }
+    /// Checks mods for updates, or gets the ones that were found. App updates are in Settings.
+    fn mod_updates_button(&self, p: Palette, running: bool, cx: &mut Context<Self>) -> gpui::Div {
+        use store::Check;
+        let count = self.state.mod_updates.len();
+        let busy = self.store.check == Check::Checking || self.store.busy();
+        let text = match &self.store.check {
+            _ if self.store.busy() => "Getting mods...".to_owned(),
+            Check::Checking => "Checking...".to_owned(),
+            _ if count > 0 => format!("Update Mods ({count})"),
+            _ => "Check for Mod Updates".to_owned(),
+        };
+        let (answer, ink) = match &self.store.check {
+            _ if count > 0 && running => (Some("Stop Toolbox to update mods.".to_owned()), p.muted()),
+            Check::UpToDate if count == 0 => (Some("Your mods are up to date.".to_owned()), p.muted()),
+            Check::Failed(error) if count == 0 => (Some(format!("Couldn't check: {error}")), p.bad()),
+            _ => (None, p.muted()),
+        };
+        let off = busy || running && count > 0;
+        div()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .children(answer.map(|answer| div().min_w_0().truncate().text_size(px(12.5)).text_color(rgb(ink)).child(answer)))
+            .child(
+                settings_action("mod-updates", p)
+                    .debug_selector(|| "mod-updates".into())
+                    .when(count > 0, |d| d.border_color(tint_alpha(p.accent(), 0.5)).bg(tint_alpha(p.accent(), 0.14)))
+                    .when(off, |d| d.opacity(0.4).cursor_default())
+                    .child(text)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        if off {
+                            return;
+                        }
+                        let ids: Vec<String> = view.state.mod_updates.keys().cloned().collect();
+                        if ids.is_empty() {
+                            view.check_mods(true, cx);
+                        }
+                        view.get_mods(ids, cx);
+                    })),
+            )
+    }
+    /// The button that adds a mod or gets its files, or how far that is.
+    fn get_button(&self, id: &str, label: &str, download: u64, running: bool, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        use store::{megabytes, Progress};
+        let progress = self.store.of(id);
+        let text = match &progress {
+            Progress::Waiting => "Waiting".to_owned(),
+            Progress::Downloading(0 | 100) => "Adding...".to_owned(),
+            Progress::Downloading(percent) => format!("{percent}%"),
+            Progress::Failed(_) => "Try Again".to_owned(),
+            Progress::Idle if download > 0 => format!("{label} ({})", megabytes(download)),
+            Progress::Idle => label.to_owned(),
+        };
+        let working = matches!(progress, Progress::Waiting | Progress::Downloading(_));
+        let name = format!("get-{id}");
+        let id = id.to_owned();
+        settings_action(SharedString::from(name.clone()), p)
+            .debug_selector(move || name)
+            .h(px(30.))
+            .px(px(11.))
+            .text_size(px(12.5))
+            .when(!working, |d| d.border_color(tint_alpha(p.accent(), 0.5)).bg(tint_alpha(p.accent(), 0.14)))
+            .child(text)
+            .when(running || working, |d| d.cursor_default())
+            .when(running, |d| d.opacity(0.4))
+            .on_click(cx.listener(move |view, _, _, cx| view.get_mods(vec![id.clone()], cx)))
+            .into_any_element()
+    }
+    fn offer_card(&self, offer: &toolbox_native::mod_store::Offer, p: Palette, running: bool, cx: &mut Context<Self>) -> AnyElement {
+        let failed = match self.store.of(&offer.id) {
+            store::Progress::Failed(error) => Some(error),
+            _ => None,
+        };
+        let (about, ink) = failed.map_or_else(|| (offer.about.clone(), p.muted()), |error| (error, p.bad()));
+        div()
+            .w_full()
+            // Room for two lines of text, so that the cards line up.
+            .h(px(88.))
+            .px(px(14.))
+            .py(px(10.))
+            .flex()
+            .gap(px(12.))
+            .rounded(px(10.))
+            .border_1()
+            .border_color(tint_alpha(p.ink(), 0.09))
+            .bg(tint_alpha(p.ink(), 0.02))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(offer.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .line_height(px(16.))
+                            .line_clamp(3)
+                            .text_color(rgb(ink))
+                            .child(about),
+                    ),
+            )
+            .child(self.get_button(&offer.id, "Get", offer.download, running, p, cx))
+            .into_any_element()
+    }
     /// Picks which mods are listed, also for the next time the app starts.
     fn show_mods(&mut self, filter: ModFilter, cx: &mut Context<Self>) {
         self.mod_filter = filter;
@@ -1526,7 +1768,22 @@ impl Launcher {
                             .child("Disabled")
                             .on_click(cx.listener(|view, _, _, cx| view.show_mods(ModFilter::Disabled, cx))),
                     ),
-            );
+            )
+            .child(div().flex_1())
+            .child(self.mod_updates_button(p, running, cx))
+            .when(!self.state.offers.is_empty(), |d| {
+                d.child(
+                    settings_action("open-get-mods", p)
+                        .ml(px(8.))
+                        .debug_selector(|| "open-get-mods".into())
+                        .child(icon("plus", p.muted(), 15.))
+                        .child("Get More Mods")
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.tab = Tab::Store;
+                            cx.notify();
+                        })),
+                )
+            });
         div()
             .size_full()
             .flex()
@@ -1537,22 +1794,10 @@ impl Launcher {
                 d.child(div().text_size(px(12.)).text_color(rgb(p.bad())).child(message))
             })
             .when(running, |d| {
-                d.child(
-                    div()
-                        .flex_shrink_0()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .px(px(12.))
-                        .py(px(9.))
-                        .rounded(px(10.))
-                        .border_1()
-                        .border_color(tint_alpha(p.accent(), 0.4))
-                        .bg(tint_alpha(p.accent(), 0.1))
-                        .text_size(px(12.5))
-                        .child(icon("lock", p.accent(), 15.))
-                        .child("Stop Toolbox to remove mods or change locked switches. Other switches apply live. Use Reload for disk edits."),
-                )
+                d.child(running_note(
+                    "Stop Toolbox to remove mods or change locked switches. Other switches apply live. Use Reload for disk edits.",
+                    p,
+                ))
             })
             .child(
                 div()
@@ -1602,7 +1847,7 @@ impl Launcher {
             .map(|d| d.name.clone())
             .unwrap_or_else(|| id.clone());
         let expanded = self.expanded_mod.as_ref() == Some(&id);
-        let core = matches!(id.as_str(), "command" | "tera-game-state");
+        let core = toolbox_native::profile::is_core(&id);
         let supported = module.implementation == "native-fixture"
             || (cfg!(feature = "shinra-preview") && id == "shinra-meter-asura");
         let day = id == "dynamic-day";
@@ -1627,6 +1872,11 @@ impl Launcher {
         };
         let flag = self.saved_features.get(id.as_str());
         let active = self.mod_active(module);
+        // Without its files a mod can't work. Turning it on gets them first.
+        let missing = self.state.incomplete.get(&id).copied();
+        let gets_files = missing.is_some() && !active;
+        let locked = if gets_files { self.busy || disabled || !supported } else { locked };
+        let progress = self.store.of(&id);
         let info = div()
             .id(SharedString::from(format!("expand-{id}")))
             .flex_1()
@@ -1687,6 +1937,10 @@ impl Launcher {
                         cx.notify();
                         return;
                     }
+                    if gets_files {
+                        view.get_and_turn_on(&toggle_id, cx);
+                        return;
+                    }
                     if day {
                         view.change_day(serde_json::json!({"enabled": !active}), cx);
                         return;
@@ -1702,6 +1956,13 @@ impl Launcher {
             .items_center()
             .justify_end()
             .gap(px(4.))
+            .when_some(missing.filter(|_| active || progress != store::Progress::Idle), |d, size| {
+                d.child(self.get_button(&id, "Get Files", size, self.state.engine.is_some(), p, cx))
+            })
+            .when_some(self.state.mod_updates.get(&id).filter(|_| missing.is_none()), |d, update| {
+                let label = format!("Update to {}", update.version);
+                d.child(self.get_button(&id, &label, 0, self.state.engine.is_some(), p, cx))
+            })
             .when(has_settings, |d| {
                 let settings_id = id.clone();
                 d.child(
@@ -1777,6 +2038,10 @@ impl Launcher {
                 .is_some_and(|tab| tab.id == id);
             let reason = if core {
                 Some("Core module: always on.")
+            } else if gets_files {
+                Some("Its files aren't here yet. Turning it on downloads them first.")
+            } else if missing.is_some() {
+                Some("This mod needs its files first. Press Get Files.")
             } else if !supported {
                 Some("Native port pending: this mod can't run yet.")
             } else if day {
@@ -2467,6 +2732,7 @@ impl Render for Launcher {
             match self.tab {
                 Tab::Logs => self.log_page(p, cx),
                 Tab::Mods => self.mods_page(p, cx),
+                Tab::Store => self.store_page(p, cx),
                 Tab::Settings => self.settings_page(p, cx),
                 Tab::ModSettings => match self.mod_settings_tab.as_ref() {
                     Some(page) if page.id == "dynamic-day" => well(self.dynamic_day_page(p, cx)),

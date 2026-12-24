@@ -118,7 +118,7 @@ pub(crate) fn setting(dir: &Path, id: &str) -> Option<bool> {
 fn mode_keys(id: &str) -> Option<&'static [&'static str]> {
     match id {
         "auto-loot" => Some(&["enable", "enableAuto"]),
-        "instant-everything" => Some(crate::instant::PURPOSES),
+        "instant-everything" => Some(&["enchant", "upgrade", "soulbind", "merge", "dismantle"]),
         _ => None,
     }
 }
@@ -137,7 +137,7 @@ pub fn read(dir: &Path) -> Flags {
 
 // Only change the selected mod. Dependency loading must not opt the user
 // into a different mod's automatic behavior.
-pub(super) fn commit(
+pub(crate) fn commit(
     root: &Path,
     profile: &crate::profile::Profile,
     id: &str,
@@ -208,22 +208,29 @@ mod tests {
         copy(&release.join("modules"), &root.join("modules"));
     }
     #[test]
-    fn a_fresh_install_starts_with_every_mod_off_and_each_can_be_turned_on() {
-        use crate::{frontend::Controller, profile::Profile};
-        const CORE: [&str; 2] = ["command", "tera-game-state"];
+    fn true_everful_nostrums_original_folder_has_no_settings_file_and_counts_as_on() {
+        let (mods, id) = (tempfile::tempdir().unwrap(), crate::everful_nostrum::ID);
+        assert_eq!(setting(mods.path(), id), Some(true));
+        std::fs::create_dir(mods.path().join(id)).unwrap();
+        std::fs::write(mods.path().join(id).join("config.json"), r#"{"enabled":false}"#).unwrap();
+        assert_eq!(setting(mods.path(), id), Some(false));
+    }
+    #[test]
+    fn only_core_mods_are_on_at_first_and_each_other_one_can_be_turned_on() {
+        use crate::{frontend::Controller, profile::{is_core, Profile}};
         let temp = tempfile::tempdir().unwrap();
         fresh_install(temp.path());
         let root = temp.path();
-        let mut ui = Controller::open(root).unwrap();
-        ui.add_new_mods().unwrap();
+        let ui = Controller::open(root).unwrap();
+
         let fresh = Profile::load(root).unwrap();
         fresh.ensure_startable().unwrap();
         assert!(!fresh.camera_enabled);
-        assert_eq!(fresh.modules.iter().filter(|m| m.enabled).map(|m| m.id.as_str()).collect::<Vec<_>>(), CORE);
+        assert!(fresh.modules.iter().all(|m| m.enabled == (is_core(&m.id) && m.is_ported())));
         assert_eq!(ui.read_dynamic_day().unwrap()["enabled"], false);
         for module in &fresh.modules {
             let id = module.id.as_str();
-            if CORE.contains(&id) || id == "shinra-meter-asura" && !cfg!(feature = "shinra-preview") { continue; }
+            if is_core(id) { continue; }
             let temp = tempfile::tempdir().unwrap();
             fresh_install(temp.path());
             let root = temp.path();
@@ -240,7 +247,7 @@ mod tests {
                 at += 1;
             }
             for m in &now.modules {
-                assert_eq!(m.enabled, CORE.contains(&m.id.as_str()) || needed.contains(&m.id), "{} after turning on {id}", m.id);
+                assert_eq!(m.enabled, is_core(&m.id) && m.is_ported() || needed.contains(&m.id), "{} after turning on {id}", m.id);
             }
             let flag = read(&root.join("modules")).get(id).copied();
             assert!(flag.is_none_or(|flag| flag.effective(true)), "{id} still shows as off");

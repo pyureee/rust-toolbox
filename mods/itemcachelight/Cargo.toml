@@ -1,0 +1,14 @@
+[package]
+name = "toolbox-mod-itemcachelight"
+# Raise this to give people an update of this mod.
+version = "1.0.0"
+edition.workspace = true
+publish = false
+license.workspace = true
+description = "Makes your inventory, bank and wardrobe less laggy."
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+toolbox-plugin.workspace = true

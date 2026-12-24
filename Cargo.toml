@@ -6,14 +6,38 @@ members = [
     "meter",
     "crates/toolbox-core",
     "crates/toolbox-native-gui",
+    "crates/toolbox-plugin",
     "crates/toolbox-tcc-gui",
+    "mods/*",
     "tcc",
 ]
 
 [workspace.package]
-version = "0.2.71"
+version = "0.4.0-beta.4"
 edition = "2021"
 license = "MIT"
+
+# What the downloaded mods (mods\*) share.
+[workspace.dependencies]
+anyhow = "1.0"
+chrono = "0.4.45"
+indexmap = { version = "2", features = ["serde"] }
+regex = "1"
+roxmltree = "0.21"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["float_roundtrip", "raw_value", "preserve_order"] }
+tempfile = "3"
+toolbox-core = { path = "crates/toolbox-core" }
+toolbox-native = { path = "native" }
+toolbox-plugin = { path = "crates/toolbox-plugin" }
+windows-sys = "0.61.2"
+
+# Dev builds keep line numbers for backtraces but skip the large debug symbols.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
 
 [profile.test]
 debug = 0

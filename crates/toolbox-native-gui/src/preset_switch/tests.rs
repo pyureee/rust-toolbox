@@ -76,7 +76,7 @@ impl Drop for Test {
     }
 }
 fn set(key: &'static str, value: impl Into<Value>) -> Vec<Action> {
-    vec![Action::Set(key, value.into())]
+    vec![Action::Set(key.into(), value.into())]
 }
 
 #[test]
@@ -284,7 +284,7 @@ fn the_look_can_be_reset() {
     assert_eq!(actions.len(), 24);
     for action in actions {
         let Action::Set(key, value) = action else { panic!("{action:?}") };
-        assert_eq!(&value, options::read(&first, key), "{key}");
+        assert_eq!(&value, options::read(&first, &key), "{key}");
     }
 }
 #[test]

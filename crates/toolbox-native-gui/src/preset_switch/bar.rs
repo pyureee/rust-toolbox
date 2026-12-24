@@ -248,7 +248,7 @@ impl Bar {
         self.screen.send(match target {
             Target::Preset(name) => Action::Apply(name, Source::Bar),
             Target::Empty | Target::Manager => Action::OpenManager,
-            Target::Lock => Action::Set("gui.barLocked", json!(!on(&self.data(), "gui.barLocked"))),
+            Target::Lock => Action::Set("gui.barLocked".into(), json!(!on(&self.data(), "gui.barLocked"))),
             Target::Close => Action::CloseBar,
             Target::Nothing => return,
         });

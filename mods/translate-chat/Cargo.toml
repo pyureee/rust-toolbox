@@ -1,0 +1,32 @@
+[package]
+name = "toolbox-mod-translate-chat"
+# Raise this to give people an update of this mod.
+version = "1.0.0"
+edition.workspace = true
+publish = false
+license.workspace = true
+description = "Translates what other people write in chat."
+
+[features]
+# Without it there is only what the settings page in the app uses.
+default = ["mod"]
+mod = ["dep:anyhow", "dep:icu_collator", "dep:icu_locale_core", "dep:indexmap", "dep:serde", "dep:serde_json", "dep:windows-sys"]
+
+[dependencies]
+anyhow = { workspace = true, optional = true }
+icu_collator = { version = "2", optional = true }
+icu_locale_core = { version = "2", optional = true }
+indexmap = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+toolbox-plugin.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, optional = true, features = ["Win32_Globalization"] }
+
+[dev-dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+toolbox-core.workspace = true
+toolbox-native.workspace = true

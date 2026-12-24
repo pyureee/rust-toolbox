@@ -38,7 +38,7 @@ pub(crate) fn run(bank: &Bank, args: &[String]) -> bool {
         return false;
     };
     // A running Fps Utils answers this itself, because it knows which game asked.
-    if *id == "fps-utils" && !bank.fps_mail.games().is_empty() {
+    if *id == "fps-utils" && !bank.desks.of(id).is_empty() {
         return false;
     }
     request(bank, id, 0);

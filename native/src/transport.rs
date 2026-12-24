@@ -263,8 +263,7 @@ impl FastConnectPolicy {
         }
     }
 }
-pub type Wake = Arc<dyn Fn() + Send + Sync>;
-pub type WakeSlot = Arc<Mutex<Option<Wake>>>;
+pub use toolbox_plugin::transport::{Wake, WakeSlot};
 
 /// Process-local 1 ms timer resolution guard held while a proxy session runs so
 /// short PR/macro timer waits do not oversleep on Windows' 15.6 ms system tick.

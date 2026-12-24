@@ -275,8 +275,10 @@ mod tests {
         let root = std::env::temp_dir().join(format!("toolbox-edge-window-{}", std::process::id()));
         let folder = root.join("modules").join(toolbox_native::edge_ui::ID);
         std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join("config.json"), toolbox_native::edge_ui::SETTINGS).unwrap();
-        let screen = Screen::sample(&root, 0).unwrap();
+        let file = folder.join("config.json");
+        std::fs::write(&file, toolbox_native::edge_ui::SETTINGS).unwrap();
+        let settings = toolbox_native::settings::Settings::load(&file, toolbox_native::edge_ui::ID).unwrap();
+        let screen = Screen::sample(settings, &root, 0);
         let app = TestAppContext::single();
         let window = app.update(|cx| EdgeWindow::open(screen.clone(), false, cx)).unwrap();
         for (edge, shakes) in [(3, false), (10, true), (7, true), (0, false), (2, false)] {
