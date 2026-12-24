@@ -102,7 +102,7 @@ fn find(root: &Path, id: &str) -> Result<&'static Plugin> {
         return Ok(plugin);
     }
     let installed = crate::updates::plugins::installed(root, id)
-        .context("Its file is missing. Press Get Files in My Mods")?;
+        .context("Its file is missing. Press Install in My Mods")?;
     let key = (id.to_owned(), installed.version.clone());
     let mut loaded = LOADED.lock().unwrap();
     if let Some(plugin) = loaded.get(&key) {
@@ -133,7 +133,7 @@ pub(crate) unsafe fn further<T: Send + Sync + 'static>(root: &Path, id: &str, na
     }
     // Checked, and loaded from here on: a loaded file can't change.
     let checked = find(root, id)?;
-    let installed = crate::updates::plugins::installed(root, id).context("Its file is missing. Press Get Files in My Mods")?;
+    let installed = crate::updates::plugins::installed(root, id).context("Its file is missing. Press Install in My Mods")?;
     ensure!(checked.version.get() == installed.version, "{id} was updated just now. Try again");
     load_further(&installed.path, id, name)
 }

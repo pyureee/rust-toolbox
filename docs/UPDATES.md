@@ -78,7 +78,13 @@ External Interface, Bugfix and Shinra Meter) are part of every install and alway
 on. A new install also comes with Ping and Ping Remover, switched on (`STARTERS`
 in `native/src/mod_store.rs`). **Get Mods** adds the others, together with the
 mods they need, and switches them on. If a mod can't be on together with one that
-already is, it stays off and the Log page says why.
+already is, it stays off and the Log page says why. Installed mods keep their
+place on that page, dimmed and marked **Installed**. One whose files are missing
+has the **Install** button, which gets them again.
+
+A download of several mods and packs counts as one: the bar goes from 0 to 100
+once. The amount and the speed (the average of the last two seconds) are measured
+in `native/src/transfer.rs`, for mods and app updates alike.
 
 The big files of a few mods are mod packs, `mod-<id>.zip`, downloaded from the
 release with the same version as the app. Their sizes and SHA-256 hashes are
@@ -143,6 +149,7 @@ To add one, copy `mods\afker`, and add it to `IDS` in `native/src/plugins.rs`, t
 | `native/src/updates/install.rs` | Apply, confirm, rollback, launcher lock |
 | `native/src/updates/packs.rs` | Mod packs: make, check, download, put in place |
 | `native/src/mod_store.rs` | What Get Mods offers, adding mods, freeing space |
+| `native/src/transfer.rs` | How far a download is and how fast |
 | `native/src/updates/plugins.rs` | The signed mod list, mod downloads and updates |
 | `native/src/plugins.rs` | Loading downloaded mods |
 | `native/src/plugins/host.rs` | What the app offers them |

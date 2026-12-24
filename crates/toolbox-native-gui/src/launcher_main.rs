@@ -10,7 +10,10 @@ use std::{
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
-use toolbox_native::updates;
+use toolbox_native::{
+    transfer::{follow, Transfer},
+    updates,
+};
 
 /// This build's version: a staged update installs only if it is newer.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -133,6 +136,11 @@ fn write_helper_line(value: &serde_json::Value) {
     let _ = out.flush();
 }
 
+/// The app that reads this measures the speed itself.
+fn write_progress(transfer: Transfer) {
+    write_helper_line(&serde_json::json!({ "progress": [transfer.done, transfer.total] }));
+}
+
 /// Runs GitHub update checks and downloads outside `bin\electron.exe`, so game
 /// route optimizers (NoPing, ExitLag) hooked to `electron.exe` do not stall them.
 fn run_update_helper(root: &Path, args: &[OsString]) -> Result<(), Box<dyn std::error::Error>> {
@@ -148,32 +156,14 @@ fn run_update_helper(root: &Path, args: &[OsString]) -> Result<(), Box<dyn std::
             let mut input = String::new();
             std::io::Read::read_to_string(&mut std::io::stdin(), &mut input)?;
             let release: updates::Release = serde_json::from_str(&input)?;
-            let mut shown = u8::MAX;
-            let version = updates::download_and_stage(root, current, &release, &mut |done, total| {
-                let percent = if total == 0 {
-                    100
-                } else {
-                    (done.saturating_mul(100) / total).min(100) as u8
-                };
-                if percent != shown {
-                    shown = percent;
-                    write_helper_line(&serde_json::json!({ "progress": [done, total] }));
-                }
-            })?;
+            let version = follow(write_progress, |progress| updates::download_and_stage(root, current, &release, progress))?;
             Ok(serde_json::json!({ "ok": version }))
         })(),
         // Mods have their own list, so this never looks at app releases.
         "--mod-check" => updates::plugins::check(root, current).map(|()| serde_json::json!({ "ok": "" })),
         "--mod-download" => (|| -> anyhow::Result<serde_json::Value> {
             let names: Vec<String> = args.iter().skip(2).filter_map(|arg| arg.to_str()).map(str::to_owned).collect();
-            let mut shown = u64::MAX;
-            toolbox_native::mod_store::download(root, current, &names, &mut |done, total| {
-                let percent = done.saturating_mul(100) / total.max(1);
-                if percent != shown {
-                    shown = percent;
-                    write_helper_line(&serde_json::json!({ "progress": [done, total] }));
-                }
-            })?;
+            follow(write_progress, |progress| toolbox_native::mod_store::download(root, current, &names, progress))?;
             Ok(serde_json::json!({ "ok": "" }))
         })(),
         _ => Err(anyhow::anyhow!("Unknown update helper mode")),

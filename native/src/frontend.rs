@@ -39,7 +39,7 @@ pub struct ViewState {
     pub engine: Option<Snapshot>,
     #[serde(serialize_with = "serialize_arc")]
     pub modules: Arc<[Module]>,
-    /// The mods that can still be added.
+    /// The mods on the Get Mods page: all but the core ones.
     #[serde(serialize_with = "serialize_arc")]
     pub offers: Arc<[crate::mod_store::Offer]>,
     /// Added mods that still need their files, with the size of the download.
@@ -279,11 +279,12 @@ impl Controller {
             .ensure_startable()
             .err()
             .map(|error| format!("{error:#}"));
+        let incomplete = crate::mod_store::incomplete(root, &profile);
         let controller = Self {
             root: root.to_owned(),
             view_modules: Arc::from(profile.modules.as_slice()),
-            offers: crate::mod_store::offers(root, &profile).into(),
-            incomplete: Arc::new(crate::mod_store::incomplete(root, &profile)),
+            offers: crate::mod_store::offers(root, &profile, &incomplete).into(),
+            incomplete: Arc::new(incomplete),
             mod_updates: Arc::new(crate::mod_store::updates(root, &profile)),
             profile,
             engine: None,
@@ -361,8 +362,9 @@ impl Controller {
     }
     /// Which mods can be added and which lack files, for the window.
     fn look_at_files(&mut self) {
-        self.offers = crate::mod_store::offers(&self.root, &self.profile).into();
-        self.incomplete = Arc::new(crate::mod_store::incomplete(&self.root, &self.profile));
+        let incomplete = crate::mod_store::incomplete(&self.root, &self.profile);
+        self.offers = crate::mod_store::offers(&self.root, &self.profile, &incomplete).into();
+        self.incomplete = Arc::new(incomplete);
         self.mod_updates = Arc::new(crate::mod_store::updates(&self.root, &self.profile));
     }
     fn refresh_startup_blocker(&mut self) {

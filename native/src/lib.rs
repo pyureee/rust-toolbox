@@ -49,6 +49,7 @@ extern crate self as toolbox_native;
 #[cfg(test)]
 #[path = "../tests/support/built_in.rs"]
 mod built_in;
+pub mod transfer;
 pub mod transport;
 pub mod updates;
 mod web;

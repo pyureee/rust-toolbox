@@ -527,7 +527,7 @@ fn automatic_offers_and_manual_updates_stay_separate() -> anyhow::Result<()> {
             assert!(view.update_notice(p, cx).is_none());
             view.toggle_auto_updates(cx);
             assert!(view.begin_update_check(true));
-            for status in [offer(), UpdateStatus::Downloading { latest: "0.2.0".into(), percent: 50 },
+            for status in [offer(), UpdateStatus::Downloading { latest: "0.2.0".into(), transfer: store::sample_transfer() },
                            UpdateStatus::Ready { version: "0.2.0".into() }] {
                 view.update_status = status;
                 view.tab = Tab::Settings;
@@ -820,10 +820,13 @@ mod news_tests {
         search(&mut view, "macro");
         click(&mut view, "get-macro-maker");
         assert!(has(&mut view, "macro-maker") && root.join("modules/macro-maker").is_dir());
-        let shown = window.update(&mut view.cx, |view, _, _| view.offers_shown().len()).unwrap();
-        assert_eq!(shown, window.update(&mut view.cx, |view, _, _| {
-            view.offers_shown().iter().filter(|&&at| view.state.offers[at].id != "macro-maker").count()
-        }).unwrap());
+        // Its card stays, without a button.
+        window.update(&mut view.cx, |view, _, _| {
+            assert!(view.offers_shown().iter().any(|&at| view.state.offers[at].id == "macro-maker" && view.state.offers[at].installed));
+        }).unwrap();
+        click(&mut view, "installed-macro-maker");
+        assert!(view.debug_bounds("get-macro-maker").is_none());
+        assert!(window.update(&mut view.cx, |view, _, _| view.store.of("macro-maker") == store::Progress::Idle && !view.store.busy()).unwrap());
         // Nothing can be added while the engine runs.
         search(&mut view, "Packet Logger");
         window.update(&mut view.cx, |view, _, _| view.controller.lock().unwrap().start().unwrap()).unwrap();
@@ -852,7 +855,7 @@ mod news_tests {
         view.run_until_parked();
         // Pressed again, it starts right away.
         window.update(&mut view.cx, |view, _, cx| {
-            view.store.preview();
+            view.store.preview(&["yarm"], false);
             view.toggle_engine(cx);
             assert!(view.store.then_start && !view.busy);
             view.toggle_engine(cx);
@@ -871,13 +874,17 @@ mod news_tests {
         click(&mut view, "open-get-mods");
         assert!(window.update(&mut view.cx, |view, _, _| view.tab == Tab::Store).unwrap());
         // Every mod at once, in a queue. Files that can't be had leave a message.
-        window.update(&mut view.cx, |view, _, _| view.state.offers = view.state.offers.iter().filter(|offer| ["afker", "yarm"].contains(&offer.id.as_str()) && offer.download == 0).cloned().collect()).unwrap();
-        assert_eq!(window.update(&mut view.cx, |view, _, _| view.state.offers.len()).unwrap(), 2);
+        let few = ["afker", "macro-maker", "yarm"];
+        window.update(&mut view.cx, |view, _, _| view.state.offers = view.state.offers.iter().filter(|offer| few.contains(&offer.id.as_str()) && offer.download == 0).cloned().collect()).unwrap();
+        window.update(&mut view.cx, |view, _, _| {
+            assert_eq!(view.state.offers.len(), few.len());
+            assert_eq!(view.not_installed(), ["afker", "yarm"]);
+        }).unwrap();
         click(&mut view, "get-all-mods");
         assert!(has(&mut view, "afker") && has(&mut view, "yarm"));
         let left = window.update(&mut view.cx, |view, _, _| {
             assert!(!view.store.busy());
-            view.state.offers.iter().map(|offer| offer.id.clone()).collect::<Vec<_>>()
+            view.not_installed()
         }).unwrap();
         assert!(!left.is_empty() && !left.iter().any(|id| id == "afker" || id == "yarm"), "{left:?}");
         window.update(&mut view.cx, |_, window, _| window.remove_window()).unwrap();

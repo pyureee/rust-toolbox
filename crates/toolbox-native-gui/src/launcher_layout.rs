@@ -97,6 +97,11 @@ impl Palette {
 fn tint_alpha(color: u32, alpha: f32) -> gpui::Hsla {
     rgba(color << 8 | (alpha.clamp(0., 1.) * 255.).round() as u32).into()
 }
+fn app_download(version: &str, transfer: Transfer) -> String {
+    // All of it is here: it is checked and unpacked.
+    let word = if transfer.total > 0 && transfer.percent().is_none() { "Preparing" } else { "Downloading" };
+    format!("{word} version {version}")
+}
 fn icon(name: &'static str, color: u32, size: f32) -> gpui::Svg {
     svg()
         .path(format!("launcher/{name}.svg"))
@@ -155,6 +160,41 @@ fn settings_action(id: impl Into<gpui::ElementId>, p: Palette) -> gpui::Stateful
         .text_color(rgb(p.ink()))
         .hover(move |s| s.bg(tint_alpha(rust, 0.17)).border_color(tint_alpha(rust, 0.65)))
         .active(move |s| s.bg(tint_alpha(rust, 0.26)))
+}
+
+fn bar(part: f32, height: f32, p: Palette) -> gpui::Div {
+    div()
+        .w_full()
+        .h(px(height))
+        .rounded_full()
+        .bg(p.soft_edge())
+        .child(div().h_full().w(relative(part)).rounded_full().bg(rgb(p.accent())))
+}
+/// What is downloaded, how much, how fast, and a bar below. `short` leaves out how much.
+fn download_line(title: String, transfer: Transfer, short: bool, p: Palette) -> gpui::Div {
+    let detail = |text: String| div().flex_shrink_0().text_color(rgb(p.muted())).child(text);
+    div()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .justify_center()
+        .gap(px(5.))
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .text_size(px(12.5))
+                .line_height(px(18.))
+                .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(rgb(p.ink())).child(title))
+                .when(transfer.percent().is_some(), |d| {
+                    d.when(!short, |d| d.child(detail(store::amount(transfer))))
+                        // As wide without a speed, so that nothing jumps.
+                        .child(detail(transfer.speed.map(store::speed).unwrap_or_default()).min_w(px(66.)).flex().justify_end())
+                }),
+        )
+        .child(bar(transfer.part(), 5., p))
 }
 
 /// A filled accent button for the one main action of a card.
@@ -975,7 +1015,7 @@ impl Launcher {
                 .child(if self.busy {
                     "Working…"
                 } else if waits {
-                    "Getting mods…"
+                    "Installing…"
                 } else if active {
                     "Stop"
                 } else {
@@ -1488,17 +1528,12 @@ impl Launcher {
             })
             .into_any_element()
     }
-    /// Every mod that isn't in My Mods yet, each with a button that adds it.
+    /// Every mod but the core ones, each with a button that adds it. Installed ones are dimmed.
     fn store_page(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let running = self.state.engine.is_some();
         let shown = self.offers_shown();
-        let message = |text: &'static str| {
-            div().p(px(32.)).flex().flex_col().items_center().gap(px(12.)).text_color(rgb(p.muted())).child(text)
-        };
-        let body: AnyElement = if self.state.offers.is_empty() {
-            message("You have every mod.").into_any_element()
-        } else if shown.is_empty() {
-            message("No mods match.").into_any_element()
+        let body: AnyElement = if shown.is_empty() {
+            div().p(px(32.)).flex().justify_center().text_color(rgb(p.muted())).child("No mods match.").into_any_element()
         } else {
             let mut grid = div().w_full().flex().flex_col().gap(px(8.)).p(px(10.));
             for pair in shown.chunks(2) {
@@ -1524,7 +1559,16 @@ impl Launcher {
         packs.sort_unstable();
         packs.dedup();
         let total: u64 = packs.iter().sum();
-        let all = if total == 0 { "Get All".to_owned() } else { format!("Get All ({})", store::megabytes(total)) };
+        let all = if total == 0 { "Install All".to_owned() } else { format!("Install All ({})", store::megabytes(total)) };
+        let complete = self.state.offers.iter().all(|offer| offer.installed);
+        let top = match self.mod_download() {
+            Some((title, transfer)) => download_line(title, transfer, false, p),
+            None => div().min_w_0().text_size(px(13.)).text_color(rgb(p.muted())).child(if complete {
+                "You have every mod."
+            } else {
+                "Pick the mods you want. They are switched on right away."
+            }),
+        };
         div()
             .size_full()
             .flex()
@@ -1538,24 +1582,14 @@ impl Launcher {
                     .flex()
                     .items_center()
                     .gap(px(12.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(13.))
-                            .text_color(rgb(p.muted()))
-                            .child("Pick the mods you want. They are switched on right away."),
-                    )
-                    .when(!self.state.offers.is_empty(), |d| {
+                    .child(top.flex_1())
+                    .when(!complete, |d| {
                         d.child(
                             settings_action("get-all-mods", p)
                                 .debug_selector(|| "get-all-mods".into())
                                 .child(all)
                                 .when(running, |d| d.opacity(0.4).cursor_default())
-                                .on_click(cx.listener(|view, _, _, cx| {
-                                    let ids: Vec<String> = view.state.offers.iter().map(|offer| offer.id.clone()).collect();
-                                    view.get_mods(ids, cx);
-                                })),
+                                .on_click(cx.listener(|view, _, _, cx| view.get_mods(view.not_installed(), cx))),
                         )
                     }),
             )
@@ -1577,17 +1611,19 @@ impl Launcher {
             .into_any_element()
     }
     /// Checks mods for updates, or gets the ones that were found. App updates are in Settings.
-    fn mod_updates_button(&self, p: Palette, running: bool, cx: &mut Context<Self>) -> gpui::Div {
+    fn mod_updates_button(&self, p: Palette, narrow: bool, running: bool, cx: &mut Context<Self>) -> gpui::Div {
         use store::Check;
         let count = self.state.mod_updates.len();
         let busy = self.store.check == Check::Checking || self.store.busy();
         let text = match &self.store.check {
-            _ if self.store.busy() => "Getting mods...".to_owned(),
+            _ if self.store.busy() => "Installing...".to_owned(),
             Check::Checking => "Checking...".to_owned(),
             _ if count > 0 => format!("Update Mods ({count})"),
             _ => "Check for Mod Updates".to_owned(),
         };
+        let download = self.mod_download();
         let (answer, ink) = match &self.store.check {
+            _ if download.is_some() => (None, p.muted()),
             _ if count > 0 && running => (Some("Stop Toolbox to update mods.".to_owned()), p.muted()),
             Check::UpToDate if count == 0 => (Some("Your mods are up to date.".to_owned()), p.muted()),
             Check::Failed(error) if count == 0 => (Some(format!("Couldn't check: {error}")), p.bad()),
@@ -1600,8 +1636,13 @@ impl Launcher {
             .items_center()
             .gap(px(10.))
             .children(answer.map(|answer| div().min_w_0().truncate().text_size(px(12.5)).text_color(rgb(ink)).child(answer)))
+            .children(download.map(|(title, transfer)| {
+                download_line(title, transfer, narrow, p).w(px(if narrow { 230. } else { 320. }))
+            }))
             .child(
                 settings_action("mod-updates", p)
+                    // The same for every text, so that the buttons stay where they are.
+                    .min_w(px(176.))
                     .debug_selector(|| "mod-updates".into())
                     .when(count > 0, |d| d.border_color(tint_alpha(p.accent(), 0.5)).bg(tint_alpha(p.accent(), 0.14)))
                     .when(off, |d| d.opacity(0.4).cursor_default())
@@ -1624,8 +1665,9 @@ impl Launcher {
         let progress = self.store.of(id);
         let text = match &progress {
             Progress::Waiting => "Waiting".to_owned(),
-            Progress::Downloading(0 | 100) => "Adding...".to_owned(),
-            Progress::Downloading(percent) => format!("{percent}%"),
+            Progress::Downloading(transfer) => {
+                transfer.percent().map_or_else(|| "Installing...".to_owned(), |percent| format!("{percent}%"))
+            }
             Progress::Failed(_) => "Try Again".to_owned(),
             Progress::Idle if download > 0 => format!("{label} ({})", megabytes(download)),
             Progress::Idle => label.to_owned(),
@@ -1646,12 +1688,34 @@ impl Launcher {
             .into_any_element()
     }
     fn offer_card(&self, offer: &toolbox_native::mod_store::Offer, p: Palette, running: bool, cx: &mut Context<Self>) -> AnyElement {
-        let failed = match self.store.of(&offer.id) {
-            store::Progress::Failed(error) => Some(error),
-            _ => None,
+        use store::Progress;
+        let progress = self.store.of(&offer.id);
+        // An installed one can be getting an update.
+        let installed = offer.installed && !matches!(progress, Progress::Waiting | Progress::Downloading(_));
+        let (about, ink) = match &progress {
+            Progress::Failed(error) if !installed => (error.clone(), p.bad()),
+            _ => (offer.about.clone(), p.muted()),
         };
-        let (about, ink) = failed.map_or_else(|| (offer.about.clone(), p.muted()), |error| (error, p.bad()));
+        let button = if installed {
+            let name = format!("installed-{}", offer.id);
+            div()
+                .debug_selector(move || name)
+                .flex_shrink_0()
+                .h(px(30.))
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .text_size(px(12.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(icon("check", p.ink(), 14.))
+                .child("Installed")
+                .into_any_element()
+        } else {
+            self.get_button(&offer.id, "Install", offer.download, running, p, cx)
+        };
         div()
+            .relative()
+            .when(installed, |d| d.opacity(0.62))
             .w_full()
             // Room for two lines of text, so that the cards line up.
             .h(px(88.))
@@ -1686,7 +1750,10 @@ impl Launcher {
                             .child(about),
                     ),
             )
-            .child(self.get_button(&offer.id, "Get", offer.download, running, p, cx))
+            .child(button)
+            .when_some(if let Progress::Downloading(transfer) = progress { Some(transfer) } else { None }, |d, transfer| {
+                d.child(div().absolute().left(px(10.)).right(px(10.)).bottom_0().child(bar(transfer.part(), 4., p)))
+            })
             .into_any_element()
     }
     /// Picks which mods are listed, also for the next time the app starts.
@@ -1698,7 +1765,7 @@ impl Launcher {
         }
         cx.notify();
     }
-    fn mods_page(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn mods_page(&self, p: Palette, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
         let modules: Vec<usize> = self.mod_filter_cache.as_ref().map_or_else(
             || {
                 let all = &self.state.modules;
@@ -1770,8 +1837,8 @@ impl Launcher {
                     ),
             )
             .child(div().flex_1())
-            .child(self.mod_updates_button(p, running, cx))
-            .when(!self.state.offers.is_empty(), |d| {
+            .child(self.mod_updates_button(p, narrow, running, cx))
+            .when(self.state.offers.iter().any(|offer| !offer.installed), |d| {
                 d.child(
                     settings_action("open-get-mods", p)
                         .ml(px(8.))
@@ -1957,7 +2024,7 @@ impl Launcher {
             .justify_end()
             .gap(px(4.))
             .when_some(missing.filter(|_| active || progress != store::Progress::Idle), |d, size| {
-                d.child(self.get_button(&id, "Get Files", size, self.state.engine.is_some(), p, cx))
+                d.child(self.get_button(&id, "Install", size, self.state.engine.is_some(), p, cx))
             })
             .when_some(self.state.mod_updates.get(&id).filter(|_| missing.is_none()), |d, update| {
                 let label = format!("Update to {}", update.version);
@@ -2041,7 +2108,7 @@ impl Launcher {
             } else if gets_files {
                 Some("Its files aren't here yet. Turning it on downloads them first.")
             } else if missing.is_some() {
-                Some("This mod needs its files first. Press Get Files.")
+                Some("This mod needs its files first. Press Install.")
             } else if !supported {
                 Some("Native port pending: this mod can't run yet.")
             } else if day {
@@ -2244,8 +2311,9 @@ impl Launcher {
             .bg(tint_alpha(p.accent(), 0.10));
         let (latest, page, notes, download) = match &self.update_status {
             UpdateStatus::Available { latest, page, notes, download } => (latest, page, notes, download),
-            UpdateStatus::Downloading { latest, percent } if self.tab != Tab::Settings =>
-                return Some(card.child(format!("Downloading version {latest}  ·  {percent}%"))),
+            UpdateStatus::Downloading { latest, transfer } =>
+                // As tall as with a button, which it has before and after.
+                return Some(card.child(download_line(app_download(latest, *transfer), *transfer, false, p).flex_1().h(px(36.)))),
             UpdateStatus::Ready { version } if self.tab != Tab::Settings => {
                 let can_restart = self.state.engine.is_none() && self.update_install.is_some();
                 return Some(
@@ -2354,18 +2422,7 @@ impl Launcher {
                 .size_full(),
             )
             .child(
-                div()
-                    .w_full()
-                    .h(px(6.))
-                    .rounded_full()
-                    .bg(p.soft_edge())
-                    .child(
-                        div()
-                            .h_full()
-                            .w(relative(f32::from(value) / 100.))
-                            .rounded_full()
-                            .bg(rgb(p.accent())),
-                    ),
+                bar(f32::from(value) / 100., 6., p),
             )
             .child(
                 div()
@@ -2532,9 +2589,9 @@ impl Launcher {
                         .cursor_pointer().child("Full release notes")
                         .on_click(move |_, _, cx| cx.open_url(&url))))
             }
-            UpdateStatus::Downloading { latest, percent } => Some(status(
-                p.faint(), Some("download"), format!("Downloading v{latest} ({percent}%)"),
-            )),
+            UpdateStatus::Downloading { latest, transfer } => {
+                Some(download_line(app_download(latest, *transfer), *transfer, false, p))
+            }
             UpdateStatus::Ready { version } => Some(status(
                 p.good(), Some("check"),
                 if running {
@@ -2562,8 +2619,9 @@ impl Launcher {
                 Some(primary_action("about-open-release", p).child("Open release page")
                     .on_click(move |_, _, cx| cx.open_url(&url)))
             }
-            UpdateStatus::Downloading { percent, .. } => Some(
-                primary_action("about-progress", p).child(format!("Downloading {percent}%"))
+            UpdateStatus::Downloading { transfer, .. } => Some(
+                primary_action("about-progress", p)
+                    .child(transfer.percent().map_or_else(|| "Downloading...".to_owned(), |percent| format!("Downloading {percent}%")))
                     .opacity(0.65).cursor_default(),
             ),
             UpdateStatus::Ready { .. } => {
@@ -2692,6 +2750,7 @@ impl Render for Launcher {
         let p = self.palette();
         // Shorter labels keep the header and the tab row on one line in narrow windows.
         let compact = window.viewport_size().width < px(1180.);
+        let narrow = window.viewport_size().width < px(960.);
         self.gear.update(cx, |gear, cx| {
             gear.set_running(self.gear_running() && !self.hidden, cx)
         });
@@ -2730,7 +2789,7 @@ impl Render for Launcher {
         } else {
             match self.tab {
                 Tab::Logs => self.log_page(p, cx),
-                Tab::Mods => self.mods_page(p, cx),
+                Tab::Mods => self.mods_page(p, narrow, cx),
                 Tab::Store => self.store_page(p, cx),
                 Tab::Settings => self.settings_page(p, cx),
                 Tab::ModSettings => match self.mod_settings_tab.as_ref() {
@@ -2749,7 +2808,7 @@ impl Render for Launcher {
                                 .into_any_element(),
                         )
                     }
-                    None => self.mods_page(p, cx),
+                    None => self.mods_page(p, narrow, cx),
                 },
             }
         };

@@ -13,11 +13,12 @@ use std::{
 use toolbox_native::{
     frontend::{Controller, ModFilter, ViewState},
     profile::Module,
+    transfer::{follow, Transfer},
 };
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Mods,
-    /// Get Mods: the ones that aren't added yet.
+    /// Get Mods: every mod but the core ones.
     Store,
     Logs,
     Settings,
@@ -58,7 +59,7 @@ enum UpdateStatus {
         notes: String,
         download: Option<toolbox_native::updates::Release>,
     },
-    Downloading { latest: String, percent: u8 },
+    Downloading { latest: String, transfer: Transfer },
     /// Downloaded and checked; the launcher installs it on the next start.
     Ready { version: String },
     Failed(String),
@@ -248,15 +249,10 @@ fn update_worker(
         return status(UpdateStatus::Failed("Open the installed copy to download updates.".into()));
     };
     let latest = release.latest.clone();
-    status(UpdateStatus::Downloading { latest: latest.clone(), percent: 0 });
-    let mut shown = 0;
-    let staged = download_via_launcher(&install, current, &release, &mut |done, total| {
-        let percent = if total == 0 { 100 } else { (done.saturating_mul(100) / total).min(100) as u8 };
-        if percent != shown {
-            shown = percent;
-            status(UpdateStatus::Downloading { latest: latest.clone(), percent });
-        }
-    });
+    let staged = follow(
+        |transfer| status(UpdateStatus::Downloading { latest: latest.clone(), transfer }),
+        |progress| download_via_launcher(&install, current, &release, progress),
+    );
     match staged {
         Ok(version) => {
             note("INFO", format!("Version {version} is downloaded. It installs the next time you open Rust Toolbox."));
@@ -1296,7 +1292,7 @@ impl Launcher {
             return;
         };
         let release = release.clone();
-        self.update_status = UpdateStatus::Downloading { latest: release.latest.clone(), percent: 0 };
+        self.update_status = UpdateStatus::Downloading { latest: release.latest.clone(), transfer: Transfer::default() };
         self.run_update(UpdateAction::Download(release), cx);
     }
 
@@ -1619,7 +1615,10 @@ impl Launcher {
                         download: Some(release),
                     })
                 }
-                "update-downloading" => Some(UpdateStatus::Downloading { latest: "0.2.0".into(), percent: 45 }),
+                "update-downloading" | "logs:update" => {
+                    self.update_banner = true;
+                    Some(UpdateStatus::Downloading { latest: "0.2.0".into(), transfer: store::sample_transfer() })
+                }
                 "update-ready" => Some(UpdateStatus::Ready { version: "0.2.0".into() }),
                 "update-error" => Some(UpdateStatus::Failed(
                     "Couldn't check for updates: GitHub is limiting update checks right now. Try again later".into(),
@@ -1641,7 +1640,7 @@ impl Launcher {
             }
         }
         self.tab = match page {
-            "mods" => Tab::Mods,
+            page if page == "mods" || page.starts_with("mods:") => Tab::Mods,
             page if page == "store" || page.starts_with("store:") => Tab::Store,
             "settings" => Tab::Settings,
             page if page.starts_with("update-") => Tab::Settings,
@@ -1654,9 +1653,20 @@ impl Launcher {
             self.state.incomplete = Default::default();
         }
         #[cfg(feature = "ui-verify")]
+        if page == "mods:busy" {
+            self.store.preview(&["afker", "auto-loot", "auto-pet"], true);
+        }
+        #[cfg(feature = "ui-verify")]
         if page == "store:busy" {
-            self.store.preview();
-
+            self.store.preview(&["achievement-tracker"], false);
+            let offers = self.state.offers.iter().cloned().map(|mut offer| {
+                offer.installed = ["anywhere", "auto-boss-cards"].contains(&offer.id.as_str());
+                offer.download = if offer.installed { 0 } else { offer.download.max(150_000) };
+                offer
+            });
+            self.state.offers = offers.collect();
+            // The first frame would look at the real mods again.
+            self.first_frame = true;
         }
         #[cfg(feature = "ui-verify")]
         if matches!(page, "macro-class" | "macro-menu") {

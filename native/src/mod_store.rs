@@ -104,7 +104,9 @@ pub struct Offer {
     pub name: String,
     pub author: String,
     pub about: String,
-    /// Bytes to download first; 0 for most mods, or if it isn't known yet.
+    /// It is in My Mods and has its files.
+    pub installed: bool,
+    /// Bytes to download first; 0 if it is installed, or if it isn't known yet.
     pub download: u64,
     /// The mod itself is a download, not only its big files.
     pub plugin: bool,
@@ -155,13 +157,42 @@ pub fn is_missing(root: &Path, name: &str) -> bool {
     }
 }
 /// Gets [`downloads_of`] one or more mods: first the mods together, then the packs. Everything
-/// that can be had is there afterwards, also if this returns an error. Blocks, so call it off
-/// the UI thread.
+/// that can be had is there afterwards, also if this returns an error. `progress` counts all of
+/// it as one download. Blocks, so call it off the UI thread.
 pub fn download(root: &Path, current: &str, names: &[String], progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
     let ids: Vec<&str> = names.iter().filter_map(|name| name.strip_prefix(PLUGIN)).collect();
-    let mut result = if ids.is_empty() { Ok(()) } else { plugins::download(root, current, &ids, progress) };
-    for name in names.iter().filter(|name| !name.starts_with(PLUGIN)) {
-        result = result.and(packs::download(root, current, name, progress));
+    let packs: Vec<&String> = names.iter().filter(|name| !name.starts_with(PLUGIN)).collect();
+    let mut parts = vec![(0, ids.iter().map(|id| plugin_size(root, id)).sum())];
+    parts.extend(packs.iter().map(|name| {
+        let size = packs::find(name).map_or(0, |pack| pack.size);
+        (if is_missing(root, name) { 0 } else { size }, size)
+    }));
+    one_run(parts, progress, &mut |at, progress| match at.checked_sub(1) {
+        None if ids.is_empty() => Ok(()),
+        None => plugins::download(root, current, &ids, progress),
+        Some(pack) => packs::download(root, current, packs[pack], progress),
+    })
+}
+/// Fetches parts one after another, also if one fails. Each only says how much of itself is
+/// here; `progress` gets the sum. `parts` has that for each, as far as it is known before.
+fn one_run(
+    mut parts: Vec<(u64, u64)>,
+    progress: &mut dyn FnMut(u64, u64),
+    fetch: &mut dyn FnMut(usize, &mut dyn FnMut(u64, u64)) -> Result<()>,
+) -> Result<()> {
+    let mut say = |parts: &[(u64, u64)]| progress(parts.iter().map(|part| part.0).sum(), parts.iter().map(|part| part.1).sum());
+    say(&parts);
+    let mut result = Ok(());
+    for at in 0..parts.len() {
+        let got = fetch(at, &mut |done, total| {
+            parts[at] = (done, total);
+            say(&parts);
+        });
+        if got.is_ok() {
+            parts[at].0 = parts[at].1;
+            say(&parts);
+        }
+        result = result.and(got);
     }
     result
 }
@@ -206,22 +237,28 @@ pub fn downloads(root: &Path, profile: &Profile, id: &str) -> Vec<&'static Pack>
     needed.dedup_by_key(|pack| pack.id.clone());
     needed
 }
-/// The mods someone can still add.
-pub fn offers(root: &Path, profile: &Profile) -> Vec<Offer> {
+/// Every mod but the core ones, which are always there. `lacking` is from [`incomplete`].
+pub fn offers(root: &Path, profile: &Profile, lacking: &BTreeMap<String, u64>) -> Vec<Offer> {
     let ready: Vec<&str> = packs::all().iter().filter(|pack| pack.is_ready(root)).map(|pack| pack.id.as_str()).collect();
     let mut offers: Vec<Offer> = SHIPPED
         .modules
         .iter()
-        .filter(|module| !is_core(&module.id) && !has(profile, &module.id) && module.is_ported())
+        .filter(|module| !is_core(&module.id) && module.is_ported())
         .map(|module| {
+            let installed = has(profile, &module.id) && !lacking.contains_key(&module.id);
             let details = DETAILS.get(&module.id);
             Offer {
                 id: module.id.clone(),
                 name: details.map_or_else(|| module.id.clone(), |details| details.name.clone()),
                 author: details.map_or_else(String::new, |details| details.author.clone()),
                 about: ABOUT.get(&module.id).cloned().unwrap_or_default(),
-                download: pack_of(&module.id).filter(|pack| !ready.contains(&pack.id.as_str())).map_or(0, |pack| pack.size)
-                    + if lacks_plugin(root, &module.id) { plugin_size(root, &module.id) } else { 0 },
+                installed,
+                download: if installed {
+                    0
+                } else {
+                    pack_of(&module.id).filter(|pack| !ready.contains(&pack.id.as_str())).map_or(0, |pack| pack.size)
+                        + if lacks_plugin(root, &module.id) { plugin_size(root, &module.id) } else { 0 }
+                },
                 plugin: crate::plugins::is_plugin(&module.id),
             }
         })
@@ -448,6 +485,9 @@ mod tests {
     fn ids(root: &Path) -> Vec<String> {
         Profile::load(root).unwrap().modules.into_iter().map(|module| module.id).collect()
     }
+    fn to_install(ui: &Controller) -> Vec<String> {
+        ui.snapshot().offers.iter().filter(|offer| !offer.installed).map(|offer| offer.id.clone()).collect()
+    }
     fn count(folder: &Path) -> usize {
         fs::read_dir(folder).map_or(0, |entries| entries.flatten().map(|entry| if entry.path().is_dir() { count(&entry.path()) } else { 1 }).sum())
     }
@@ -455,7 +495,8 @@ mod tests {
     #[test]
     fn every_mod_is_offered_with_a_description_and_the_packs_are_known() {
         let tmp = tempfile::tempdir().unwrap();
-        let offers = offers(tmp.path(), &core_profile());
+        let offers = offers(tmp.path(), &core_profile(), &BTreeMap::new());
+        assert!(offers.iter().all(|offer| !offer.installed));
         let known: Vec<&str> = offers.iter().map(|offer| offer.id.as_str()).collect();
         for module in &SHIPPED.modules {
             assert_ne!(known.contains(&module.id.as_str()), is_core(&module.id), "{}", module.id);
@@ -499,7 +540,7 @@ mod tests {
         for id in ["ping-remover-legacy", "ping"] {
             ui.set_module_enabled(id, false).unwrap();
             ui.remove_module(id).unwrap_or_else(|error| panic!("{id}: {error:#}"));
-            assert!(ui.snapshot().offers.iter().any(|offer| offer.id == id), "{id}");
+            assert!(to_install(&ui).iter().any(|offer| offer == id), "{id}");
         }
         assert_eq!(ids(root), core());
         assert_eq!(ui.mod_downloads("ping-remover-legacy"), ["ping-remover-legacy"]);
@@ -562,7 +603,7 @@ mod tests {
         assert_eq!(now, expected);
         now.ensure_startable().unwrap();
         assert!(ui.snapshot().logs.iter().any(|log| log.message.contains("can't be on together with")));
-        assert!(ui.snapshot().offers.is_empty() && ui.snapshot().incomplete.is_empty());
+        assert!(to_install(&ui).is_empty() && ui.snapshot().incomplete.is_empty());
         for (name, bytes) in files::FILES {
             let id = name.split('/').next().unwrap();
             // The switch in a mod's own settings is on as well.
@@ -570,6 +611,49 @@ mod tests {
                 assert_eq!(fs::read(root.join("modules").join(name)).unwrap(), *bytes, "{name}");
             }
         }
+    }
+
+    #[test]
+    fn an_installed_mod_keeps_its_place_in_get_mods() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        new_install(root);
+        let mut ui = Controller::open(root).unwrap();
+        let before = ui.snapshot().offers;
+        assert_eq!(to_install(&ui).len(), before.len());
+        ui.add_mod("tera-guide").unwrap();
+        let after = ui.snapshot().offers;
+        assert_eq!(after.len(), before.len());
+        for (after, before) in after.iter().zip(before.iter()) {
+            assert_eq!((&after.id, after.installed), (&before.id, after.id == "tera-guide"));
+        }
+        ui.remove_module("tera-guide").unwrap();
+        assert_eq!(ui.snapshot().offers, before);
+    }
+
+    #[test]
+    fn a_download_in_parts_counts_as_one() {
+        // The mods' own files, of which nothing is known yet, a pack that is here and one that isn't.
+        let mut shown = Vec::new();
+        let result = one_run(vec![(0, 0), (50, 50), (0, 30)], &mut |done, total| shown.push((done, total)), &mut |at, progress| {
+            match at {
+                0 => [5, 20].into_iter().for_each(|done| progress(done, 20)),
+                1 => progress(50, 50),
+                _ => [10, 30].into_iter().for_each(|done| progress(done, 30)),
+            }
+            Ok(())
+        });
+        assert!(result.is_ok());
+        shown.dedup();
+        assert_eq!(shown, [(50, 80), (55, 100), (70, 100), (80, 100), (100, 100)]);
+        // One that fails doesn't stop the others, and isn't counted as here.
+        let mut last = (0, 0);
+        let result = one_run(vec![(0, 20), (0, 50), (0, 30)], &mut |done, total| last = (done, total), &mut |at, _| {
+            anyhow::ensure!(at != 1, "No connection");
+            Ok(())
+        });
+        assert!(result.is_err());
+        assert_eq!(last, (50, 100));
     }
 
     #[test]
@@ -636,7 +720,7 @@ mod tests {
         ui.tidy_mod_files().unwrap();
         let view = ui.snapshot();
         assert_eq!(fs::read(root.join("profile.json")).unwrap(), before);
-        assert!(view.offers.is_empty() && view.incomplete.is_empty());
+        assert!(to_install(&ui).is_empty() && view.incomplete.is_empty());
         assert_eq!(fs::read_to_string(root.join("modules/auto-loot/config.json")).unwrap(), "{\"mine\":1}");
         // Only one small marker per pack is new.
         assert_eq!(count(&root.join("modules")), listed + packs::all().len());
@@ -656,7 +740,7 @@ mod tests {
         fs::write(root.join("module-catalog.json"), "{}").unwrap();
         packs::all().iter().for_each(|pack| fake_files(root, &pack.id));
         let mut ui = Controller::open(root).unwrap();
-        assert_eq!(ui.snapshot().offers.iter().map(|offer| offer.id.as_str()).collect::<Vec<_>>(), ["preset-switch", "tcc"]);
+        assert_eq!(to_install(&ui), ["preset-switch", "tcc"]);
         assert_eq!(Profile::load(root).unwrap().modules.len(), old.modules.len());
         ui.add_mod("preset-switch").unwrap();
         assert_eq!(ui.snapshot().details["preset-switch"].name, "Preset Switch");
@@ -677,9 +761,17 @@ mod tests {
         ui.remove_module(id).unwrap();
         // The big files are gone at once, the settings aren't.
         let size = packs::find(id).unwrap().size;
-        assert!(!folder.exists() && ui.snapshot().offers.iter().any(|offer| offer.id == id && offer.download == size));
+        let offered = |ui: &Controller| {
+            let offers = ui.snapshot().offers;
+            let offer = offers.iter().find(|offer| offer.id == id).unwrap();
+            (offer.installed, offer.download)
+        };
+        assert!(!folder.exists());
+        assert_eq!(offered(&ui), (false, size));
         ui.undo_remove().unwrap();
+        // In My Mods again, but not installed without its files.
         assert_eq!(ui.snapshot().incomplete[id], size);
+        assert_eq!(offered(&ui), (false, size));
         assert_eq!(fs::read_to_string(folder.join("config.json")).unwrap(), "{\"mine\":1}");
         ui.remove_module(id).unwrap();
         assert_eq!(ui.mod_downloads(id), [id]);
@@ -691,6 +783,7 @@ mod tests {
         ui.add_mod(id).unwrap();
         assert_eq!(fs::read_to_string(folder.join("config.json")).unwrap(), mine);
         assert!(!ui.snapshot().incomplete.contains_key(id));
+        assert_eq!(offered(&ui), (true, 0));
         // These settings are damaged, so it stays off and says so.
         assert!(!Profile::load(root).unwrap().modules.iter().find(|module| module.id == id).unwrap().enabled);
         assert!(ui.snapshot().logs.iter().any(|log| log.message.contains("but it is off: Missing or invalid enabled")));
