@@ -201,7 +201,7 @@ fn key_pair(private_key: &str) -> Result<Ed25519KeyPair> {
     Ed25519KeyPair::from_pkcs8(&bytes).map_err(|_| anyhow!("The private signing key is invalid"))
 }
 
-/// What [`make_package`] wrote.
+/// What [`make_package`] or [`sign_archive`] wrote.
 #[derive(Debug)]
 pub struct PackageSummary {
     pub version: String,
@@ -213,11 +213,11 @@ pub struct PackageSummary {
 /// Packs every file in `from` (laid out like the install folder) into the
 /// three release files in `out`, signed with `private_key`.
 pub fn make_package(from: &Path, version: &str, private_key: &str, out: &Path) -> Result<PackageSummary> {
-    ensure!(
-        super::parse_version(version).is_some(),
-        "Use a version like 0.2.0, not {version:?}"
-    );
-    let pair = key_pair(private_key)?;
+    sign_archive(&make_archive(from, out)?, version, private_key, out)
+}
+
+/// The part of [`make_package`] that needs no key, so that GitHub can do it: the archive.
+pub fn make_archive(from: &Path, out: &Path) -> Result<PathBuf> {
     let mut paths = Vec::new();
     collect(from, String::new(), &mut paths)?;
     paths.sort();
@@ -236,14 +236,32 @@ pub fn make_package(from: &Path, version: &str, private_key: &str, out: &Path) -
     let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated)
         .large_file(true);
-    let mut files = Vec::with_capacity(paths.len());
     for path in &paths {
         zip.start_file(path.as_str(), options)?;
-        let (size, sha256) = copy_hashed(&mut fs::File::open(under(from, path))?, &mut zip)?;
-        files.push(Blob { path: path.clone(), size, sha256 });
+        io::copy(&mut fs::File::open(under(from, path))?, &mut zip)?;
     }
     zip.finish()?.sync_all()?;
-    let (size, sha256) = file_hash(&archive_path)?;
+    Ok(archive_path)
+}
+
+/// The part of [`make_package`] that needs the key: the signed list of what is in `archive`,
+/// which isn't changed. Both files go to `out`.
+pub fn sign_archive(archive: &Path, version: &str, private_key: &str, out: &Path) -> Result<PackageSummary> {
+    ensure!(
+        super::parse_version(version).is_some(),
+        "Use a version like 0.2.0, not {version:?}"
+    );
+    let pair = key_pair(private_key)?;
+    let mut zip = zip::ZipArchive::new(fs::File::open(archive).with_context(|| format!("Opening {}", archive.display()))?)?;
+    let mut files = Vec::with_capacity(zip.len());
+    for at in 0..zip.len() {
+        let mut entry = zip.by_index(at)?;
+        let path = entry.name()?.into_owned();
+        ensure!(entry.is_file(), "{path} in the archive isn't a file");
+        let (size, sha256) = copy_hashed(&mut entry, &mut io::sink())?;
+        files.push(Blob { path, size, sha256 });
+    }
+    let (size, sha256) = file_hash(archive)?;
     let manifest = Manifest {
         format: FORMAT,
         version: version.trim().trim_start_matches(['v', 'V']).to_owned(),
@@ -255,11 +273,12 @@ pub fn make_package(from: &Path, version: &str, private_key: &str, out: &Path) -
     let public_key = STANDARD.encode(pair.public_key().as_ref());
     // Read it back exactly as an install will.
     Manifest::verify(&bytes, &signature, &public_key)?;
+    fs::create_dir_all(out)?;
     fs::write(out.join(PACKAGE_MANIFEST), &bytes)?;
     fs::write(out.join(PACKAGE_SIGNATURE), format!("{signature}\n"))?;
     Ok(PackageSummary {
         version: manifest.version,
-        files: paths,
+        files: manifest.files.into_iter().map(|file| file.path).collect(),
         archive_bytes: size,
         public_key,
     })
@@ -385,5 +404,34 @@ mod tests {
         assert!(make_package(from.path(), "1.2.0", &private, again.path()).is_err());
         fs::remove_file(from.path().join("profile.json")).unwrap();
         assert!(make_package(from.path(), "1.2.0", &private, out.path()).is_err());
+    }
+
+    /// GitHub makes the archive, the key signs what is really in it.
+    #[test]
+    fn signs_an_archive_that_was_made_elsewhere() {
+        let (from, made, signed) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        fs::create_dir_all(from.path().join("bin")).unwrap();
+        fs::write(from.path().join("Rust Toolbox.exe"), b"launcher").unwrap();
+        fs::write(from.path().join("bin/electron.exe"), b"app").unwrap();
+        let (private, public) = generate_key().unwrap();
+        let archive = make_archive(from.path(), made.path()).unwrap();
+        assert_eq!(fs::read_dir(made.path()).unwrap().count(), 1);
+        let before = fs::read(&archive).unwrap();
+        sign_archive(&archive, "1.2.0", &private, signed.path()).unwrap();
+        assert_eq!(fs::read(&archive).unwrap(), before);
+        let bytes = fs::read(signed.path().join(PACKAGE_MANIFEST)).unwrap();
+        let signature = fs::read_to_string(signed.path().join(PACKAGE_SIGNATURE)).unwrap();
+        let manifest = Manifest::verify(&bytes, &signature, &public).unwrap();
+        assert_eq!(manifest.archive.sha256, file_hash(&archive).unwrap().1);
+        let app = manifest.files.iter().find(|file| file.path == "bin/electron.exe").unwrap();
+        assert_eq!((app.size, &app.sha256), (3, &file_hash(&from.path().join("bin/electron.exe")).unwrap().1));
+        // Never signs an archive that would write to someone's settings.
+        let bad = made.path().join("bad.zip");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&bad).unwrap());
+        zip.start_file("profile.json", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.finish().unwrap();
+        let nowhere = made.path().join("nowhere");
+        assert!(sign_archive(&bad, "1.2.0", &private, &nowhere).is_err());
+        assert!(!nowhere.exists());
     }
 }

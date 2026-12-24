@@ -23,6 +23,34 @@ fn compares_versions() {
 }
 
 #[test]
+fn orders_prereleases() {
+    let ordered = [
+        "0.2.72",
+        "0.4.0-1",
+        "0.4.0-alpha",
+        "0.4.0-alpha.1",
+        "0.4.0-beta",
+        "0.4.0-beta.1",
+        "v0.4.0-beta.5",
+        "0.4.0-beta.5.1",
+        "0.4.0-beta.6+build.1",
+        "0.4.0-beta.9",
+        "0.4.0-beta.10",
+        "0.4.0-beta.x",
+        "0.4.0-rc.1",
+        "0.4",
+        "0.4.1-beta.1",
+        "0.4.1",
+    ];
+    for (a, older) in ordered.iter().enumerate() {
+        for (b, newer) in ordered.iter().enumerate() {
+            assert_eq!(is_newer(newer, older), Some(b > a), "{newer} after {older}");
+        }
+    }
+    assert_eq!(is_newer("0.4.0-beta.5+build.2", "0.4.0-beta.5+build.1"), Some(false));
+}
+
+#[test]
 fn reads_repository_links() {
     let expected = Ok(("owner".to_owned(), "rust-toolbox".to_owned()));
     for link in [
@@ -175,6 +203,76 @@ fn asks_github_for_the_latest_release() {
     assert!(request.starts_with("get /repos/o/r/releases/latest "), "{request}");
     assert!(request.contains("user-agent: rust-toolbox/0.1.0"), "{request}");
     assert!(request.contains("accept: application/vnd.github+json"), "{request}");
+}
+
+const LIST: &str = "/repos/o/r/releases?per_page=30";
+
+fn list_json(releases: &[String]) -> String {
+    format!("[{}]", releases.join(","))
+}
+
+/// The release that mods are attached to, as big as the real one.
+fn mods_release() -> String {
+    let assets: Vec<_> = (0..90)
+        .map(|n| serde_json::json!({"name": format!("mod-{n}.dll"), "browser_download_url": "https://github.com/o/r/x", "about": "x".repeat(2000)}))
+        .collect();
+    serde_json::json!({"tag_name": "mods", "prerelease": true, "assets": assets}).to_string()
+}
+
+#[test]
+fn final_versions_never_see_betas() {
+    let github = FakeGitHub::start();
+    github.serve("/repos/o/r/releases/latest", release_json("v0.2.72", &github.base));
+    github.serve(LIST, list_json(&[release_json("v0.4.0-beta.6", &github.base)]));
+    assert_eq!(found(&github, "0.2.71").latest, "0.2.72");
+    assert_eq!(
+        check_repository("0.2.72", "o/r", &github.base).unwrap(),
+        UpdateCheck::UpToDate { latest: "0.2.72".into() }
+    );
+    for request in github.requests.lock().unwrap().iter() {
+        assert!(request.starts_with("get /repos/o/r/releases/latest "), "{request}");
+    }
+}
+
+#[test]
+fn betas_find_the_highest_version() {
+    let github = FakeGitHub::start();
+    let release = |tag: &str| release_json(tag, &github.base);
+    let draft = release("v0.4.0-beta.7").replacen('{', r#"{"draft":true,"#, 1);
+    let mut list = vec![release("v0.2.72"), mods_release(), release("v0.4.0-beta.4"), draft, release("v0.4.0-beta.6"), release("v0.4.0-beta.5")];
+    github.serve(LIST, list_json(&list));
+    let update = found(&github, "0.4.0-beta.5");
+    assert_eq!(update.latest, "0.4.0-beta.6");
+    assert_eq!(update.page, "https://github.com/o/r/releases/tag/v0.4.0-beta.6");
+    assert!(update.has_package());
+    assert_eq!(
+        check_repository("0.4.0-beta.6", "o/r", &github.base).unwrap(),
+        UpdateCheck::UpToDate { latest: "0.4.0-beta.6".into() }
+    );
+
+    list.insert(2, release("v0.4.0"));
+    github.serve(LIST, list_json(&list));
+    assert_eq!(found(&github, "0.4.0-beta.9").latest, "0.4.0");
+
+    // The highest one counts even without a package: its page is offered instead.
+    list.push(r#"{"tag_name":"v0.4.1-beta.1"}"#.into());
+    github.serve(LIST, list_json(&list));
+    let update = found(&github, "0.4.0-beta.9");
+    assert_eq!(update.latest, "0.4.1-beta.1");
+    assert_eq!(update.page, "https://github.com/o/r/releases");
+    assert!(!update.has_package());
+}
+
+#[test]
+fn explains_missing_releases_to_betas() {
+    let github = FakeGitHub::start();
+    let error = || check_repository("0.4.0-beta.5", "o/r", &github.base).unwrap_err().to_string();
+    let missing = "No published release was found at github.com/o/r";
+    assert_eq!(error(), missing);
+    for list in [vec![], vec![mods_release()]] {
+        github.serve(LIST, list_json(&list));
+        assert_eq!(error(), missing);
+    }
 }
 
 #[test]
@@ -409,6 +507,40 @@ fn downloads_installs_and_confirms_an_update() {
     assert!(!root.join("update/backup").exists());
     // The next start finds nothing to do.
     assert_eq!(install::apply_with(root, "0.2.0", &public), None);
+}
+
+#[test]
+fn updates_a_beta_to_a_newer_beta() {
+    let (private, public) = generate_key().unwrap();
+    let (old, new) = ("0.4.0-beta.9", "0.4.0-beta.10");
+    let github = FakeGitHub::start();
+    let package = package(new, &[(LAUNCHER_FILE, "new launcher"), (APP_FILE, "new app")], &private);
+    github.publish("v0.4.0-beta.10", package.path());
+    github.serve(LIST, list_json(&[release_json("v0.4.0-beta.9", &github.base), mods_release(), release_json("v0.4.0-beta.10", &github.base)]));
+    let install = installed_copy();
+    let root = install.path();
+    let stage = || stage::stage_with(root, old, &found(&github, old), &public, &mut |_, _| {}).unwrap();
+
+    // A beta that never opens goes back to the one before.
+    assert_eq!(stage(), new);
+    assert_eq!(staged_version(root).as_deref(), Some(new));
+    assert!(install::apply_with(root, old, &public).unwrap().installed);
+    assert_eq!(rollback(root).unwrap().unwrap().previous, old);
+    assert_eq!(read(root, APP_FILE), "app 0.1.0");
+    assert_eq!(skipped_version(root).as_deref(), Some(new));
+    take_result(root);
+
+    stage();
+    assert_eq!(skipped_version(root), None);
+    let result = install::apply_with(root, old, &public).unwrap();
+    assert_eq!((result.version.as_str(), result.previous.as_str(), result.installed), (new, old, true));
+    assert_eq!(take_result(root), Some(result));
+    confirm_started(root);
+    tidy(root);
+    assert_eq!(read(root, LAUNCHER_FILE), "new launcher");
+    assert_eq!(read(root, APP_FILE), "new app");
+    assert_eq!(read(root, "profile.json"), "my profile");
+    assert!(!has_pending_install(root));
 }
 
 #[test]

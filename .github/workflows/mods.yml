@@ -1,6 +1,6 @@
 # Builds the mods that Rust Toolbox downloads, in public and from nothing but the code in this
 # repository. GitHub signs which commit each file was made from. scripts/release-mods.ps1 only
-# publishes files from here. How to check one: mods/README.md
+# publishes files from here. How to check one: docs/CHECK.md
 name: Build mods
 
 on:

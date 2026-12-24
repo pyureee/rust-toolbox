@@ -4,6 +4,7 @@
 //! it the next time it starts, before the app runs, and puts the old files
 //! back if the new version never finishes starting. Only the files a release
 //! lists are replaced: settings, mod configs and logs are never touched.
+//! Only a beta is offered newer betas.
 //!
 //! A release offers an automatic update by attaching the three files that
 //! `toolbox-native update-package` makes ([`PACKAGE_ARCHIVE`],
@@ -57,8 +58,8 @@ pub use install::{
     skipped_version, staged_version, take_result, tidy, InstallResult, APP_FILE, LAUNCHER_FILE,
 };
 pub use manifest::{
-    generate_key, make_package, public_key_of, PackageSummary, PACKAGE_ARCHIVE, PACKAGE_MANIFEST,
-    PACKAGE_SIGNATURE,
+    generate_key, make_archive, make_package, public_key_of, sign_archive, PackageSummary, PACKAGE_ARCHIVE,
+    PACKAGE_MANIFEST, PACKAGE_SIGNATURE,
 };
 pub use stage::download_and_stage;
 
@@ -144,7 +145,8 @@ pub fn parse_release_metadata(current: &str, body: &str) -> Result<UpdateCheck> 
     interpret(current, body, &page, &["https://github.com/"])
 }
 
-/// Checks [`RELEASES_REPOSITORY`] for a release newer than `current`.
+/// Checks [`RELEASES_REPOSITORY`] for a release newer than `current`. Only a
+/// pre-release is offered other pre-releases.
 /// Runs synchronously, including any retries. Call it off the UI thread.
 pub fn check(current: &str) -> Result<UpdateCheck> {
     check_repository(current, RELEASES_REPOSITORY, GITHUB_API)
@@ -158,7 +160,10 @@ pub fn check_repository(current: &str, repository: &str, api: &str) -> Result<Up
     }
     let (owner, name) = repository_path(repository)?;
     let api = api.trim_end_matches('/');
-    let url = format!("{api}/repos/{owner}/{name}/releases/latest");
+    // GitHub's "latest" is never a pre-release, so those look through the list instead.
+    let beta = parse_version(current).is_some_and(|version| !version.label.is_empty());
+    let (list, seconds) = if beta { ("?per_page=30", 60) } else { ("/latest", 20) }; // The list is much bigger.
+    let url = format!("{api}/repos/{owner}/{name}/releases{list}");
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -166,7 +171,7 @@ pub fn check_repository(current: &str, repository: &str, api: &str) -> Result<Up
         let client = reqwest::Client::builder()
             .no_hickory_dns()
             .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(20))
+            .timeout(Duration::from_secs(seconds))
             .build()?;
         retry_transfer(async || {
             let response = client
@@ -186,37 +191,63 @@ pub fn check_repository(current: &str, repository: &str, api: &str) -> Result<Up
             anyhow::Ok((status, body))
         }).await
     })?;
+    let missing = || format!("No published release was found at github.com/{owner}/{name}");
     match status {
         200 => {}
         // GitHub answers 404 both for a repository without releases and for
         // one that doesn't exist or isn't public.
-        404 => bail!("No published release was found at github.com/{owner}/{name}"),
+        404 => bail!(missing()),
         403 | 429 => bail!("GitHub is limiting update checks right now. Try again later"),
         code => bail!("GitHub answered with HTTP {code}"),
     }
-    let page = format!("https://github.com/{owner}/{name}/releases/latest");
-    interpret(current, &body, &page, &["https://github.com/", api])
+    let page = format!("https://github.com/{owner}/{name}/releases");
+    let trusted = ["https://github.com/", api];
+    if beta {
+        return offer(current, newest(&body)?.with_context(missing)?, &page, &trusted);
+    }
+    interpret(current, &body, &format!("{page}/latest"), &trusted)
 }
 
-/// Reads GitHub's release answer. Download links are only taken from
-/// `trusted` addresses.
+#[derive(serde::Deserialize)]
+struct Asset {
+    name: String,
+    browser_download_url: String,
+}
+
+#[derive(serde::Deserialize)]
+struct GitHubRelease {
+    tag_name: String,
+    body: Option<String>,
+    #[serde(default)]
+    html_url: String,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    assets: Vec<Asset>,
+}
+
+/// The highest version in GitHub's list of releases. Drafts and releases that
+/// aren't app versions (such as `mods`) don't count.
+fn newest(body: &str) -> Result<Option<GitHubRelease>> {
+    let releases: Vec<GitHubRelease> =
+        serde_json::from_str(body).context("GitHub's answer wasn't a list of releases")?;
+    Ok(releases
+        .into_iter()
+        .filter(|release| !release.draft)
+        .filter_map(|release| Some((parse_version(&release.tag_name)?, release)))
+        .max_by(|(a, _), (b, _)| compare(a, b))
+        .map(|(_, release)| release))
+}
+
+/// Reads GitHub's answer about one release.
 fn interpret(current: &str, body: &str, fallback_page: &str, trusted: &[&str]) -> Result<UpdateCheck> {
-    #[derive(serde::Deserialize)]
-    struct Asset {
-        name: String,
-        browser_download_url: String,
-    }
-    #[derive(serde::Deserialize)]
-    struct GitHubRelease {
-        tag_name: String,
-        body: Option<String>,
-        #[serde(default)]
-        html_url: String,
-        #[serde(default)]
-        assets: Vec<Asset>,
-    }
-    let release: GitHubRelease =
-        serde_json::from_str(body).context("GitHub's answer wasn't a release")?;
+    let release = serde_json::from_str(body).context("GitHub's answer wasn't a release")?;
+    offer(current, release, fallback_page, trusted)
+}
+
+/// Offers `release` if it is newer than `current`. Download links are only
+/// taken from `trusted` addresses.
+fn offer(current: &str, release: GitHubRelease, fallback_page: &str, trusted: &[&str]) -> Result<UpdateCheck> {
     let tag = release.tag_name.trim();
     let newer = is_newer(tag, current)
         .with_context(|| format!("Can't read the version of release {tag:?}"))?;
@@ -343,21 +374,31 @@ pub fn is_newer(latest: &str, current: &str) -> Option<bool> {
 
 struct Version {
     numbers: Vec<u64>,
-    prerelease: bool,
+    /// The parts of `beta.1`. Empty for a final version.
+    label: Vec<LabelPart>,
+}
+
+/// In SemVer's order: numbers come before words.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum LabelPart {
+    Number(u64),
+    Word(String),
 }
 
 fn parse_version(text: &str) -> Option<Version> {
     let text = strip_v(text.trim());
     let text = text.split('+').next().unwrap_or(text);
-    let (core, prerelease) = match text.split_once('-') {
-        Some((core, label)) => (core, !label.is_empty()),
-        None => (text, false),
-    };
+    let (core, label) = text.split_once('-').unwrap_or((text, ""));
     let numbers = core
         .split('.')
         .map(|part| part.parse::<u64>().ok())
         .collect::<Option<Vec<_>>>()?;
-    Some(Version { numbers, prerelease })
+    let label = label
+        .split('.')
+        .filter(|part| !part.is_empty())
+        .map(|part| part.parse().map_or_else(|_| LabelPart::Word(part.into()), LabelPart::Number))
+        .collect();
+    Some(Version { numbers, label })
 }
 
 fn compare(a: &Version, b: &Version) -> Ordering {
@@ -368,8 +409,9 @@ fn compare(a: &Version, b: &Version) -> Ordering {
             return order;
         }
     }
-    // 1.2.0-beta comes before 1.2.0.
-    b.prerelease.cmp(&a.prerelease)
+    // 1.2.0-beta comes before 1.2.0, and beta before beta.1.
+    let is_final = |version: &Version| version.label.is_empty();
+    is_final(a).cmp(&is_final(b)).then_with(|| a.label.cmp(&b.label))
 }
 
 #[cfg(test)]

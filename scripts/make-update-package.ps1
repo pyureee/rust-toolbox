@@ -5,6 +5,7 @@ rust-toolbox-update.json.sig. See docs/UPDATES.md.
 
   scripts\make-update-package.ps1 -KeyFile <private signing key> -OutputDirectory <new folder>
 
+Without -KeyFile it only makes the zip. That is what GitHub does; the list is signed later.
 The version comes from [workspace.package] in Cargo.toml, which is also what
 the built programs report; tag the GitHub release v<that version>.
 The package holds the launcher ("Rust Toolbox.exe") and the app
@@ -13,8 +14,8 @@ The package holds the launcher ("Rust Toolbox.exe") and the app
 example data\data.json); settings files are refused.
 #>
 param(
-    [Parameter(Mandatory = $true)][string]$KeyFile,
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
+    [string]$KeyFile,
     [string]$ExtraFrom,
     [switch]$SkipBuild,
     [switch]$Offline
@@ -47,11 +48,16 @@ try {
     }
     Copy-Item -LiteralPath $launcher -Destination (Join-Path $stage 'Rust Toolbox.exe') -Force
     Copy-Item -LiteralPath $app -Destination (Join-Path $stage 'bin\electron.exe') -Force
-    # Signs with the key; refuses one that doesn't match UPDATE_PUBLIC_KEY.
-    & (Join-Path $workspaceRoot 'target\release\toolbox-native.exe') update-package --from $stage --version $version --key $KeyFile --out $output
+    $tool = Join-Path $workspaceRoot 'target\release\toolbox-native.exe'
+    & $tool update-package --from $stage --out $output
     if ($LASTEXITCODE -ne 0) { throw 'Making the update package failed.' }
+    if ($KeyFile) {
+        # Refuses a key that doesn't match UPDATE_PUBLIC_KEY.
+        & $tool update-sign --archive (Join-Path $output 'rust-toolbox-update.zip') --version $version --key $KeyFile --out $output
+        if ($LASTEXITCODE -ne 0) { throw 'Signing the update package failed.' }
+    }
 } finally {
     Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
 }
 Write-Output "Update package for version $version is in $output."
-Write-Output "Create a GitHub release tagged v$version and attach all three files in that folder."
+if ($KeyFile) { Write-Output "Create a GitHub release tagged v$version and attach all three files in that folder." }

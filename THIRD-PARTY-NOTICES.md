@@ -28,7 +28,8 @@ components referenced by Rust Toolbox.
   when assembling a release folder and verified by SHA-256 against
   `release/defaults/game-client.json`. Bundled library notices (nlohmann/json
   MIT, asio Boost 1.0, protobuf BSD-3-Clause) are kept in
-  `native/assets/bridge/THIRD-PARTY-LICENSES.txt`. Upstream source/license
+  `native/assets/bridge/THIRD-PARTY-LICENSES.txt`. It is byte for byte the file
+  that TERA Toolbox ships in `tera-client-interface`. Upstream source/license
   verification for the DLL itself is pending.
 
 ## Ported Modules

@@ -18,7 +18,7 @@ fn output(value: Value) -> Result<()> {
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.is_empty() || args == ["--help"] {
-        println!("Native Rust Toolbox test build\n  toolbox-native init-demo --profile <new directory>\n  toolbox-native serve --profile <native directory>\n  toolbox-native inspect --profile <native directory>\n  toolbox-native install-mod --profile <native directory> --from <mod folder>\n  toolbox-native import-profile --from <Toolbox directory> --profile <new directory> --protocol <version> --major <patch> [--minor <patch>]\n  toolbox-native update-keygen <new private key file>\n  toolbox-native update-package --from <release folder> --version <x.y.z> --key <private key file> --out <new folder>\n  toolbox-native mod-packs --from <install folder> --out <new folder>\n  toolbox-native mod-packs --check <folder>\n  toolbox-native mod-list --from <folder> --key <private key file> --out <folder> [--published <mods.json>]\n  toolbox-native mod-list --published-check\n  toolbox-native starter-profile <install folder>\n\nOrdinary imports and demos stay offline. A checksum-pinned game-client manifest enables the native game bridge.\nserve accepts one JSON control per stdin line: status, settings, set, camera, stop. EOF stops all workers.");
+        println!("Native Rust Toolbox test build\n  toolbox-native init-demo --profile <new directory>\n  toolbox-native serve --profile <native directory>\n  toolbox-native inspect --profile <native directory>\n  toolbox-native install-mod --profile <native directory> --from <mod folder>\n  toolbox-native import-profile --from <Toolbox directory> --profile <new directory> --protocol <version> --major <patch> [--minor <patch>]\n  toolbox-native update-keygen <new private key file>\n  toolbox-native update-package --from <release folder> --out <new folder>\n  toolbox-native update-sign --archive <update zip> --version <x.y.z> --key <private key file> --out <folder>\n  toolbox-native mod-packs --from <install folder> --out <new folder>\n  toolbox-native mod-packs --check <folder>\n  toolbox-native mod-list --from <folder> --key <private key file> --out <folder> [--published <mods.json>]\n  toolbox-native mod-list --published-check\n  toolbox-native starter-profile <install folder>\n\nOrdinary imports and demos stay offline. A checksum-pinned game-client manifest enables the native game bridge.\nserve accepts one JSON control per stdin line: status, settings, set, camera, stop. EOF stops all workers.");
         return Ok(());
     }
     if args[0] == "import-profile" {
@@ -71,18 +71,20 @@ fn main() -> Result<()> {
         }));
     }
     if args[0] == "update-package" {
-        // update-package --from <folder laid out like the install> --version <x.y.z> --key <private key file> --out <new folder>
-        let mut options = std::collections::HashMap::new();
-        for pair in args[1..].chunks(2) {
-            let [name, value] = pair else { bail!("update-package options need values") };
-            anyhow::ensure!(
-                matches!(name.as_str(), "--from" | "--version" | "--key" | "--out"),
-                "Unknown update-package option {name}"
-            );
-            options.insert(name.as_str(), value.as_str());
-        }
-        let option = |name: &str| options.get(name).copied().with_context(|| format!("Specify {name}"));
-        let private = std::fs::read_to_string(option("--key")?).context("Reading the private key")?;
+        // Only packs, so it needs no key. The list that copies check is made by update-sign.
+        let ["--from", from, "--out", out] = args[1..].iter().map(String::as_str).collect::<Vec<_>>()[..] else {
+            bail!("Use update-package --from <folder laid out like the install> --out <new folder>")
+        };
+        let archive = toolbox_native::updates::make_archive(&PathBuf::from(from), &PathBuf::from(out))?;
+        return output(json!({"archive": archive}));
+    }
+    if args[0] == "update-sign" {
+        let ["--archive", archive, "--version", version, "--key", key, "--out", out] =
+            args[1..].iter().map(String::as_str).collect::<Vec<_>>()[..]
+        else {
+            bail!("Use update-sign --archive <update zip> --version <x.y.z> --key <private key file> --out <folder>")
+        };
+        let private = std::fs::read_to_string(key).context("Reading the private key")?;
         let public = toolbox_native::updates::public_key_of(&private)?;
         let expected = toolbox_native::updates::UPDATE_PUBLIC_KEY.trim();
         anyhow::ensure!(
@@ -93,12 +95,8 @@ fn main() -> Result<()> {
             public == expected,
             "This private key doesn't match UPDATE_PUBLIC_KEY in this build; copies would refuse the package"
         );
-        let summary = toolbox_native::updates::make_package(
-            &PathBuf::from(option("--from")?),
-            option("--version")?,
-            &private,
-            &PathBuf::from(option("--out")?),
-        )?;
+        let summary =
+            toolbox_native::updates::sign_archive(&PathBuf::from(archive), version, &private, &PathBuf::from(out))?;
         return output(json!({
             "version": summary.version,
             "files": summary.files,

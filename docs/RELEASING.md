@@ -2,7 +2,8 @@
 
 Run from the repo root on main in PowerShell with Git, Cargo, the Windows SDK
 and authenticated GitHub CLI. Set these paths once per checkout. The inputs
-must include the verified DLL and the mod packs (`mod-packs\mod-*.zip`).
+must include the verified DLL and the mod packs (`mod-packs\mod-*.zip`);
+`scripts\get-release-inputs.ps1` gets them from the releases that are out.
 Keep the key outside the repository. Use a clean, trusted inputs directory.
 
 ```powershell
@@ -25,18 +26,31 @@ you already set a higher X.Y.Z in Cargo.toml. Keep dependencies cached for the
 offline lockfile refresh. A failed check may leave the bump and changes staged.
 
 For a beta, set a version like `0.4.0-beta.1` and run the same command from the
-`beta` branch. It is published as a pre-release, which installed copies are
-never offered. Beta copies are offered the final version once it is out.
+`beta` branch. It is published as a pre-release. Final versions are never
+offered those. Betas are offered newer betas, and the final version once it is
+out. `0.4.0-beta.4` and `0.4.0-beta.5` can't find newer betas yet: people on
+those download the next one by hand once.
 
-When the big files of a mod change, run `scripts\make-mod-packs.ps1` first and
-commit `release\mod-packs.json` with the release.
+Nothing that is built on this PC gets published. The script runs the workspace
+tests, commits and pushes the branch, and waits until GitHub has built that
+commit (`.github\workflows\app.yml`, which runs `scripts\build-release.ps1`:
+all binaries, the layout and profile checks, the portable ZIP, the update ZIP and
+the installer). It checks GitHub's signature on every file, signs the list of the
+update with the key on this PC, pushes the tag, creates the GitHub release and
+verifies all asset names and sizes. The key must never be put on GitHub, not even
+as a secret. If a file fails that check, nothing is published.
 
-The script runs workspace tests in the test profile, then one release build
-for all three binaries. It checks the launcher layout and native profile,
-packages the portable ZIP and signed update, verifies hashes, commits changes,
-pushes the branch and the tag together, then creates the GitHub release and
-verifies all asset names and sizes, installer and mod packs included. Use -NotesFile for custom Markdown notes or
--ExtraFrom for additional update data. The installer needs Inno Setup 6.
+Use -NotesFile for custom Markdown notes. The script adds which file to take and
+a link to GitHub's proof, with [CHECK.md](CHECK.md) for people who want to check.
+To give installed copies other files too, such as `data\data.json`, commit them in
+`release\update-extra`, laid out like the install folder, and delete them again
+after the release.
+
+GitHub's build takes the mod packs and the game DLL from the releases that are
+already out, and only accepts the ones this code names. So always leave one release
+with them on GitHub. When the big files of a mod change, run
+`scripts\make-mod-packs.ps1`, put the new pack where the build finds it
+(`gh release upload mods <pack>`), and commit `release\mod-packs.json`.
 
 ## Releasing a mod on its own
 
@@ -60,7 +74,7 @@ signs the list with the key on this PC, and uploads both. `-GitHub` instead of
 `-Publish` does all of it except uploading. Mods whose version didn't change are
 left alone. The key must never be put on GitHub, not even as a secret.
 
-People can check the files as described in [mods\README.md](../mods/README.md).
+People can check the files as described in [CHECK.md](CHECK.md).
 
 `release.ps1 -Publish` stops when a mod that the app needs isn't published yet.
 The app only runs mods made with the same kit. When the files in `SHARED` of
@@ -79,11 +93,15 @@ directory without staging, committing, pushing or publishing. Omit -Test to run
 only the release build and packaging checks. -Offline affects Cargo only.
 Some tests require external fixtures and return early when those are absent.
 
-If the push succeeded but the upload failed, inspect the remote tag and any
-GitHub draft before retrying. Complete that release with the five checked files
+If GitHub's build fails, fix it and run the command again: there is no tag yet, so
+the version stays. If the tag was pushed but the upload failed, inspect the tag and
+any GitHub draft before retrying. Complete that release with the five checked files
 from the same build directory and the mod packs. Never overwrite a published tag.
 
 ## Manual packaging
+
+For a copy of your own. Files made this way have no proof from GitHub, so don't
+publish them.
 
 1. **Bump version:** update `version` under `[workspace.package]` in root
    `Cargo.toml`.
@@ -107,9 +125,6 @@ from the same build directory and the mod packs. Never overwrite a published tag
    Keep the private signing key outside the repository and never commit it.
    Use `-ExtraFrom <folder>` if protocol data or other non-settings files
    changed in the release.
-5. **Publish GitHub release:** create a release tagged `v<version>` (not draft
-   or pre-release) and attach the installer, portable zip, all three update
-   package files, and the mod packs.
 
 See [UPDATES.md](UPDATES.md) for one-time signing key setup and updater
 configuration.

@@ -40,6 +40,10 @@ optionally `-GameCookedPc` / `-SkillSnapshot`).
 
 ## Assemble a Portable Release Folder
 
+`scripts\get-release-inputs.ps1 -OutputDirectory <inputs-folder>` gets the files
+that aren't in this repository, and `scripts\build-release.ps1` makes everything
+that is published out of them. That is what GitHub runs. Step by step:
+
 Supply a folder containing `bin\tera-client-interface-64.dll` (matching the
 SHA-256 in `release\defaults\game-client.json`) and `mod-packs\` with the packs
 listed in `release\mod-packs.json`. To make the packs, the folder also needs

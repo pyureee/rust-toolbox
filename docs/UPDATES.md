@@ -30,6 +30,13 @@ only retrieves release information.
    exits first or fails to open within 90 seconds, the launcher rolls back to
    the previous version and records it in `update\skipped-version.txt`.
 
+## Betas
+
+A beta, such as `0.4.0-beta.6`, is offered the highest version there is: a newer
+beta or a final version. Both checks work the same way as in a final version,
+which is never offered a beta. `0.4.0-beta.4` and `0.4.0-beta.5` can't find newer
+betas yet: download the next one by hand once.
+
 ## Files Updates Never Touch
 
 - Top-level `.json` settings (`profile.json`, `game-client.json`,
@@ -57,11 +64,12 @@ only retrieves release information.
 1. Raise `version` in `[workspace.package]` of `Cargo.toml`.
 2. Run:
    ```powershell
-   .\scripts\make-update-package.ps1 -KeyFile <private-key-path> -OutputDirectory dist\update-<version>
+   .\scripts\release.ps1 -Publish
    ```
-3. Attach `rust-toolbox-update.zip`, `rust-toolbox-update.json`, and
-   `rust-toolbox-update.json.sig` (plus the installer, the portable zip and the
-   mod packs) to a GitHub release tagged `v<version>`.
+   GitHub builds the files, this PC signs the list of them. See
+   [RELEASING.md](RELEASING.md). The release has `rust-toolbox-update.zip`,
+   `rust-toolbox-update.json` and `rust-toolbox-update.json.sig`, plus the
+   installer, the portable zip and the mod packs, and is tagged `v<version>`.
 
 ## Mods and Their Files
 
@@ -107,7 +115,7 @@ They have their own releases, separate from the app:
   `<mod>-<version>.dll` files and `mods.json`, the list of the newest versions
   and their SHA-256 hashes, signed with the update key.
 - GitHub builds the DLLs from the pushed code and signs which commit they came from.
-  The update key only signs the list. See [how to check a file](../mods/README.md).
+  The update key only signs the list. See [how to check a file](CHECK.md).
 - The app reads that list when it opens, unless automatic updates are off, and
   with **Check for Mod Updates** in My Mods. This never looks at app releases,
   and an app update check never looks at this list. One can fail without the other.

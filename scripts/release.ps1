@@ -1,6 +1,10 @@
 # Local by default. Only -Publish commits, pushes the branch and publishes on GitHub.
 # Versions like 0.4.0-beta.1 are released from the beta branch as a GitHub pre-release:
-# installed copies are never offered those. Everything else is released from main.
+# normal versions are never offered those. Everything else is released from main.
+#
+# With -Publish, people never get what was built on this PC: GitHub builds the pushed commit in
+# public (.github\workflows\app.yml) and signs that. Here the update list is signed, with a key
+# that must never be on GitHub.
 [CmdletBinding()]
 param(
     [switch]$Publish,
@@ -8,13 +12,12 @@ param(
     [switch]$Offline,
     [string]$KeyFile,
     [string]$ReleaseInputs,
-    [string]$ExtraFrom,
     [string]$NotesFile
 )
 
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$repo = 'pyureee/rust-toolbox'
+. "$PSScriptRoot\github-build.ps1"
 function Invoke-GitChecked {
     & git @args
     if ($LASTEXITCODE) { throw "Git failed during $($args[0])." }
@@ -86,8 +89,9 @@ try {
         $tree = Invoke-GitChecked write-tree
     }
     $run = Join-Path $root ("dist\build-$version-" + [guid]::NewGuid().ToString('N').Substring(0,8))
-    $portable = Join-Path $run 'portable'
-    $update = Join-Path $run 'update'
+    $files = Join-Path $run 'files'
+    $signed = Join-Path $run 'signed'
+    $tool = Join-Path $root 'target\release\toolbox-native.exe'
     Write-Host "Preparing v$version in $run"
     if ($Test -or $Publish) {
         if (!$env:GPUI_FXC_PATH) {
@@ -97,50 +101,79 @@ try {
         & cargo test --workspace --features shinra-preview,compact-pr-records --locked @cargoOptions
         if ($LASTEXITCODE) { throw 'Workspace tests failed.' }
     }
-    & "$PSScriptRoot\build-native-release.ps1" -CompactPrRecords -Offline:$Offline
-    & "$PSScriptRoot\assemble-release.ps1" -SkipBuild -ReleaseInputs $ReleaseInputs -OutputDirectory $portable
-    & "$PSScriptRoot\make-update-package.ps1" -SkipBuild -OutputDirectory $update -KeyFile $KeyFile -ExtraFrom $ExtraFrom
-    & "$PSScriptRoot\make-installer.ps1" -SourceDirectory $portable -Version $version -OutputDirectory $run
+    if ($Publish) {
+        # Only the tool that checks and signs.
+        & cargo build --release -p toolbox-native --bin toolbox-native --locked @cargoOptions
+        if ($LASTEXITCODE) { throw 'Building the release tool failed.' }
+        # People who update need the mods they have on. Those are published separately.
+        & $tool mod-list --published-check
+        if ($LASTEXITCODE) { throw 'Publish the mods first: scripts\release-mods.ps1 -Publish' }
+        & $tool mod-packs --check (Join-Path $ReleaseInputs 'mod-packs') | Out-Null
+        if ($LASTEXITCODE) { throw 'The mod packs do not match release\mod-packs.json. Run scripts\make-mod-packs.ps1.' }
+        Assert-ReleaseTree
+        Invoke-GitChecked diff --exit-code --quiet
+        if ((Invoke-GitChecked write-tree) -ne $tree) { throw 'Staged source changed during the tests.' }
+        if ((Invoke-GitChecked rev-parse 'HEAD^{tree}') -ne $tree) {
+            Invoke-GitChecked commit -m "Release Rust Toolbox $tag"
+        }
+        $commit = Invoke-GitChecked rev-parse HEAD
+        if ((Invoke-GitChecked rev-parse 'HEAD^{tree}') -ne $tree) { throw 'Committed tree differs from the tested one.' }
+        Invoke-GitChecked push origin "${commit}:refs/heads/$branch"
+        $null = New-Item -ItemType Directory -Path $run
+        $null = Get-GitHubBuild '.github/workflows/app.yml' $commit 'app' $files
+    } else {
+        & "$PSScriptRoot\build-release.ps1" -ReleaseInputs $ReleaseInputs -OutputDirectory $run -Offline:$Offline
+    }
+    $archive = Join-Path $files 'rust-toolbox-update.zip'
+    & $tool update-sign --archive $archive --version $version --key $KeyFile --out $signed
+    if ($LASTEXITCODE) { throw 'Signing the update failed.' }
     $assets = @(
-        (Join-Path $run "rust-toolbox-$version-portable.zip")
-        (Join-Path $update 'rust-toolbox-update.zip')
-        (Join-Path $update 'rust-toolbox-update.json')
-        (Join-Path $update 'rust-toolbox-update.json.sig')
-        (Join-Path $run "RustToolbox-Setup-$version.exe")
+        (Join-Path $files "rust-toolbox-$version-portable.zip")
+        $archive
+        (Join-Path $signed 'rust-toolbox-update.json')
+        (Join-Path $signed 'rust-toolbox-update.json.sig')
+        (Join-Path $files "RustToolbox-Setup-$version.exe")
     )
-    # The files that Get Mods downloads. assemble-release.ps1 compared them with the app's list.
+    # The files that Get Mods downloads.
     $packs = Get-Content -Raw -LiteralPath (Join-Path $root 'release\mod-packs.json') | ConvertFrom-Json
     foreach ($pack in $packs) { $assets += Join-Path $ReleaseInputs "mod-packs\$($pack.archive)" }
     foreach ($path in $assets) {
         if ((Get-Item -LiteralPath $path).Length -le 0) { throw "Empty release asset $path" }
     }
     $info = Get-Content -Raw -LiteralPath $assets[2] | ConvertFrom-Json
-    if ($info.version -ne $version -or (Get-FileHash -LiteralPath $assets[1]).Hash -ne $info.archive.sha256) {
+    if ($info.version -ne $version -or (Get-FileHash -LiteralPath $archive).Hash -ne $info.archive.sha256) {
         throw 'Signed update version or archive hash mismatch.'
     }
-    foreach ($relative in 'Rust Toolbox.exe','bin/electron.exe') {
-        $entry = @($info.files | Where-Object path -eq $relative)
-        if ($entry.Count -ne 1 -or (Get-FileHash -LiteralPath (Join-Path $portable $relative)).Hash -ne $entry[0].sha256) {
-            throw "Portable and update binaries differ for $relative."
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [IO.Compression.ZipFile]::OpenRead($assets[0])
+    try {
+        foreach ($relative in 'Rust Toolbox.exe','bin/electron.exe') {
+            $entry = @($info.files | Where-Object path -eq $relative)
+            $same = @($zip.Entries | Where-Object { $_.FullName.Replace('\', '/') -eq $relative })
+            if ($entry.Count -ne 1 -or $same.Count -ne 1) { throw "Missing $relative." }
+            $stream = $same[0].Open()
+            try { $hash = (Get-FileHash -InputStream $stream).Hash } finally { $stream.Dispose() }
+            if ($hash -ne $entry[0].sha256) { throw "Portable and update binaries differ for $relative." }
         }
-    }
+    } finally { $zip.Dispose() }
     if (!$Publish) { Write-Host "Local checks passed. No upload. $run"; return }
-    # People who update need the mods they have on. Those are published separately.
-    & (Join-Path $root 'target\release\toolbox-native.exe') mod-list --published-check
-    if ($LASTEXITCODE) { throw 'Publish the mods first: scripts\release-mods.ps1 -Publish' }
-    Assert-ReleaseTree
-    Invoke-GitChecked diff --exit-code --quiet
-    if ((Invoke-GitChecked write-tree) -ne $tree) { throw 'Staged source changed during build.' }
     if ((Invoke-GitHubChecked release view --repo $repo --json tagName --jq .tagName) -ne $latest) { throw 'Latest release changed during build.' }
-    if ((Invoke-GitChecked rev-parse 'HEAD^{tree}') -ne $tree) {
-        Invoke-GitChecked commit -m "Release Rust Toolbox $tag"
-    }
-    $commit = Invoke-GitChecked rev-parse HEAD
-    if ((Invoke-GitChecked rev-parse 'HEAD^{tree}') -ne $tree) { throw 'Committed tree differs from build.' }
-    Invoke-GitChecked push --atomic origin "${commit}:refs/heads/$branch" "${commit}:refs/tags/$tag"
-    $notes = @('--generate-notes')
-    if ($NotesFile) { $notes = @('--notes-file',$NotesFile) }
-    # A pre-release never becomes "latest", which is the only one that updates look at.
+    Invoke-GitChecked push origin "${commit}:refs/tags/$tag"
+    # The app shows people the text up to "Downloads".
+    $text = @"
+$(if ($NotesFile) { [IO.File]::ReadAllText((Resolve-Path -LiteralPath $NotesFile).ProviderPath).Trim() })
+
+### Downloads
+
+**Not sure which one?** Take ``RustToolbox-Setup-$version.exe``. The portable zip is the same without installing. Toolbox gets the other files by itself.
+
+$(Get-ProofText $assets[4] $commit)
+"@
+    $textFile = Join-Path $run 'notes.md'
+    [IO.File]::WriteAllText($textFile, $text.Trim())
+    $notes = @('--notes-file',$textFile)
+    if (!$NotesFile) { $notes += '--generate-notes' }
+    # A pre-release never becomes "latest", which is the only one that normal versions look at.
     $kind = @()
     if ($beta) { $kind = @('--prerelease','--latest=false') }
     Invoke-GitHubChecked release create $tag --repo $repo --verify-tag --title "Rust Toolbox $tag" @kind @notes @assets
