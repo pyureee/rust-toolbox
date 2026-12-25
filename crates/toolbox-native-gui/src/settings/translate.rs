@@ -64,7 +64,7 @@ impl SettingsWindow {
                 .when_some(focus, |button, focus| {
                     button.track_focus(&focus.tab_index(0).tab_stop(true))
                 })
-                .child(div().text_size(px(10.)).child(if open { "▲" } else { "▼" })),
+                .child(self.menu_arrow(open)),
             )
     }
 

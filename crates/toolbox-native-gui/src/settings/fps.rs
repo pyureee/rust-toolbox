@@ -421,7 +421,7 @@ impl SettingsWindow {
         )
     }
     pub(super) fn fps_small(&self, text: impl Into<SharedString>) -> gpui::Div {
-        div().text_xs().text_color(rgb(self.colors.muted)).child(text.into())
+        div().small(self.colors).text_color(rgb(self.colors.muted)).child(text.into())
     }
     pub(super) fn fps_card(&self, title: &'static str, tip: &'static str) -> gpui::Div {
         self.pot_card(false).gap(px(10.)).py(px(12.)).child(
@@ -429,7 +429,7 @@ impl SettingsWindow {
                 .flex()
                 .flex_col()
                 .gap(px(2.))
-                .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(title))
+                .child(div().text_size(px(self.colors.pick(16., 17.))).font_weight(FontWeight::SEMIBOLD).child(title))
                 .when(!tip.is_empty(), |head| head.child(self.fps_small(tip))),
         )
     }
@@ -479,12 +479,12 @@ impl SettingsWindow {
         if entries.is_empty() {
             return self.fps_small(empty).into_any_element();
         }
-        let muted = self.colors.muted;
+        let p = self.colors;
         let mut wrap = self.fps_wrap();
         for (at, (label, action)) in entries.into_iter().enumerate() {
             wrap = wrap.child(
                 self.fps_button(format!("fps.saved.{at}"), label, true, false, Press::Save(action), cx)
-                    .child(div().text_xs().text_color(rgb(muted)).child("✕")),
+                    .child(div().small(p).text_color(rgb(p.muted)).child("✕")),
             );
         }
         wrap.into_any_element()
@@ -512,12 +512,13 @@ impl SettingsWindow {
                 .min_h(px(74.))
                 .py(px(9.))
                 .flex_shrink(1.)
+                .rounded(px(p.pick(8., 13.)))
                 .flex_col()
                 .items_start()
                 .gap(px(3.))
                 .child(
                     div()
-                        .text_xs()
+                        .small(p)
                         .font_weight(FontWeight::NORMAL)
                         .text_color(rgb(if on { p.ink } else { p.muted }))
                         .child(tip),
@@ -651,19 +652,19 @@ impl SettingsWindow {
                     Press::Letter(letter),
                     cx,
                 )
-                .w(px(32.))
+                .w(px(self.colors.pick(32., 34.)))
                 .px_0()
                 .justify_center(),
             );
         }
-        let muted = self.colors.muted;
+        let p = self.colors;
         let mut results = self.fps_wrap();
         for (zone, template, name) in page.found.iter().take(page.shown).map(|at| &page.names.npcs[*at]) {
             let on = saved.iter().any(|(z, t)| z == zone && t == template);
             let press = Press::Save(Action::Npc { zone: zone.clone(), template: template.clone() });
             results = results.child(
                 self.fps_button(format!("fps.npc.{zone}.{template}"), name.clone(), on, false, press, cx)
-                    .child(div().text_xs().text_color(rgb(muted)).child(format!("{zone}-{template}"))),
+                    .child(div().small(p).text_color(rgb(p.muted)).child(format!("{zone}-{template}"))),
             );
         }
         let left = page.found.len().saturating_sub(page.shown);
@@ -784,9 +785,14 @@ impl SettingsWindow {
     }
     fn fps_chat(&self) -> Vec<gpui::Div> {
         let half = COMMANDS.len().div_ceil(2);
-        let mut columns = div().flex().gap(px(28.));
+        let wraps = self.colors.slate;
+        let mut columns = div().flex().gap(px(28.)).when(wraps, |columns| columns.flex_wrap().gap_y(px(8.)));
         for part in COMMANDS.chunks(half) {
             let mut column = div().flex_1().flex_basis(px(0.)).min_w_0().flex().flex_col().gap(px(8.));
+            if wraps {
+                // Below each other where the window is narrow.
+                column = column.min_w(px(400.));
+            }
             for &(command, tip) in part {
                 column = column.child(
                     div()
@@ -815,10 +821,14 @@ impl SettingsWindow {
     }
 
     pub(super) fn fps_tabs(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let mut tabs = div().flex().flex_wrap().flex_shrink_0().gap(px(6.));
+        let mut tabs = self.tab_row();
         for (tab, label) in Tab::ALL {
-            let on = tab == self.fps.tab;
-            tabs = tabs.child(self.fps_button(format!("fps.tab.{tab:?}"), label, on, false, Press::Tab(tab), cx));
+            let key = format!("fps.tab.{tab:?}");
+            let open = {
+                let key = key.clone();
+                move |view: &mut Self, cx: &mut Context<Self>| view.fps_press(&key, label, &Press::Tab(tab), cx)
+            };
+            tabs = tabs.child(self.tab_button(key, label, tab == self.fps.tab, open, cx));
         }
         tabs
     }

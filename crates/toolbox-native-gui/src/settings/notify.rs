@@ -405,7 +405,8 @@ fn title(class: &str) -> String {
     let mut letters = class.chars();
     letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
 }
-fn picture(icon: &str, pixels: f32) -> gpui::Div {
+/// `light` is for a light page. Without an icon there is only a mark.
+fn picture(icon: &str, pixels: f32, light: bool) -> gpui::Div {
     #[cfg(feature = "shinra-preview")]
     if !icon.is_empty() {
         return crate::meter::skill_image(icon, pixels);
@@ -418,9 +419,9 @@ fn picture(icon: &str, pixels: f32) -> gpui::Div {
         .items_center()
         .justify_center()
         .rounded_full()
-        .bg(gpui::rgba(0xffffff1c))
+        .bg(if light { rgb(slate::INSET) } else { gpui::rgba(0xffffff1c) })
         .text_size(px(pixels * 0.55))
-        .text_color(rgb(0xf4f6f9))
+        .text_color(rgb(if light { slate::MUTED } else { 0xf4f6f9 }))
         .child("!")
 }
 fn ready_messages(alert: &Value, things: &[(Sort, Thing)]) -> Vec<String> {
@@ -796,10 +797,9 @@ impl SettingsWindow {
         if self.notify.removed.is_some() {
             head = head.child(self.push_button("bn.undo".into(), "Undo Remove".into(), false, false, |view, cx| view.notify_undo(cx), cx));
         }
-        head = head.child(self.push_button(
-            "bn.new".into(),
-            "+ New Alert".into(),
-            true,
+        head = head.child(self.main_button(
+            "bn.new",
+            "+ New Alert",
             false,
             |view, _| {
                 view.notify.making = true;
@@ -873,14 +873,14 @@ impl SettingsWindow {
             .gap(px(3.))
             .px(px(14.))
             .py(px(10.))
-            .rounded(px(10.))
+            .rounded(px(p.pick(10., 13.)))
             .border_1()
-            .border_color(if on { tint(p.accent, 0xa8) } else { p.edge() })
-            .bg(if on { tint(p.accent, 0x30) } else { tint(p.ink, 0x06) })
+            .border_color(p.choice_edge(on))
+            .bg(p.choice(on))
             .tab_index(0)
             .cursor_pointer()
-            .hover(move |s| s.bg(tint(p.accent, 0x24)))
-            .focus_visible(move |s| s.border_color(rgb(p.accent)))
+            .hover(move |s| s.bg(p.hover(on, 0x24)))
+            .focus_visible(move |s| p.focus(s))
             .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
             .child(self.fps_small(tip));
         let press = move |view: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
@@ -965,12 +965,12 @@ impl SettingsWindow {
                 .flex_shrink_0()
                 .rounded_full()
                 .border_2()
-                .border_color(if on { rgb(p.accent).into() } else { tint(p.ink, 0x18) })
+                .border_color(if on { rgb(p.accent).into() } else { p.pick(tint(p.ink, 0x18), p.edge()) })
                 .p(px(3.))
                 .tab_index(0)
                 .cursor_pointer()
                 .hover(move |s| s.border_color(tint(p.accent, 0xa8)))
-                .focus_visible(move |s| s.border_color(rgb(p.accent)))
+                .focus_visible(move |s| p.focus(s))
                 .child(div().size_full().rounded_full().bg(rgb(color_value(name))));
             let choose = move |view: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                 if view.finish_or_refocus(window, cx) {
@@ -995,12 +995,12 @@ impl SettingsWindow {
             .px(px(10.))
             .py(px(4.))
             .rounded(px(7.))
-            .bg(gpui::rgba(0x0b0d12d0))
+            .bg(self.colors.pick(gpui::rgba(0x0b0d12d0), rgb(cards::GAME)))
             .text_sm()
             .font_weight(FontWeight::SEMIBOLD);
         for piece in pieces(alert, &style(&self.data)) {
             sample = match piece {
-                Piece::Icon => sample.child(picture(icon.as_deref().unwrap_or(""), 22.)),
+                Piece::Icon => sample.child(picture(icon.as_deref().unwrap_or(""), 22., false)),
                 Piece::Text(text, color) => sample.child(div().truncate().text_color(rgb(color)).child(text)),
             };
         }
@@ -1024,13 +1024,12 @@ impl SettingsWindow {
                     .items_center()
                     .gap(px(12.))
                     .when(!on, |row| row.opacity(0.45))
-                    .child(picture(things.first().map_or("", |(_, thing)| thing.icon.as_str()), 30.))
+                    .child(picture(things.first().map_or("", |(_, thing)| thing.icon.as_str()), 30., self.colors.slate))
                     .child(div().flex_1().min_w_0().text_sm().child(sentence(alert, &things)))
                     .child(self.notify_sample(alert)),
             )
-            .child(self.push_button(
+            .child(self.on_button(
                 format!("bn.on.{at}"),
-                if on { "On" } else { "Off" }.into(),
                 on,
                 false,
                 move |view, cx| {
@@ -1073,7 +1072,8 @@ impl SettingsWindow {
                         .items_center()
                         .justify_center()
                         .rounded_full()
-                        .bg(tint(p.accent, 0x40))
+                        .bg(p.pick(tint(p.accent, 0x40), rgb(slate::PEACH).into()))
+                        .when(p.slate, |circle| circle.text_color(rgb(slate::PEACH_INK)))
                         .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(number),
@@ -1135,7 +1135,7 @@ impl SettingsWindow {
                             .child(self.fps_small("You will see this in game:")),
                     )
                     .child(self.notify_sample(alert))
-                    .child(self.push_button("bn.done".into(), "Done".into(), true, false, |view, _| view.notify_open(None), cx)),
+                    .child(self.main_button("bn.done", "Done", false, |view, _| view.notify_open(None), cx)),
             );
 
         // 1: what it watches.
@@ -1390,14 +1390,14 @@ impl SettingsWindow {
             .debug_selector(|| key.clone())
             .id(SharedString::from(key))
             .p(px(5.))
-            .rounded(px(10.))
+            .rounded(px(p.pick(10., 13.)))
             .border_1()
-            .border_color(if on { tint(p.accent, 0xa8) } else { p.edge() })
-            .bg(if on { tint(p.accent, 0x30) } else { tint(p.ink, 0x06) })
+            .border_color(p.choice_edge(on))
+            .bg(p.choice(on))
             .tab_index(0)
             .cursor_pointer()
-            .hover(move |s| s.bg(tint(p.accent, 0x24)))
-            .focus_visible(move |s| s.border_color(rgb(p.accent)))
+            .hover(move |s| s.bg(p.hover(on, 0x24)))
+            .focus_visible(move |s| p.focus(s))
             .child(sample);
         let press = move |view: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             if view.finish_or_refocus(window, cx) {
@@ -1416,7 +1416,7 @@ impl SettingsWindow {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .rounded(px(8.))
+            .rounded(px(p.pick(8., 9.)))
             .border_1()
             .border_color(p.edge());
         if found.is_empty() {
@@ -1437,16 +1437,16 @@ impl SettingsWindow {
                 .py(px(6.))
                 .tab_index(0)
                 .cursor_pointer()
-                .hover(move |s| s.bg(tint(p.accent, 0x24)))
-                .focus_visible(move |s| s.bg(tint(p.accent, 0x24)))
-                .child(picture(&thing.icon, 26.))
+                .hover(move |s| s.bg(p.hover(false, 0x24)))
+                .focus_visible(move |s| s.bg(p.hover(false, 0x24)))
+                .child(picture(&thing.icon, 26., p.slate))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .child(div().truncate().text_sm().child(thing.name))
                         .when(!thing.about.is_empty(), |text| {
-                            text.child(div().truncate().text_xs().text_color(rgb(p.muted)).child(thing.about))
+                            text.child(div().truncate().small(p).text_color(rgb(p.muted)).child(thing.about))
                         }),
                 );
             let pick = move |view: &mut Self, window: &mut Window, cx: &mut Context<Self>| {

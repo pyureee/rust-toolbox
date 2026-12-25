@@ -48,14 +48,15 @@ impl SettingsWindow {
                     cx,
                 )
                 .w(px(146.))
-                .h(px(48.))
+                .h(px(p.pick(48., 54.)))
+                .rounded(px(p.pick(8., 13.)))
                 .flex_col()
                 .items_start()
                 .justify_center()
                 .gap(px(1.))
                 .child(
                     div()
-                        .text_xs()
+                        .small(p)
                         .font_weight(FontWeight::NORMAL)
                         .text_color(rgb(if emulator == NGSP { p.accent } else { p.muted }))
                         .child(name(emulator)),
@@ -91,7 +92,7 @@ impl SettingsWindow {
                 .py(px(12.))
                 .child(
                     div()
-                        .text_size(px(16.))
+                        .text_size(px(p.pick(16., 17.)))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(format!("Emulator for {}", fps::title(chosen))),
                 )

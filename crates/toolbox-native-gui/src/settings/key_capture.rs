@@ -6,6 +6,9 @@ pub(super) fn is_binding(key: &str) -> bool {
     key == "macro.toggle" || key.starts_with("macro.key.") || block_settings::is_entry_key(key)
 }
 
+/// The focus of the box in the dialog that shows the key of an action.
+pub(super) const ACTION_KEY: &str = "macro.action.key";
+
 enum Target {
     Field(String),
     Action(Entity<TextField>),
@@ -122,6 +125,14 @@ impl SettingsWindow {
         }
     }
 
+    /// What the keyboard goes back to after recording.
+    fn recorded_from(&self) -> Option<String> {
+        Some(match &self.recording.as_ref()?.target {
+            Target::Field(key) => key.clone(),
+            Target::Action(_) => ACTION_KEY.into(),
+        })
+    }
+
     pub(super) fn recording_action(&self) -> bool {
         matches!(
             self.recording.as_ref().map(|r| &r.target),
@@ -188,6 +199,7 @@ impl SettingsWindow {
             Target::Action(input) => {
                 // Only update the draft. Save Macro validates and writes the whole action.
                 input.update(cx, |field, cx| field.set_text(value.clone(), cx));
+                self.restore_focus = Some(ACTION_KEY.into());
             }
         }
         cx.notify();
@@ -234,6 +246,17 @@ impl SettingsWindow {
             .bg(tint(self.colors.accent, 0x18))
             .border_1()
             .border_color(rgb(self.colors.accent))
+            .when(self.colors.slate, |d| {
+                d.h(px(33.))
+                    .px(px(10.))
+                    .flex_shrink_0()
+                    .rounded(px(9.))
+                    .bg(rgb(crate::slate::KEY))
+                    .font_family(crate::slate::MONO)
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .whitespace_nowrap()
+            })
             .child(label)
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                 cx.stop_propagation();
@@ -244,7 +267,7 @@ impl SettingsWindow {
                 let key = &event.keystroke;
                 match key.key.as_str() {
                     "escape" => {
-                        view.restore_focus = view.recording_field().map(str::to_owned);
+                        view.restore_focus = view.recorded_from();
                         view.cancel_recording(cx);
                     }
                     "enter" => view.confirm_recording(cx),

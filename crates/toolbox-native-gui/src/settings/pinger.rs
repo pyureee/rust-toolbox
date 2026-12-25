@@ -15,6 +15,7 @@ const RATINGS: [(&str, &str, u32); 4] = [
 
 impl SettingsWindow {
     pub(super) fn pinger_section(&self, on: bool, by_chat: bool, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let p = self.colors;
         let mut cards = Vec::new();
         if !on {
             cards.push(self.mod_off(if by_chat {
@@ -31,7 +32,7 @@ impl SettingsWindow {
             .px(px(10.))
             .py(px(6.))
             .rounded(px(7.))
-            .bg(gpui::rgba(0x0b0d12d0))
+            .bg(p.pick(gpui::rgba(0x0b0d12d0), rgb(cards::GAME)))
             .text_sm();
         for (text, color) in [
             ("Boss fight (4 min 12 sec):", 0xffffff),
@@ -57,9 +58,10 @@ impl SettingsWindow {
                     .px(px(12.))
                     .py(px(8.))
                     .rounded(px(8.))
-                    .bg(tint(self.colors.ink, 0x06))
+                    // These colors are for the dark chat of the game.
+                    .bg(p.pick(tint(p.ink, 0x06), rgb(cards::GAME).into()))
                     .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(rgb(color)).child(name))
-                    .child(self.fps_small(jitter)),
+                    .child(self.fps_small(jitter).when(p.slate, |tip| tip.text_color(rgb(0xd6d8dd)))),
             );
         }
         cards.push(

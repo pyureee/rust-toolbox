@@ -1,7 +1,8 @@
+use crate::slate::{self, Kind};
 use crate::text_field::{TextEvent, TextField};
 use gpui::{
-    div, prelude::*, px, rgb, uniform_list, AnyElement, Context, Entity, ScrollStrategy,
-    SharedString, UniformListScrollHandle, Window,
+    div, prelude::*, px, rgb, uniform_list, AnyElement, Context, Div, Entity, FontWeight,
+    ScrollStrategy, SharedString, UniformListScrollHandle, Window,
 };
 use serde_json::{json, Value};
 use std::{
@@ -50,6 +51,9 @@ pub struct Panel {
     compact: bool,
     auto_scroll: bool,
     scroll: UniformListScrollHandle,
+    /// Shows samples for a picture, so the real sessions stay out.
+    #[cfg(feature = "ui-verify")]
+    sample: bool,
 }
 impl Panel {
     pub fn new(controller: Arc<Mutex<Controller>>, cx: &mut Context<Self>) -> Self {
@@ -84,6 +88,8 @@ impl Panel {
             compact: false,
             auto_scroll: true,
             scroll: UniformListScrollHandle::new(),
+            #[cfg(feature = "ui-verify")]
+            sample: false,
         }
     }
     fn switch(&mut self, id: u64) {
@@ -98,6 +104,10 @@ impl Panel {
         self.busy = false;
     }
     pub fn update(&mut self, sessions: Arc<[View]>, cx: &mut Context<Self>) -> bool {
+        #[cfg(feature = "ui-verify")]
+        if self.sample {
+            return false;
+        }
         let open = sessions
             .iter()
             .find(|view| view.state.open_requested)
@@ -309,15 +319,22 @@ impl Panel {
         enabled: bool,
         callback: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> AnyElement {
-        div()
-            .id(id.into())
-            .px_2()
-            .py_1()
-            .rounded_sm()
-            .bg(rgb(if enabled { 0x29456b } else { 0x243041 }))
-            .text_color(rgb(if enabled { 0xe0e9f5 } else { 0x8190a2 }))
-            .text_sm()
-            .cursor_pointer()
+        Self::pick(cx, id, label, enabled, false, callback)
+    }
+    /// A button that is dark while what it stands for is picked or open.
+    fn pick(
+        cx: &mut Context<Self>,
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        enabled: bool,
+        picked: bool,
+        callback: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> AnyElement {
+        let kind = if picked { Kind::Primary } else { Kind::Outline };
+        slate::button(id.into(), kind, enabled)
+            .h(px(30.))
+            .px(px(12.))
+            .text_size(px(13.))
             .child(label.into())
             .on_click(cx.listener(move |view, _, window, cx| {
                 if enabled {
@@ -325,6 +342,55 @@ impl Panel {
                 }
             }))
             .into_any_element()
+    }
+    /// The small cross that takes away what it stands beside.
+    fn cross(
+        cx: &mut Context<Self>,
+        id: String,
+        tip: &'static str,
+        enabled: bool,
+        callback: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> AnyElement {
+        slate::icon_button(SharedString::from(id), "close", 14., slate::wash())
+            .size(px(28.))
+            .when(!enabled, |b| b.opacity(0.4).cursor_default())
+            .tooltip(crate::meter_tooltip::text(tip))
+            .on_click(cx.listener(move |view, _, window, cx| {
+                if enabled {
+                    callback(view, window, cx);
+                }
+            }))
+            .into_any_element()
+    }
+    fn switch_row(
+        cx: &mut Context<Self>,
+        id: impl Into<SharedString>,
+        label: &'static str,
+        on: bool,
+        enabled: bool,
+        callback: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> Div {
+        div().h(px(30.)).pr(px(6.)).flex().flex_shrink_0().items_center().justify_between().child(label).child(
+            slate::switch_button(id, on, !enabled).h(px(30.)).on_click(cx.listener(move |view, _, window, cx| {
+                if enabled {
+                    callback(view, window, cx);
+                }
+            })),
+        )
+    }
+    fn title(text: impl Into<SharedString>) -> Div {
+        div().flex_shrink_0().font_weight(FontWeight::SEMIBOLD).child(text.into())
+    }
+    /// The box around a list or a long text.
+    fn well() -> Div {
+        div()
+            .p(px(6.))
+            .rounded(px(11.))
+            .border_1()
+            .border_color(rgb(slate::INPUT_EDGE))
+            .bg(rgb(slate::INPUT))
+            .text_size(px(13.))
+            .line_height(px(19.))
     }
     fn filter_list(
         &self,
@@ -336,6 +402,7 @@ impl Panel {
         let mut list = div().flex().flex_col().gap_1().child(
             div()
                 .flex()
+                .items_center()
                 .justify_between()
                 .child(if kind == "allowlist" {
                     "Allow only"
@@ -356,18 +423,21 @@ impl Panel {
             list = list.child(
                 div()
                     .flex()
+                    .items_center()
                     .justify_between()
                     .gap_1()
                     .child(
                         div()
                             .flex_1()
-                            .overflow_x_hidden()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(13.))
                             .child(SharedString::from(name)),
                     )
-                    .child(Self::button(
+                    .child(Self::cross(
                         cx,
                         format!("remove-{kind}-{index}"),
-                        "×",
+                        "Remove from the list",
                         active,
                         move |view, _, cx| {
                             view.request(
@@ -382,6 +452,7 @@ impl Panel {
         }
         div()
             .id(SharedString::from(format!("{kind}-scroll")))
+            .flex_shrink_0()
             .max_h(px(130.))
             .overflow_y_scroll()
             .child(list)
@@ -389,7 +460,9 @@ impl Panel {
     }
 }
 impl Render for Panel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Without room for three columns the filters go below the packet.
+        let narrow = window.viewport_size().width < px(1100.);
         let active = !self.busy && self.session.is_some();
         let state = self.current().map(|view| &view.state);
         let mut sessions = div().flex().flex_wrap().gap_2();
@@ -404,11 +477,12 @@ impl Render for Panel {
                 },
                 view.client
             );
-            sessions = sessions.child(Self::button(
+            sessions = sessions.child(Self::pick(
                 cx,
                 format!("session-{id}"),
                 label,
                 !self.busy,
+                self.session == Some(id),
                 move |view, _, cx| {
                     view.switch(id);
                     cx.notify();
@@ -439,16 +513,19 @@ impl Render for Panel {
                         };
                         div()
                             .id(SharedString::from(format!("packet-{id}")))
-                            .h(px(25.))
+                            .h(px(27.))
+                            .w_full()
                             .px_2()
                             .flex()
                             .items_center()
-                            .bg(rgb(if selected == Some(id) {
-                                0x36577d
-                            } else {
-                                0x172235
-                            }))
+                            .rounded(px(7.))
+                            .whitespace_nowrap()
                             .cursor_pointer()
+                            .map(|d| if selected == Some(id) {
+                                d.bg(rgb(slate::PEACH)).text_color(rgb(slate::PEACH_INK))
+                            } else {
+                                d.hover(|s| s.bg(slate::wash()))
+                            })
                             .child(SharedString::from(label))
                             .on_click(cx.listener(move |view, _, _, cx| {
                                 view.request(
@@ -464,19 +541,23 @@ impl Render for Panel {
         )
         .with_horizontal_sizing_behavior(gpui::ListHorizontalSizingBehavior::Unconstrained)
         .track_scroll(&self.scroll)
-        .flex_1()
-        .w_full();
+        .size_full();
         let list = div()
-            .w(px(if self.compact { 320. } else { 260. }))
+            .w(px(match (self.compact, narrow) {
+                (true, _) => 320.,
+                (_, true) => 190.,
+                _ => 220.,
+            }))
+            .flex_shrink_0()
             .h_full()
             .flex()
             .flex_col()
             .gap_2()
-            .child(format!(
+            .child(Self::title(format!(
                 "Packets ({row_count}){}",
                 if self.busy { " · working" } else { "" }
-            ))
-            .child(packets)
+            )))
+            .child(Self::well().flex_1().min_h_0().child(packets))
             .child(
                 div()
                     .flex()
@@ -500,14 +581,11 @@ impl Render for Panel {
                         |view, _, cx| view.request("clearLog", Value::Null, Effect::Clear, cx),
                     )),
             )
-            .child(Self::button(
+            .child(Self::switch_row(
                 cx,
                 "logger-autoscroll",
-                if self.auto_scroll {
-                    "Autoscroll: on"
-                } else {
-                    "Autoscroll: off"
-                },
+                "Autoscroll",
+                self.auto_scroll,
                 true,
                 |view, _, cx| {
                     view.auto_scroll = !view.auto_scroll;
@@ -516,7 +594,13 @@ impl Render for Panel {
             ));
         let mut body = div().flex().gap_3().flex_1().min_h_0().child(list);
         if !self.compact {
-            let mut inspector = div().flex_1().min_w_0().h_full().flex().flex_col().gap_2();
+            let mut inspector = div()
+                .id("logger-inspector")
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .map(|d| if narrow { d.h(px(440.)).flex_shrink_0() } else { d.flex_1().h_full().overflow_y_scroll() });
             let title = self
                 .detail
                 .as_ref()
@@ -539,8 +623,8 @@ impl Render for Panel {
                     )
                 })
                 .unwrap_or_else(|| "Select a packet".into());
-            inspector = inspector.child(SharedString::from(title));
-            inspector = inspector.child(
+            inspector = inspector.child(Self::title(title));
+            inspector = inspector.child(Self::well().flex_1().min_h(px(110.)).child(
                 uniform_list(
                     "logger-defined-tree",
                     self.nodes.len(),
@@ -554,8 +638,13 @@ impl Render for Panel {
                                 div()
                                     .id(SharedString::from(path.clone()))
                                     .h(px(24.))
+                                    .w_full()
+                                    .flex()
+                                    .items_center()
+                                    .rounded(px(7.))
+                                    .whitespace_nowrap()
                                     .pl(px((node.depth * 14) as f32))
-                                    .text_sm()
+                                    .when(branch, |d| d.cursor_pointer().hover(|s| s.bg(slate::wash())))
                                     .child(SharedString::from(format!(
                                         "{}{}: {}",
                                         if branch {
@@ -584,10 +673,9 @@ impl Render for Panel {
                     }),
                 )
                 .with_horizontal_sizing_behavior(gpui::ListHorizontalSizingBehavior::Unconstrained)
-                .font_family("Consolas")
-                .flex_1()
-                .w_full(),
-            );
+                .font_family(slate::MONO)
+                .size_full(),
+            ));
             let selected_name = self
                 .detail
                 .as_ref()
@@ -603,8 +691,9 @@ impl Render for Panel {
             inspector = inspector.child(
                 div()
                     .flex()
+                    .flex_shrink_0()
                     .flex_wrap()
-                    .gap_1()
+                    .gap(px(6.))
                     .child(Self::button(
                         cx,
                         "logger-allow",
@@ -633,21 +722,23 @@ impl Render for Panel {
                             )
                         },
                     ))
-                    .child(Self::button(
+                    .child(Self::pick(
                         cx,
                         "logger-def",
                         "Definition",
                         self.detail.is_some(),
+                        self.show_definition,
                         |view, _, cx| {
                             view.show_definition = !view.show_definition;
                             cx.notify();
                         },
                     ))
-                    .child(Self::button(
+                    .child(Self::pick(
                         cx,
                         "logger-hex-tool",
                         "Hex tool",
                         true,
+                        self.show_hex,
                         |view, _, cx| {
                             view.show_hex = !view.show_hex;
                             cx.notify();
@@ -716,12 +807,12 @@ impl Render for Panel {
                 }).clone()
             };
             inspector = inspector.child(
-                div()
+                Self::well()
                     .id("logger-hex-definition")
-                    .h(px(185.))
+                    .h(px(130.))
+                    .flex_shrink_0()
                     .overflow_scroll()
-                    .font_family("Consolas")
-                    .text_sm()
+                    .font_family(slate::MONO)
                     .child(text),
             );
             if self.show_hex {
@@ -733,23 +824,24 @@ impl Render for Panel {
                         .join("\n"),
                     value => value.as_str().unwrap_or("").to_owned(),
                 };
-                inspector = inspector.child(self.hex.clone()).child(
-                    div()
+                inspector = inspector.child(slate::input().flex_shrink_0().child(self.hex.clone())).child(
+                    Self::well()
                         .id("logger-hex-output")
                         .max_h(px(130.))
+                        .flex_shrink_0()
                         .overflow_scroll()
-                        .font_family("Consolas")
-                        .text_sm()
+                        .font_family(slate::MONO)
                         .child(SharedString::from(converted)),
                 );
             }
             let mut filters = div()
-                .w(px(250.))
-                .h_full()
+                .id("logger-saved-scroll")
                 .flex()
                 .flex_col()
+                .flex_shrink_0()
                 .gap_2()
-                .child("Filters and saved logs");
+                .when(!narrow, |d| d.w(px(236.)).h_full().overflow_y_scroll())
+                .child(Self::title("Filters and saved logs"));
             if let Some(state) = &state {
                 filters = filters
                     .child(self.filter_list("allowlist", state.filters.allowlist.clone(), cx))
@@ -758,10 +850,11 @@ impl Render for Panel {
                     ("logServer", "Server packets", state.log_server),
                     ("logClient", "Client packets", state.log_client),
                 ] {
-                    filters = filters.child(Self::button(
+                    filters = filters.child(Self::switch_row(
                         cx,
                         format!("logger-{key}"),
-                        format!("{} {label}", if current { "☑" } else { "☐" }),
+                        label,
+                        current,
                         active,
                         move |view, _, cx| {
                             let mut args = json!({});
@@ -771,17 +864,21 @@ impl Render for Panel {
                     ));
                 }
             }
-            let mut sizes = div().flex().gap_1();
+            let mut sizes = slate::segments().when(!active, |d| d.opacity(0.4));
             for (size, label) in [(200, "200"), (500, "500"), (1000, "1000"), (0, "None")] {
-                sizes = sizes.child(Self::button(
-                    cx,
-                    format!("logger-size-{size}"),
-                    label,
-                    active,
-                    move |view, _, cx| {
-                        view.request("setMaxLogSize", json!({"size":size}), Effect::None, cx)
-                    },
-                ));
+                let picked = state.is_some_and(|state| state.max_log_size == size);
+                sizes = sizes.child(
+                    slate::segment(SharedString::from(format!("logger-size-{size}")), picked)
+                        .h(px(28.))
+                        .px(px(11.))
+                        .text_size(px(13.))
+                        .child(label)
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            if active {
+                                view.request("setMaxLogSize", json!({"size":size}), Effect::None, cx);
+                            }
+                        })),
+                );
             }
             filters = filters
                 .child(format!(
@@ -795,12 +892,14 @@ impl Render for Panel {
                         })
                         .unwrap_or_else(|| "—".into())
                 ))
-                .child(sizes)
-                .child(self.name.clone())
+                .child(div().flex().flex_shrink_0().child(sizes))
+                .child(slate::input().flex_shrink_0().child(self.name.clone()))
                 .child(
                     div()
                         .flex()
-                        .gap_1()
+                        .flex_shrink_0()
+                        .flex_wrap()
+                        .gap(px(6.))
                         .child(Self::button(
                             cx,
                             "logger-save-preset",
@@ -839,7 +938,9 @@ impl Render for Panel {
                 .child(
                     div()
                         .flex()
-                        .gap_1()
+                        .flex_shrink_0()
+                        .flex_wrap()
+                        .gap(px(6.))
                         .child(Self::button(
                             cx,
                             "logger-list-presets",
@@ -864,6 +965,7 @@ impl Render for Panel {
                 saved = saved.child(
                     div()
                         .flex()
+                        .items_center()
                         .gap_1()
                         .child(Self::button(
                             cx,
@@ -879,10 +981,10 @@ impl Render for Panel {
                                 )
                             },
                         ))
-                        .child(Self::button(
+                        .child(Self::cross(
                             cx,
                             format!("delete-preset-{name}"),
-                            "×",
+                            "Delete this preset",
                             active,
                             move |view, _, cx| {
                                 view.request(
@@ -901,6 +1003,7 @@ impl Render for Panel {
                 saved = saved.child(
                     div()
                         .flex()
+                        .items_center()
                         .gap_1()
                         .child(Self::button(
                             cx,
@@ -911,10 +1014,10 @@ impl Render for Panel {
                                 view.request("loadLogs", json!({"logname":load}), Effect::Clear, cx)
                             },
                         ))
-                        .child(Self::button(
+                        .child(Self::cross(
                             cx,
                             format!("delete-log-{name}"),
-                            "×",
+                            "Delete this log",
                             active,
                             move |view, _, cx| {
                                 view.request(
@@ -927,15 +1030,13 @@ impl Render for Panel {
                         )),
                 );
             }
-            filters = filters.child(
-                div()
-                    .id("logger-saved-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(saved),
-            );
-            body = body.child(inspector).child(filters);
+            filters = filters.child(saved);
+            body = if narrow {
+                let both = div().id("logger-packet-and-filters").flex_1().min_w_0().h_full().flex().flex_col();
+                body.child(both.gap_4().overflow_y_scroll().child(inspector).child(filters))
+            } else {
+                body.child(inspector).child(filters)
+            };
         }
         div()
             .size_full()
@@ -945,7 +1046,9 @@ impl Render for Panel {
             .child(
                 div()
                     .flex()
+                    .flex_shrink_0()
                     .justify_between()
+                    .gap_2()
                     .child(sessions)
                     .child(Self::button(
                         cx,
@@ -959,11 +1062,63 @@ impl Render for Panel {
                     )),
             )
             .child(body)
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(0xf3c56c))
-                    .child(SharedString::from(self.message.clone())),
-            )
+            .when(!self.message.is_empty(), |d| {
+                d.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(13.))
+                        .text_color(rgb(slate::WARN))
+                        .child(SharedString::from(self.message.clone())),
+                )
+            })
+    }
+}
+#[cfg(feature = "ui-verify")]
+impl Panel {
+    /// Sample packets for a picture of this page. `:hex` opens the hex tool, `:compact`
+    /// leaves only the list, `:empty` has no session.
+    pub fn preview(&mut self, what: &str, cx: &mut Context<Self>) {
+        use toolbox_plugin::inspector::{Filters, Row, Snapshot};
+        self.sample = true;
+        if what == ":empty" {
+            return;
+        }
+        let names = ["S_ACTION_STAGE", "C_START_SKILL", "S_EACH_SKILL_RESULT", "S_PLAYER_STAT_UPDATE"];
+        let rows = (0..40)
+            .map(|id| Row { id, name: names[id as usize % 4].into(), fake: id % 7 == 3, timestamp: 1_700_000_000 + id })
+            .collect();
+        let state = Snapshot {
+            packets: vec![],
+            rows,
+            filters: Filters {
+                allowlist: vec!["S_ACTION_STAGE".into()],
+                blocklist: vec!["C_PLAYER_LOCATION".into(), "S_SPAWN_PROJECTILE".into()],
+            },
+            paused: false,
+            log_server: true,
+            log_client: false,
+            max_log_size: 500,
+            revision: 1,
+            active: true,
+            open_requested: false,
+        };
+        let view = |id, label: &str| View { id, client: id, label: label.into(), state: state.clone() };
+        self.sessions = [view(1, "Asura"), view(2, "")].into();
+        self.session = Some(1);
+        self.message = "The definition of this packet is newer than the client.".into();
+        self.presets = vec!["Dungeon".into()];
+        self.logs = vec!["Evening run".into()];
+        self.selected = Some(3);
+        self.detail = Some(json!({
+            "name":"S_PLAYER_STAT_UPDATE","version":14,"timestamp":1_700_000_003_u64,"fake":true,"hex":"1c00a5f30100000048656c6c6f00000080ff",
+            "def":"int64 gameId\nint32 hp","data":{"gameId":"81064793292668931","hp":120000,"stats":[1,2,3]}
+        }));
+        self.rebuild();
+        self.show_hex = what == ":hex";
+        self.compact = what == ":compact";
+        if self.show_hex {
+            self.hex.update(cx, |field, cx| field.set_text("0a000000".into(), cx));
+        }
+        cx.notify();
     }
 }

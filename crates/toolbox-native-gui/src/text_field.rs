@@ -376,7 +376,7 @@ impl Render for TextField {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .child(
                 canvas(
-                    move |bounds, window, cx| {
+                    move |_, window, cx| {
                         let input = entity.read(cx);
                         let style = window.text_style();
                         let text: gpui::SharedString = if input.text.is_empty() {
@@ -387,11 +387,13 @@ impl Render for TextField {
                         } else {
                             input.text.clone().into()
                         };
+                        // On a light page the hint, the cursor and the selection are dark.
+                        let light = style.color.l < 0.5;
                         let run = TextRun {
                             len: text.len(),
                             font: style.font(),
                             color: if input.text.is_empty() {
-                                rgb(0x8b949e).into()
+                                rgb(if light { 0x6b675f } else { 0x8b949e }).into()
                             } else {
                                 style.color
                             },
@@ -405,9 +407,9 @@ impl Render for TextField {
                             &[run],
                             None,
                         );
-                        (line, bounds)
+                        (line, light)
                     },
-                    move |bounds, (line, _), window, cx| {
+                    move |bounds, (line, light), window, cx| {
                         let input = paint_entity.read(cx);
                         window.handle_input(
                             &input.focus,
@@ -445,7 +447,7 @@ impl Render for TextField {
                                             point(left + cursor_x, bounds.top()),
                                             size(px(1.), bounds.size.height),
                                         ),
-                                        rgb(0x80bdf0),
+                                        rgb(if light { crate::slate::INK } else { 0x80bdf0 }),
                                     ));
                                 } else {
                                     window.paint_quad(fill(
@@ -459,7 +461,7 @@ impl Render for TextField {
                                                 bounds.bottom(),
                                             ),
                                         ),
-                                        rgba(0x3377bb66),
+                                        rgba(if light { 0xaa342340 } else { 0x3377bb66 }),
                                     ));
                                 }
                             }

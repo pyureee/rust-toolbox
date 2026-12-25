@@ -54,6 +54,9 @@ pub struct ViewState {
 pub struct UiLog {
     pub level: String,
     pub message: String,
+    /// Local time of arrival, independent of when the launcher draws the row.
+    #[serde(skip)]
+    pub received_at: chrono::NaiveTime,
 }
 pub(crate) fn serialize_arc<T: Serialize + ?Sized, S: serde::Serializer>(
     value: &Arc<T>,
@@ -131,6 +134,9 @@ impl StoreFilter {
         }
     }
 }
+/// The color and transparency of the sidebar in a new install, and after Reset appearance.
+/// `release/defaults/desktop-ui.json` says the same.
+pub const DEFAULT_LOOK: (&str, u8) = ("#333230", 0);
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(default)]
 struct Preferences {
@@ -151,8 +157,8 @@ struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
-            theme_color: "#000000".into(),
-            transparency: 37,
+            theme_color: DEFAULT_LOOK.0.into(),
+            transparency: DEFAULT_LOOK.1,
             clean_start: true,
             minimize_on_close: false,
             auto_updates_off: false,
@@ -1616,6 +1622,7 @@ fn append(logs: &mut Logs, level: &str, message: String) {
     logs.entries.push_back(Arc::new(UiLog {
         level: level.into(),
         message,
+        received_at: chrono::Local::now().time(),
     }));
     logs.published = None;
 }
@@ -1770,6 +1777,28 @@ mod tests {
             },
         );
         assert_eq!(logs.entries.back().unwrap().level, "ERR");
+    }
+    #[test]
+    fn a_new_install_gets_the_default_look_and_a_saved_black_stays() {
+        let shipped: Preferences =
+            serde_json::from_str(include_str!("../../release/defaults/desktop-ui.json")).unwrap();
+        assert_eq!((shipped.theme_color.as_str(), shipped.transparency), DEFAULT_LOOK);
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("native");
+        crate::profile::init_demo(&root).unwrap();
+        let file = root.join("desktop-ui.json");
+        let look = || {
+            let state = Controller::open(&root).unwrap().snapshot();
+            (state.theme_color, state.transparency)
+        };
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(look(), (DEFAULT_LOOK.0.to_owned(), DEFAULT_LOOK.1));
+        assert!(!file.exists(), "Opening must not save settings");
+        for saved in [r##"{"themeColor":"#000000","transparency":37}"##, r##"{"themeColor":"#000000","transparency":0}"##] {
+            std::fs::write(&file, saved).unwrap();
+            assert_eq!(look().0, "#000000");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), saved);
+        }
     }
     #[test]
     fn launcher_preferences_survive_restart_and_clean_start_only_clears_visible_logs() {

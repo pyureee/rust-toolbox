@@ -19,6 +19,8 @@ components referenced by Rust Toolbox.
   in `crates/toolbox-native-gui/Cargo.toml` and `Cargo.lock`).
 - **Monaspace Neon font**: GitHub — SIL Open Font License 1.1 (see
   `release/defaults/bin/OFL-Monaspace-Neon.txt`).
+- **Lucide icons** in the launcher: Lucide contributors and Cole Bemis (Feather)
+  — ISC and MIT (see `release/defaults/bin/THIRD-PARTY-LICENSES.txt`).
 - **Rust crate dependencies**: governed by their respective licenses as recorded
   in the workspace `Cargo.lock`.
 

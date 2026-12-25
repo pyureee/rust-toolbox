@@ -602,6 +602,9 @@ mod tests {
     fn test_glass_theme_transparency_mapping() {
         let temporary = tempfile::tempdir().unwrap();
         let mut settings = CustomUiSettings::default();
+        assert_eq!(settings.appearance.rgb_color(true), (51, 50, 48));
+        assert_eq!(settings.appearance.background_alpha(), 1.);
+        // A black that was saved stays black.
         settings.appearance.theme_color = Some("#000000".into());
         settings.appearance.transparency = 37;
         save_custom_ui_settings(temporary.path(), &settings).unwrap();

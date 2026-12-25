@@ -73,6 +73,10 @@ impl Default for ToolboxConfig {
     }
 }
 
+/// The same look as a new install has in the launcher.
+const DEFAULT_COLOR: &str = "#333230";
+const DEFAULT_TRANSPARENCY: u8 = 0;
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AppearanceSettings {
     #[serde(rename = "themeColor")]
@@ -85,8 +89,8 @@ pub struct AppearanceSettings {
 impl Default for AppearanceSettings {
     fn default() -> Self {
         Self {
-            theme_color: Some("#000000".to_string()),
-            transparency: 37,
+            theme_color: Some(DEFAULT_COLOR.to_string()),
+            transparency: DEFAULT_TRANSPARENCY,
             extra: Map::new(),
         }
     }
@@ -103,7 +107,7 @@ impl AppearanceSettings {
         let hex =
             self.theme_color
                 .as_deref()
-                .unwrap_or(if dark_theme { "#2C3037" } else { "#C5CBD2" });
+                .unwrap_or(if dark_theme { DEFAULT_COLOR } else { "#C5CBD2" });
         let clean = hex.trim_start_matches('#');
         if clean.len() == 6 {
             let r = u8::from_str_radix(&clean[0..2], 16).unwrap_or(0);
@@ -179,14 +183,14 @@ pub fn load_custom_ui_settings(profile_root: &Path) -> CustomUiSettings {
     if let Ok(raw) = fs::read_to_string(&path) {
         if let Ok(mut parsed) = serde_json::from_str::<CustomUiSettings>(&raw) {
             if parsed.appearance.transparency > 100 {
-                parsed.appearance.transparency = 37;
+                parsed.appearance.transparency = DEFAULT_TRANSPARENCY;
             }
             if let Some(color) = &parsed.appearance.theme_color {
                 let valid = color.len() == 7
                     && color.starts_with('#')
                     && color[1..].chars().all(|c| c.is_ascii_hexdigit());
                 if !valid {
-                    parsed.appearance.theme_color = Some("#000000".to_string());
+                    parsed.appearance.theme_color = Some(DEFAULT_COLOR.to_string());
                 } else {
                     parsed.appearance.theme_color = Some(color.to_uppercase());
                 }

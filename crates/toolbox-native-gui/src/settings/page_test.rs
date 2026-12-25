@@ -62,6 +62,9 @@ impl Page {
     pub(super) fn change(&mut self, change: impl FnOnce(&mut SettingsWindow, &mut Context<SettingsWindow>)) {
         self.window.update(&mut self.view.cx, |view, _, cx| change(view, cx)).unwrap();
     }
+    pub(super) fn change_in<T>(&mut self, change: impl FnOnce(&mut SettingsWindow, &mut Window, &mut Context<SettingsWindow>) -> T) -> T {
+        self.window.update(&mut self.view.cx, change).unwrap()
+    }
     /// Where Translate Chat AI keeps its translations.
     pub(super) fn memory(&self) -> PathBuf {
         self.window.read_with(&self.view.cx, |view, _| view.controller.lock().unwrap().translate_ai_desk().1).unwrap()
@@ -117,6 +120,13 @@ impl Page {
     pub(super) fn click(&mut self, key: &str) {
         let bounds = self.bounds(key).unwrap_or_else(|| panic!("{key} is not on the page"));
         self.view.simulate_click(bounds.center(), gpui::Modifiers::default());
+    }
+    pub(super) fn click_at(&mut self, x: f32, y: f32) {
+        self.view.simulate_click(gpui::point(px(x), px(y)), gpui::Modifiers::default());
+    }
+    /// Whether the keyboard is on something in here.
+    pub(super) fn has_focus(&mut self, within: &FocusHandle) -> bool {
+        self.view.update(|window, cx| within.contains_focused(window, cx))
     }
     /// Clicks and checks that nothing is saved.
     pub(super) fn click_saves_nothing(&mut self, key: &str) {

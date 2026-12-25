@@ -210,14 +210,14 @@ impl SettingsWindow {
                 .flex_shrink_0()
                 .px_3()
                 .py_1()
-                .rounded(px(8.))
+                .rounded(px(p.pick(8., 9.)))
                 .border_1()
                 .border_color(rgb(if error.is_some() {
                     p.error()
                 } else {
                     p.accent
                 }))
-                .bg(tint(p.ink, 0x08))
+                .bg(p.field(0x08))
                 .child(self.input.clone())
                 .into_any_element()
         } else {
@@ -234,11 +234,13 @@ impl SettingsWindow {
                 .px_3()
                 .rounded(px(9.))
                 .border_1()
-                .border_color(p.edge())
-                .bg(tint(p.ink, 0x06))
+                .border_color(p.field_edge())
+                .bg(p.field(0x06))
                 .cursor_pointer()
-                .hover(move |s| s.bg(tint(p.accent, 0x1c)).border_color(tint(p.accent, 0xa8)))
-                .focus_visible(move |s| s.border_color(rgb(p.accent)))
+                .hover(move |s| {
+                    if p.slate { s.border_color(rgb(p.muted)) } else { s.bg(tint(p.accent, 0x1c)).border_color(tint(p.accent, 0xa8)) }
+                })
+                .focus_visible(move |s| p.focus(s))
                 .child(
                     div()
                         .text_size(px(15.))
@@ -247,7 +249,7 @@ impl SettingsWindow {
                 )
                 .child(
                     div()
-                        .text_xs()
+                        .small(p)
                         .text_color(rgb(p.accent))
                         .child("Change"),
                 );
@@ -267,18 +269,11 @@ impl SettingsWindow {
                     .gap_2()
                     .px(px(16.))
                     .py(px(8.))
-                    .rounded(px(11.))
+                    .rounded(px(p.pick(11., 14.)))
                     .border_1()
-                    .border_color(if editing {
-                        tint(p.accent, 0x90)
-                    } else {
-                        p.edge()
-                    })
-                    .bg(if editing {
-                        tint(p.accent, 0x18)
-                    } else {
-                        tint(p.ink, 0x08)
-                    })
+                    .border_color(p.card_edge(editing, 0x90))
+                    .bg(p.card(editing, if editing { 0x18 } else { 0x08 }))
+                    .when(p.slate, |card| card.px(px(18.)).py(px(12.)))
                     .child(
                         div()
                             .flex()
@@ -300,7 +295,7 @@ impl SettingsWindow {
                                     )
                                     .child(
                                         div()
-                                            .text_xs()
+                                            .small(p)
                                             .text_color(rgb(p.muted))
                                             .child("Healers weaken bosses, so this changes which bonus is best. Ask your healer, or use your own if you heal. Not sure? Leave it."),
                                     ),
@@ -316,20 +311,21 @@ impl SettingsWindow {
                                 .gap_2()
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .small(p)
                                         .text_color(rgb(p.error()))
                                         .child(format!("Not saved: {msg}")),
                                 )
                                 .child(
                                     div()
                                         .id("discard-boss-mresist")
-                                        .text_xs()
+                                        .small(p)
                                         .px_2()
                                         .py_1()
                                         .rounded(px(5.))
                                         .border_1()
                                         .border_color(p.edge())
                                         .cursor_pointer()
+                                        .when(p.slate, |button| button.px(px(12.)).rounded_full())
                                         .child("Cancel")
                                         .on_click(cx.listener(|view, _, _, cx| view.discard(cx))),
                                 ),
@@ -338,7 +334,7 @@ impl SettingsWindow {
                     .when(editing, |box_el| {
                         box_el.child(
                             div()
-                                .text_xs()
+                                .small(p)
                                 .text_color(rgb(p.muted))
                                 .child("Press Enter to save, or Esc to cancel."),
                         )
@@ -399,8 +395,13 @@ impl SettingsWindow {
             .border_1()
             .border_color(tint(p.accent, if open { 0xff } else { 0x90 }))
             .bg(tint(p.accent, if open { 0x36 } else { 0x1c }))
-            .hover(move |s| s.bg(tint(p.accent, 0x34)).border_color(rgb(p.accent)))
-            .focus_visible(move |s| s.border_color(rgb(p.accent)))
+            .when(p.slate, |b| {
+                b.h(px(50.)).bg(p.field(0)).border_color(if open { rgb(p.accent).into() } else { p.field_edge() })
+            })
+            .hover(move |s| {
+                if p.slate { s.border_color(rgb(p.muted)) } else { s.bg(tint(p.accent, 0x34)).border_color(rgb(p.accent)) }
+            })
+            .focus_visible(move |s| p.focus(s))
             .cursor_pointer()
             .child(
                 div()
@@ -428,7 +429,7 @@ impl SettingsWindow {
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .text_xs()
+                                .small(p)
                                 .text_color(rgb(p.muted))
                                 .child(detail),
                         )
@@ -439,7 +440,11 @@ impl SettingsWindow {
                     .flex_shrink_0()
                     .text_size(px(12.))
                     .text_color(rgb(p.ink))
-                    .child(if open { "▲" } else { "▼" }),
+                    .child(if p.slate {
+                        self.menu_arrow(open)
+                    } else {
+                        (if open { "▲" } else { "▼" }).into_any_element()
+                    }),
             )
             .on_key_down(cx.listener(move |view, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" && view.boss_cards_menu == Some(slot) {
@@ -457,14 +462,11 @@ impl SettingsWindow {
             .gap_4()
             .px(px(16.))
             .py(px(8.))
-            .rounded(px(11.))
+            .rounded(px(p.pick(11., 14.)))
             .border_1()
-            .border_color(if open { tint(p.accent, 0x86) } else { p.edge() })
-            .bg(if open {
-                tint(p.accent, 0x16)
-            } else {
-                tint(p.ink, 0x08)
-            })
+            .border_color(p.card_edge(open, 0x86))
+            .bg(p.card(open, if open { 0x16 } else { 0x08 }))
+            .when(p.slate, |card| card.px(px(18.)))
             .child(
                 div()
                     .flex()
@@ -480,7 +482,7 @@ impl SettingsWindow {
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .small(p)
                             .text_color(rgb(p.muted))
                             .child(if selected_id == 0 {
                                 "Collection Effect. Changes to suit each boss."
@@ -522,8 +524,14 @@ impl SettingsWindow {
             .w(px(340.))
             .rounded(px(9.))
             .border_1()
-            .border_color(tint(p.accent, 0x90))
-            .bg(rgb(if p.ink > 0x808080 { 0x171717 } else { 0xffffff }))
+            .border_color(p.pick(tint(p.accent, 0x90), p.field_edge()))
+            .bg(rgb(if p.slate {
+                slate::INPUT
+            } else if p.ink > 0x808080 {
+                0x171717
+            } else {
+                0xffffff
+            }))
             .text_color(rgb(p.ink))
             .p_1()
             .on_mouse_down_out(
@@ -566,10 +574,10 @@ impl SettingsWindow {
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .when(is_selected, |el| el.bg(tint(p.accent, 0x44)))
+                .when(is_selected, |el| el.bg(p.pick(tint(p.accent, 0x44), rgb(slate::PEACH).into())))
                 .when(taken_by_other, |el| el.opacity(0.45))
                 .when(!is_selected && !taken_by_other, |el| {
-                    el.cursor_pointer().hover(move |s| s.bg(tint(p.accent, 0x24)))
+                    el.cursor_pointer().hover(move |s| s.bg(p.hover(false, 0x24)))
                 })
                 .child(
                     div()
@@ -595,7 +603,7 @@ impl SettingsWindow {
                             col.child(
                                 div()
                                     .min_w_0()
-                                    .text_xs()
+                                    .small(p)
                                     .text_color(rgb(p.muted))
                                     .child(detail),
                             )
@@ -604,7 +612,7 @@ impl SettingsWindow {
                 .child(
                     div()
                         .flex_shrink_0()
-                        .text_xs()
+                        .small(p)
                         .text_color(rgb(if is_selected { p.ink } else { p.muted }))
                         .child(if is_selected {
                             "✓"
@@ -635,14 +643,19 @@ impl SettingsWindow {
                     .mt_1()
                     .border_t_1()
                     .border_color(p.line())
-                    .text_xs()
+                    .small(p)
                     .text_color(rgb(p.muted))
                     .child("To see more choices here, turn this mod on and log in to TERA once."),
             );
         }
 
-        // Open upward: both rows sit near the bottom of the window.
-        let popup = div().absolute().right(px(348.)).bottom(px(-8.)).child(menu);
+        // Open upward: both rows sit near the bottom of the window. In the launcher
+        // there is no room for it beside the button.
+        let popup = if p.slate {
+            div().absolute().right(px(0.)).bottom(px(56.)).child(menu)
+        } else {
+            div().absolute().right(px(348.)).bottom(px(-8.)).child(menu)
+        };
         gpui::deferred(popup).with_priority(2).into_any_element()
     }
 
@@ -654,9 +667,9 @@ impl SettingsWindow {
             .px(px(1.))
             .child(
                 div()
-                    .text_size(px(15.))
+                    .text_size(px(self.colors.pick(15., 17.)))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(self.colors.accent))
+                    .text_color(rgb(self.colors.pick(self.colors.accent, slate::INK)))
                     .child(title),
             )
     }
@@ -671,10 +684,11 @@ impl SettingsWindow {
             .gap_4()
             .px(px(16.))
             .py(px(8.))
-            .rounded(px(11.))
+            .rounded(px(p.pick(11., 14.)))
             .border_1()
-            .border_color(if on { tint(p.accent, 0x86) } else { p.edge() })
-            .bg(if on { tint(p.accent, 0x16) } else { tint(p.ink, 0x08) })
+            .border_color(p.card_edge(on, 0x86))
+            .bg(p.card(on, if on { 0x16 } else { 0x08 }))
+            .when(p.slate, |card| card.px(px(18.)).py(px(12.)))
             .child(
                 div()
                     .flex()
@@ -688,7 +702,7 @@ impl SettingsWindow {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Also change my deck"),
                     )
-                    .child(div().text_xs().text_color(rgb(p.muted)).child(if on {
+                    .child(div().small(p).text_color(rgb(p.muted)).child(if on {
                         "Swaps the cards in the deck you are using for the best ones you own. It does not put your old cards back."
                     } else {
                         "Off: the cards in your deck stay as they are."
@@ -713,10 +727,11 @@ impl SettingsWindow {
                     .items_center()
                     .justify_between()
                     .gap_4()
+                    .when(p.slate, |row| row.flex_wrap().gap_y(px(2.)))
                     .child(self.boss_cards_heading("Step 2: Choose what it changes (optional)"))
                     .child(
                         div()
-                            .text_xs()
+                            .small(p)
                             .text_color(rgb(p.muted))
                             .child("Not working? Type \"bcards refresh\" in the Toolbox chat channel."),
                     ),

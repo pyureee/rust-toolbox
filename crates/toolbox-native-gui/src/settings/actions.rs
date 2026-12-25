@@ -2,7 +2,7 @@ use super::*;
 use serde_json::json;
 
 const CONDITIONS: [&str; 2] = ["enableIfAbnormality", "disableIfAbnormality"];
-const INPUTS: [(&str, &str, &str); 6] = [
+pub(super) const INPUTS: [(&str, &str, &str); 6] = [
     ("key", "Triggered Key on Action", "e.g. F2"),
     ("skillSubId", "Skill Sub-ID", "(optional)"),
     ("duration", "Duration of Key Repeats (ms)", "500"),
@@ -13,16 +13,16 @@ const INPUTS: [(&str, &str, &str); 6] = [
 
 pub(super) struct Editor {
     pub skill: String,
-    list_item: usize,
-    original: Value,
-    initial: Value,
-    press: bool,
-    repeat: bool,
-    stop: bool,
-    condition: Option<usize>,
-    inputs: [Entity<TextField>; INPUTS.len()],
-    error: Option<String>,
-    confirm_remove: bool,
+    pub(super) list_item: usize,
+    pub(super) original: Value,
+    pub(super) initial: Value,
+    pub(super) press: bool,
+    pub(super) repeat: bool,
+    pub(super) stop: bool,
+    pub(super) condition: Option<usize>,
+    pub(super) inputs: [Entity<TextField>; INPUTS.len()],
+    pub(super) error: Option<String>,
+    pub(super) confirm_remove: bool,
     pub(super) saved: bool,
 }
 
@@ -45,7 +45,7 @@ fn input_text(value: &Value, name: &str) -> String {
 }
 
 impl Editor {
-    fn new(
+    pub(super) fn new(
         skill: String,
         list_item: usize,
         original: Value,
@@ -63,6 +63,7 @@ impl Editor {
             let input = cx.new(|cx| {
                 let mut field = TextField::new(placeholder, cx);
                 field.set_text(text, cx);
+                field.focus = field.focus.clone().tab_index(0).tab_stop(true);
                 field
             });
             cx.subscribe(&input, |view, _, event, cx| match event {
@@ -100,7 +101,7 @@ impl Editor {
         editor
     }
 
-    fn payload(&self, cx: &App) -> Value {
+    pub(super) fn payload(&self, cx: &App) -> Value {
         let mut data = json!({
             "original": self.original,
             "trigger": if self.press { "onPress" } else { "onCast" },
@@ -129,11 +130,30 @@ impl SettingsWindow {
         }
     }
 
-    fn cancel_action(&mut self, cx: &mut Context<Self>) {
+    fn close_editor(&mut self) {
+        let Some(editor) = self.action_editor.take() else { return };
+        self.macros.menu = None;
+        if self.colors.slate {
+            self.restore_focus = Some(format!("macro.actions.{}", editor.skill));
+        }
+    }
+
+    /// Changes one of the choices of the open action.
+    pub(super) fn change_action(&mut self, change: impl FnOnce(&mut Editor), cx: &mut Context<Self>) {
+        if let Some(editor) = &mut self.action_editor {
+            change(editor);
+            editor.confirm_remove = false;
+            editor.error = None;
+            editor.saved = false;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn cancel_action(&mut self, cx: &mut Context<Self>) {
         if self.recording_action() {
             self.cancel_recording(cx);
         }
-        self.action_editor = None;
+        self.close_editor();
         if self
             .error
             .as_ref()
@@ -144,7 +164,7 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    fn save_action(&mut self, remove: bool, cx: &mut Context<Self>) {
+    pub(super) fn save_action(&mut self, remove: bool, cx: &mut Context<Self>) {
         if !self.finish_edit(cx) {
             return;
         }
@@ -164,7 +184,7 @@ impl SettingsWindow {
         value["remove"] = json!(remove);
         if self.persist(&key, value, cx) {
             if remove {
-                self.action_editor = None;
+                self.close_editor();
             } else if let Some(editor) = &mut self.action_editor {
                 let dest = if editor.press { "onPress" } else { "onCast" };
                 let same_slot = (editor.original["trigger"].as_str() == Some(dest))
@@ -308,20 +328,15 @@ impl SettingsWindow {
                     })
                     .child(label)
                     .on_click(cx.listener(move |view, _, _, cx| {
-                        if let Some(e) = &mut view.action_editor {
-                            match group {
-                                "trigger" => e.press = idx == 0,
-                                "kind" => e.repeat = idx == 0,
-                                "condition" => {
-                                    e.condition = (e.condition != Some(idx)).then_some(idx)
-                                }
-                                _ => e.stop = idx == 0,
+                        let change = |e: &mut Editor| match group {
+                            "trigger" => e.press = idx == 0,
+                            "kind" => e.repeat = idx == 0,
+                            "condition" => {
+                                e.condition = (e.condition != Some(idx)).then_some(idx)
                             }
-                            e.confirm_remove = false;
-                            e.error = None;
-                            e.saved = false;
-                            cx.notify();
-                        }
+                            _ => e.stop = idx == 0,
+                        };
+                        view.change_action(change, cx);
                     })),
             );
         }

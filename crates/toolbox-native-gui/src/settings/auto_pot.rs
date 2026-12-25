@@ -209,14 +209,15 @@ impl SettingsWindow {
             .w(px(width))
             .flex_shrink_0()
             .px_2()
-            .rounded(px(8.))
+            .rounded(px(p.pick(8., 9.)))
             .border_1();
         if self.editing.as_deref() == Some(key.as_str()) {
             return frame
                 .py_1()
                 .border_color(rgb(if invalid { p.error() } else { p.accent }))
-                .bg(tint(p.ink, 0x08))
-                .child(self.input.clone())
+                .bg(p.field(0x08))
+                .when(p.slate, |b| b.h(px(36.)).px(px(10.)).py(px(0.)).flex().items_center().text_sm())
+                .child(div().when(p.slate, |b| b.flex_1().min_w_0()).child(self.input.clone()))
                 .into_any_element();
         }
         let focus = self.focus.get(&key).cloned();
@@ -228,11 +229,12 @@ impl SettingsWindow {
             .h(px(32.))
             .flex()
             .items_center()
-            .border_color(p.edge())
-            .bg(tint(p.ink, 0x06))
+            .border_color(p.field_edge())
+            .bg(p.field(0x06))
             .text_sm()
-            .when(empty, |b| b.text_color(tint(p.muted, 0xa0)))
-            .when(!empty, |b| b.font_weight(FontWeight::SEMIBOLD))
+            .when(empty, |b| b.text_color(p.pick(tint(p.muted, 0xa0), rgb(p.muted).into())))
+            .when(!empty, |b| b.font_weight(p.pick(FontWeight::SEMIBOLD, FontWeight::MEDIUM)))
+            .when(p.slate, |b| b.h(px(36.)).px(px(10.)))
             .child(div().min_w_0().truncate().child(if empty {
                 hint.to_string()
             } else {
@@ -241,8 +243,8 @@ impl SettingsWindow {
             .when(!locked, |b| {
                 let b = b
                     .cursor_text()
-                    .hover(move |s| s.border_color(tint(p.accent, 0xa8)))
-                    .focus_visible(move |s| s.border_color(rgb(p.accent)))
+                    .hover(move |s| s.border_color(p.pick(tint(p.accent, 0xa8), rgb(p.muted).into())))
+                    .focus_visible(move |s| p.focus(s))
                     .when_some(focus, |b, focus| b.track_focus(&focus.tab_index(0).tab_stop(true)));
                 let edit = move |view: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                     view.pot_edit(&at, text.clone(), hint, window, cx);
@@ -265,7 +267,7 @@ impl SettingsWindow {
                     .child(
                         div()
                             .min_w_0()
-                            .text_xs()
+                            .small(p)
                             .text_color(rgb(p.error()))
                             .child(format!("Not saved: {message}")),
                     )
@@ -273,13 +275,14 @@ impl SettingsWindow {
                         div()
                             .id(SharedString::from(format!("discard-{prefix}")))
                             .flex_shrink_0()
-                            .text_xs()
+                            .small(p)
                             .px_2()
                             .py_1()
                             .rounded(px(5.))
                             .border_1()
                             .border_color(p.edge())
                             .cursor_pointer()
+                            .when(p.slate, |button| button.px(px(12.)).rounded_full())
                             .child("Cancel")
                             .on_click(cx.listener(|view, _, _, cx| view.discard(cx))),
                     )
@@ -288,7 +291,7 @@ impl SettingsWindow {
         }
         self.editing.as_ref().filter(|key| key.starts_with(prefix)).map(|_| {
             div()
-                .text_xs()
+                .small(p)
                 .text_color(rgb(p.muted))
                 .child("Press Enter to save, or Esc to cancel.")
                 .into_any_element()
@@ -304,10 +307,11 @@ impl SettingsWindow {
             .gap(px(7.))
             .px(px(16.))
             .py(px(8.))
-            .rounded(px(11.))
+            .rounded(px(p.pick(11., 14.)))
             .border_1()
-            .border_color(if on { tint(p.accent, 0x86) } else { p.edge() })
-            .bg(if on { tint(p.accent, 0x14) } else { tint(p.ink, 0x08) })
+            .border_color(p.card_edge(on, 0x86))
+            .bg(p.card(on, if on { 0x14 } else { 0x08 }))
+            .when(p.slate, |card| card.px(px(18.)).py(px(12.)))
     }
 
     pub(super) fn pot_text(&self, title: &'static str, tip: &'static str) -> gpui::Div {
@@ -318,7 +322,7 @@ impl SettingsWindow {
             .min_w_0()
             .flex_1()
             .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(title))
-            .child(div().text_xs().text_color(rgb(self.colors.muted)).child(tip))
+            .child(div().small(self.colors).text_color(rgb(self.colors.muted)).child(tip))
     }
 
     fn pot_row(&self, hp: bool, id: u32, potion: &Value, cx: &mut Context<Self>) -> gpui::AnyElement {

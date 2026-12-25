@@ -1,3 +1,4 @@
+use crate::slate;
 use crate::text_field::{TextEvent, TextField};
 use gpui::{
     div, prelude::*, px, relative, rgb, rgba, App, Context, Entity, FocusHandle, FontWeight,
@@ -19,16 +20,56 @@ struct Colors {
     ink: u32,
     muted: u32,
     accent: u32,
+    /// Shown in the launcher, not in the window over the game.
+    slate: bool,
 }
 impl Colors {
+    /// The first over the game, the second in the launcher.
+    fn pick<T>(self, game: T, slate: T) -> T {
+        if self.slate { slate } else { game }
+    }
     fn edge(self) -> gpui::Hsla {
-        tint(self.ink, 0x32)
+        self.pick(tint(self.ink, 0x32), rgb(slate::RULE).into())
     }
     fn line(self) -> gpui::Hsla {
-        tint(self.ink, 0x20)
+        self.pick(tint(self.ink, 0x20), slate::hairline())
+    }
+    /// The edge and fill of a box that is typed in.
+    fn field(self, game: u32) -> gpui::Hsla {
+        self.pick(tint(self.ink, game), rgb(slate::INPUT).into())
+    }
+    fn field_edge(self) -> gpui::Hsla {
+        self.pick(tint(self.ink, 0x32), rgb(slate::INPUT_EDGE).into())
+    }
+    /// The edge and fill of a card. In the launcher its switch tells whether it is on.
+    fn card_edge(self, on: bool, game: u32) -> gpui::Hsla {
+        let game = if on { tint(self.accent, game) } else { tint(self.ink, 0x32) };
+        self.pick(game, rgb(slate::RAISED_EDGE).into())
+    }
+    fn card(self, on: bool, game: u32) -> gpui::Hsla {
+        self.pick(tint(if on { self.accent } else { self.ink }, game), rgb(slate::RAISED).into())
+    }
+    /// The edge and fill of something that can be chosen.
+    fn choice_edge(self, on: bool) -> gpui::Hsla {
+        let game = if on { tint(self.accent, 0xa8) } else { tint(self.ink, 0x32) };
+        self.pick(game, rgb(if on { slate::PEACH_EDGE } else { slate::RULE }).into())
+    }
+    fn choice(self, on: bool) -> gpui::Hsla {
+        let game = if on { tint(self.accent, 0x30) } else { tint(self.ink, 0x06) };
+        self.pick(game, if on { rgb(slate::PEACH).into() } else { gpui::transparent_black() })
+    }
+    /// What the mouse is over.
+    fn hover(self, on: bool, game: u32) -> gpui::Hsla {
+        self.pick(tint(self.accent, game), if on { rgb(slate::PEACH_WELL).into() } else { slate::wash() })
+    }
+    /// What the keyboard is on.
+    fn focus(self, style: gpui::StyleRefinement) -> gpui::StyleRefinement {
+        if self.slate { slate::ring(style) } else { style.border_color(rgb(self.accent)) }
     }
     fn error(self) -> u32 {
-        if self.ink > 0x808080 {
+        if self.slate {
+            slate::BAD
+        } else if self.ink > 0x808080 {
             0xffac9c
         } else {
             0x8b3027
@@ -38,6 +79,13 @@ impl Colors {
 fn tint(color: u32, alpha: u32) -> gpui::Hsla {
     rgba(color << 8 | alpha).into()
 }
+trait Small: Styled {
+    /// The size of tips and notes.
+    fn small(self, p: Colors) -> Self {
+        if p.slate { self.text_size(px(13.)).line_height(px(19.)) } else { self.text_xs() }
+    }
+}
+impl<T: Styled> Small for T {}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Section {
@@ -360,6 +408,7 @@ pub struct SettingsWindow {
     edge: edge::Page,
     notify: notify::Page,
     ai: translate_ai::Page,
+    macros: macro_page::Page,
     /// The Translate Chat setting whose list of languages is open.
     language_menu: Option<&'static str>,
     boss_cards_bounds: [gpui::Bounds<gpui::Pixels>; 2],
@@ -476,12 +525,14 @@ impl SettingsWindow {
                 edge: Default::default(),
                 notify: Default::default(),
                 ai: Default::default(),
+                macros: macro_page::Page::new(cx),
                 language_menu: None,
                 boss_cards_bounds: Default::default(),
                 colors: Colors {
                     ink: 0xf4f6f9,
                     muted: 0xced5df,
                     accent: 0x80bdf0,
+                    slate: false,
                 },
                 focus: BTreeMap::new(),
                 discard_focus: cx.focus_handle(),
@@ -498,7 +549,9 @@ impl SettingsWindow {
     }
 
     pub fn set_appearance(&mut self, ink: u32, muted: u32, accent: u32, cx: &mut Context<Self>) {
-        let next = Colors { ink, muted, accent };
+        self.use_colors(Colors { ink, muted, accent, slate: false }, cx);
+    }
+    fn use_colors(&mut self, next: Colors, cx: &mut Context<Self>) {
         if self.colors != next {
             self.colors = next;
             cx.notify();
@@ -837,10 +890,10 @@ impl SettingsWindow {
                 .min_w_0()
                 .px_2()
                 .py_1()
-                .rounded(px(6.))
+                .rounded(px(p.pick(6., 9.)))
                 .border_1()
                 .border_color(rgb(if invalid { p.error() } else { p.accent }))
-                .bg(tint(p.ink, 0x06))
+                .bg(p.field(0x06))
                 .child(self.input.clone())
                 .into_any_element();
         }
@@ -885,14 +938,25 @@ impl SettingsWindow {
             } else {
                 tint(p.ink, 0x05)
             })
+            .when(p.slate, |b| {
+                if on.is_some() {
+                    let clear = gpui::transparent_black();
+                    b.px(px(6.)).mx(px(-6.)).gap(px(10.)).rounded_full().border_color(clear).bg(clear)
+                } else {
+                    b.min_h(px(37.)).px(px(11.)).border_color(p.field_edge()).bg(p.field(0))
+                }
+            })
             .when(locked && !value.is_boolean(), |b| b.opacity(0.4))
             .when(!locked, |b| {
                 let b = b
                     .hover(move |s| {
+                        if p.slate {
+                            return if on.is_some() { s } else { s.border_color(rgb(p.muted)) };
+                        }
                         s.bg(tint(p.accent, 0x20))
                             .border_color(tint(p.accent, 0xb3))
                     })
-                    .focus_visible(move |s| s.border_color(rgb(p.accent)))
+                    .focus_visible(move |s| p.focus(s))
                     .cursor_pointer();
                 cards::on_press(b, move |view, window, cx| view.activate(&press, window, cx), cx)
             });
@@ -901,6 +965,9 @@ impl SettingsWindow {
                 .min_w(px(if compact { 78. } else { 92. }))
                 .flex_shrink_0()
                 .justify_between()
+                .when(p.slate, |b| {
+                    b.justify_end().font_weight(FontWeight::MEDIUM).text_color(rgb(if on { p.accent } else { p.muted }))
+                })
                 .child(div().text_sm().child(if key.starts_with("macro.repeat.") {
                     "Repeater"
                 } else if key.starts_with("macro.active.") {
@@ -910,7 +977,9 @@ impl SettingsWindow {
                 } else {
                     "Off"
                 }))
-                .child(
+                .child(if p.slate {
+                    slate::switch(SharedString::from(format!("knob-{key}")), on).into_any_element()
+                } else {
                     div()
                         .w(px(35.))
                         .h(px(20.))
@@ -923,8 +992,9 @@ impl SettingsWindow {
                             if on { p.accent } else { p.muted },
                             if on { 0xa0 } else { 0x58 },
                         ))
-                        .child(div().size(px(15.)).rounded_full().bg(rgb(p.ink))),
-                )
+                        .child(div().size(px(15.)).rounded_full().bg(rgb(p.ink)))
+                        .into_any_element()
+                })
                 .into_any_element()
         } else {
             button
@@ -939,7 +1009,7 @@ impl SettingsWindow {
                 .when(!skill_key, |button| button.child(
                     div()
                         .flex_shrink_0()
-                        .text_xs()
+                        .small(p)
                         .text_color(rgb(p.accent))
                         .child(if key_capture::is_binding(key) { "Set" } else { "Edit" }),
                 ))
@@ -1011,18 +1081,19 @@ impl SettingsWindow {
             .px(px(if compact { 11. } else { 16. }))
             .py(px(if compact { 6. } else { 10. }))
             .gap_1()
-            .rounded(px(11.))
+            .rounded(px(p.pick(11., 14.)))
             .border_1()
-            .border_color(if editing || recording || value.as_bool() == Some(true) {
-                tint(p.accent, 0x86)
+            .border_color(if (editing || recording) && p.slate {
+                rgb(slate::PEACH_EDGE).into()
             } else {
-                p.edge()
+                p.card_edge(editing || recording || value.as_bool() == Some(true), 0x86)
             })
             .bg(if editing || recording || value.as_bool() == Some(true) {
-                tint(p.accent, 0x1c)
+                p.card(true, 0x1c)
             } else {
-                tint(p.ink, 0x08)
+                p.card(false, 0x08)
             })
+            .when(p.slate, |row| row.px(px(16.)).py(px(8.)).justify_center())
             .child(
                 div()
                     .flex()
@@ -1058,12 +1129,13 @@ impl SettingsWindow {
                 .flex()
                 .items_center()
                 .px_2()
-                .text_xs()
+                .small(p)
                 .rounded(px(5.))
                 .border_1()
                 .border_color(p.edge())
                 .cursor_pointer()
-                .focus_visible(move |el| el.border_color(rgb(p.accent)))
+                .when(p.slate, |button| button.px(px(12.)).rounded_full())
+                .focus_visible(move |s| p.focus(s))
                 .child("Discard edit")
                 .on_click(cx.listener(|view, _, _, cx| view.discard(cx)))
                 .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
@@ -1084,7 +1156,7 @@ impl SettingsWindow {
                         div()
                             .min_w_0()
                             .flex_1()
-                            .text_xs()
+                            .small(p)
                             .text_color(rgb(p.error()))
                             .child(format!("Not saved: {message}")),
                     )
@@ -1101,7 +1173,7 @@ impl SettingsWindow {
             };
             row = row.child(
                 div()
-                    .text_xs()
+                    .small(p)
                     .text_color(rgb(p.muted))
                     .child(format!("{hint} · Enter to finish, Esc to discard")),
             );
@@ -1130,6 +1202,7 @@ mod edge;
 mod scythe;
 mod actions;
 mod key_capture;
+mod macro_page;
 pub(crate) use key_capture::pressed_key;
 mod boss_cards;
 mod broker;
@@ -1150,6 +1223,180 @@ mod scrollbar;
 mod swapper;
 mod translate;
 mod translate_ai;
+impl SettingsWindow {
+    /// The name above the page. Some mods call themselves something shorter.
+    pub fn title(&self) -> String {
+        match self.id.as_str() {
+            "macro-maker" => "Macro Maker".to_string(),
+            "ngsp_100" => "NGSP".to_string(),
+            "translate-chat" => "Translate Chat".to_string(),
+            "translate-chat-ai" => "Translate Chat AI".to_string(),
+            "achievement-tracker" => "Achievement Tracker".to_string(),
+            "auto-ice-lances" => "Salchy Auto Ice Lances".to_string(),
+            "warrior-scythe-counter" => "Warrior Scythe Counter".to_string(),
+            "warrior-edge-ui" => "Warrior Edge UI".to_string(),
+            "battle-notify" => "Battle Notify".to_string(),
+            "pinger.js" => "Pinger".to_string(),
+            "tera-guide" => "TERA Guide".to_string(),
+            _ => self.name.clone(),
+        }
+    }
+    /// What the mod does, in a sentence below its name.
+    fn about(&self) -> &'static str {
+        match self.id.as_str() {
+            "macro-maker" => "Click a key, press a new binding, then Enter to confirm or Esc to cancel. Use Save Macro for actions.",
+            "auto-boss-cards" => "Turns on your best card bonuses when you get near a boss. If you are fighting, it waits until you finish.",
+            "auto-pot" => "Don't know an item number? In the Toolbox chat channel in game, type \"pot id\" and a space, Shift + left-click the potion, then press Enter.",
+            "auto-pet" => "Summons and feeds your pet for you.",
+            "true-everful-nostrum" => "Takes nostrum for you before its buff runs out. You need the nostrum or noctenium from Elite status or TERA Club, on your premium item bar.",
+            "fps-utils" => "Hides things you don't need to see, so the game runs smoother. Changes show in game right away.",
+            "tera-guide" => "In game, type \"guide\" in the Toolbox chat channel to turn the guide on or off. Changes here show in game right away.",
+            "broker-watcher" => "Keeps checking the Trade Broker for items you want, and tells you when one is for sale.",
+            "ngsp_100" => "Shows your skills right away instead of waiting for the server, so the game feels smoother with a high ping.",
+            "translate-chat" => "Translates chat while you play, using Google Translate. The messages are sent to Google for this.",
+            "translate-chat-ai" => "Translates chat while you play, with translation sites or AI. Messages are sent to the service you choose.",
+            "achievement-tracker" => "Tells you each time you get closer to finishing an achievement.",
+            "auto-ice-lances" => "Automatically casts Ice Lances aimed at the boss while casting other Sorcerer skills.",
+            "warrior-scythe-counter" => "Counts how many of your Scythes and Aerial Scythes hit during Deadly Gamble.",
+            "battle-notify" => "Tells you in game when a skill is ready, a buff runs out, and more. Changes work right away.",
+            "pinger.js" => "Shows your ping in game, and tells you how good your connection is.",
+            "warrior-edge-ui" => "Shows your Warrior's edge in a small window over the game. Changes show in game right away.",
+            "priest-colors" => "Gives the Priest's skills new colors. Only you see them.",
+            "emulator-swapper" => "Turns on Ping Remover or NGSP for you, depending on the class you log in to.",
+            "camera-control" => "Changes show in game right away. Your settings stay on, even after you die or change area.",
+            id if Controller::mod_settings_apply_on_game_start(id) => {
+                "Changes save automatically. They apply the next time TERA starts, once every TERA client is closed."
+            }
+            _ => "Changes save automatically and apply live while connected. Use Reload after editing extra config files on disk.",
+        }
+    }
+    /// Whether what was changed is saved, or what is going on instead.
+    fn status(&self, cx: &App) -> String {
+        let is_macro = self.id == "macro-maker";
+        if self.error.as_ref().is_some_and(|(key, _)| key == "reload") {
+            "Reload failed".into()
+        } else if self.error.is_some() {
+            "Not saved".into()
+        } else if self.recording.is_some() {
+            "Recording key".into()
+        } else if self.editing.is_some() {
+            "Editing".into()
+        } else if self.action_editor.as_ref().is_some_and(|editor| !editor.is_saved(cx)) {
+            "Editing macro".into()
+        } else if let Some(key) = &self.saved {
+            if matches!(key.as_str(), "Reload requested" | "Settings reloaded") {
+                key.clone()
+            } else if is_macro && self.class_fields["macro.idle"] == true {
+                format!("Saved: {key} · Class macros are off")
+            } else if Controller::mod_settings_apply_live(&self.id) && self.runs() {
+                format!("Applied live: {key}")
+            } else {
+                format!("Saved: {key}")
+            }
+        } else {
+            "Auto-save on".into()
+        }
+    }
+    fn runs(&self) -> bool {
+        self.controller.lock().unwrap().snapshot().engine.is_some()
+    }
+    /// The button that reads the mod's settings again, for the mods that can.
+    fn reload_button(&self, cx: &mut Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
+        let p = self.colors;
+        let is_macro = self.id == "macro-maker";
+        let can_reload = || {
+            let c = self.controller.lock().unwrap();
+            c.snapshot().engine.is_some() && c.can_reload_module(&self.id)
+        };
+        (is_macro || can_reload()).then(|| {
+            let id = self.id.clone();
+            let controller = self.controller.clone();
+            let button = if p.slate {
+                slate::button("settings-reload-mod", slate::Kind::Outline, true).child(slate::icon("refresh", slate::INK, 16.))
+            } else {
+                div()
+                    .id("settings-reload-mod")
+                    .cursor_pointer()
+                    .text_xs()
+                    .px_2()
+                    .py_1()
+                    .rounded(px(6.))
+                    .bg(tint(p.ink, 0x0e))
+                    .border_1()
+                    .border_color(p.line())
+                    .when(is_macro, |button| {
+                        button
+                            .px_3()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(p.accent))
+                            .bg(tint(p.accent, 0x15))
+                            .border_color(tint(p.accent, 0x70))
+                    })
+                    .hover(move |d| d.bg(tint(p.ink, 0x18)))
+            };
+            button
+                .child("Reload")
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    if !view.finish_edit(cx) {
+                        return;
+                    }
+                    view.discard_action(cx);
+                    let result = controller
+                        .lock()
+                        .map_err(|_| anyhow::anyhow!("Toolbox settings are unavailable"))
+                        .and_then(|c| {
+                            if is_macro {
+                                let data = c.read_settings(&id)?;
+                                let classes = c.macro_classes();
+                                let selected = view
+                                    .selected_class
+                                    .as_ref()
+                                    .filter(|name| classes.contains(name));
+                                let fields =
+                                    selected.map(|name| c.macro_fields(name)).transpose()?;
+                                view.selected_class = selected.cloned();
+                                view.class_fields = fields.unwrap_or(Value::Null);
+                                view.action_editor = None;
+                                view.classes = classes;
+                                view.data = data;
+                                view.picker_open = false;
+                                if c.snapshot().engine.is_none() || !c.can_reload_module(&id) {
+                                    return Ok("Settings reloaded");
+                                }
+                            }
+                            c.reload_module(&id)?;
+                            Ok("Reload requested")
+                        });
+                    match result {
+                        Ok(message) => {
+                            view.error = None;
+                            view.saved = Some(message.into());
+                        }
+                        Err(error) => {
+                            view.error = Some(("reload".into(), format!("{error:#}")));
+                        }
+                    }
+                    cx.notify();
+                }))
+        })
+    }
+    /// What stands beside the mod's name in the launcher.
+    pub fn heading_tools(&mut self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let ink = if self.error.is_some() { slate::BAD } else { slate::MUTED };
+        let status = div()
+            .min_w_0()
+            .truncate()
+            .text_size(px(13.))
+            .text_color(rgb(ink))
+            .child(self.status(cx))
+            .into_any_element();
+        [Some(status), self.reload_button(cx).map(IntoElement::into_any_element)].into_iter().flatten().collect()
+    }
+    /// Shows the page the way the launcher looks. The launcher draws the name itself.
+    pub fn set_slate(&mut self, cx: &mut Context<Self>) {
+        self.use_colors(Colors { ink: slate::INK, muted: slate::MUTED, accent: slate::RUST, slate: true }, cx);
+    }
+}
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.blur_registered {
@@ -1203,113 +1450,31 @@ impl Render for SettingsWindow {
                 target.focus(window, cx);
             }
         }
+        if self.id == "macro-maker" && self.colors.slate {
+            self.macro_page(window, cx)
+        } else {
+            self.page(cx)
+        }
+    }
+}
+impl SettingsWindow {
+    /// The page of any mod. In the launcher Macro Maker has one of its own.
+    fn page(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = self.colors;
-        let live = Controller::mod_settings_apply_live(&self.id);
-        let (running, can_reload, modules) = {
-            let c = self.controller.lock().unwrap();
-            let state = c.snapshot();
-            (state.engine.is_some(), c.can_reload_module(&self.id), state.modules)
-        };
+        let state = self.controller.lock().unwrap().snapshot();
+        let (running, modules) = (state.engine.is_some(), state.modules);
         let loaded = |id: &str| modules.iter().any(|module| module.id == id && module.enabled);
         let is_macro = self.id == "macro-maker";
         let is_ninja = self.id == "ninja-skill-effects";
         let is_boss_cards = self.id == "auto-boss-cards";
         let is_pr = self.id == "ping-remover-legacy";
-        let status = if self.error.as_ref().is_some_and(|(key, _)| key == "reload") {
-            "Reload failed".into()
-        } else if self.error.is_some() {
-            "Not saved".into()
-        } else if self.recording.is_some() {
-            "Recording key".into()
-        } else if self.editing.is_some() {
-            "Editing".into()
-        } else if self.action_editor.as_ref().is_some_and(|editor| !editor.is_saved(cx)) {
-            "Editing macro".into()
-        } else if let Some(key) = &self.saved {
-            if matches!(key.as_str(), "Reload requested" | "Settings reloaded") {
-                key.clone()
-            } else if is_macro && self.class_fields["macro.idle"] == true {
-                format!("Saved: {key} · Class macros are off")
-            } else if running && live {
-                format!("Applied live: {key}")
-            } else {
-                format!("Saved: {key}")
-            }
-        } else {
-            "Auto-save on".into()
-        };
-        let reload_btn = (is_macro || (running && can_reload)).then(|| {
-            let id = self.id.clone();
-            let controller = self.controller.clone();
-            div()
-                .id("settings-reload-mod")
-                .cursor_pointer()
-                .text_xs()
-                .px_2()
-                .py_1()
-                .rounded(px(6.))
-                .bg(tint(p.ink, 0x0e))
-                .border_1()
-                .border_color(p.line())
-                .when(is_macro, |button| {
-                    button
-                        .px_3()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(p.accent))
-                        .bg(tint(p.accent, 0x15))
-                        .border_color(tint(p.accent, 0x70))
-                })
-                .hover(move |d| d.bg(tint(p.ink, 0x18)))
-                .child("Reload")
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    if !view.finish_edit(cx) {
-                        return;
-                    }
-                    view.discard_action(cx);
-                    let result = controller
-                        .lock()
-                        .map_err(|_| anyhow::anyhow!("Toolbox settings are unavailable"))
-                        .and_then(|c| {
-                            if is_macro {
-                                let data = c.read_settings(&id)?;
-                                let classes = c.macro_classes();
-                                let selected = view
-                                    .selected_class
-                                    .as_ref()
-                                    .filter(|name| classes.contains(name));
-                                let fields =
-                                    selected.map(|name| c.macro_fields(name)).transpose()?;
-                                view.selected_class = selected.cloned();
-                                view.class_fields = fields.unwrap_or(Value::Null);
-                                view.action_editor = None;
-                                view.classes = classes;
-                                view.data = data;
-                                view.picker_open = false;
-                                if c.snapshot().engine.is_none() || !c.can_reload_module(&id) {
-                                    return Ok("Settings reloaded");
-                                }
-                            }
-                            c.reload_module(&id)?;
-                            Ok("Reload requested")
-                        });
-                    match result {
-                        Ok(message) => {
-                            view.error = None;
-                            view.saved = Some(message.into());
-                        }
-                        Err(error) => {
-                            view.error = Some(("reload".into(), format!("{error:#}")));
-                        }
-                    }
-                    cx.notify();
-                }))
-        });
         let header = div()
             .flex()
             .flex_col()
             .gap(px(5.))
             .flex_shrink_0()
-            .child(
+            // The launcher has the name and these two at the top of the page.
+            .when(!p.slate, |header| header.child(
                 div()
                     .flex()
                     .items_center()
@@ -1321,20 +1486,7 @@ impl Render for SettingsWindow {
                             .truncate()
                             .text_size(px(23.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(match self.id.as_str() {
-                                "macro-maker" => "Macro Maker".to_string(),
-                                "ngsp_100" => "NGSP".to_string(),
-                                "translate-chat" => "Translate Chat".to_string(),
-                                "translate-chat-ai" => "Translate Chat AI".to_string(),
-                                "achievement-tracker" => "Achievement Tracker".to_string(),
-                                "auto-ice-lances" => "Salchy Auto Ice Lances".to_string(),
-                                "warrior-scythe-counter" => "Warrior Scythe Counter".to_string(),
-                                "warrior-edge-ui" => "Warrior Edge UI".to_string(),
-                                "battle-notify" => "Battle Notify".to_string(),
-                                "pinger.js" => "Pinger".to_string(),
-                                "tera-guide" => "TERA Guide".to_string(),
-                                _ => self.name.clone(),
-                            }),
+                            .child(self.title()),
                     )
                     .child(
                         div()
@@ -1342,7 +1494,7 @@ impl Render for SettingsWindow {
                             .items_center()
                             .gap_2()
                             .when(is_macro, |row| row.flex_row_reverse())
-                            .when_some(reload_btn, |d, btn| d.child(btn))
+                            .when_some(self.reload_button(cx), |d, btn| d.child(btn))
                             .child(
                                 div()
                                     .max_w(px(240.))
@@ -1359,36 +1511,17 @@ impl Render for SettingsWindow {
                                     } else {
                                         p.muted
                                     }))
-                                    .child(status),
+                                    .child(self.status(cx)),
                             ),
                     ),
-            )
-            .child(div().text_xs().text_color(rgb(p.muted)).child(match self.id.as_str() {
-                "macro-maker" => "Click a key, press a new binding, then Enter to confirm or Esc to cancel. Use Save Macro for actions.",
-                "auto-boss-cards" => "Turns on your best card bonuses when you get near a boss. If you are fighting, it waits until you finish.",
-                "auto-pot" => "Don't know an item number? In the Toolbox chat channel in game, type \"pot id\" and a space, Shift + left-click the potion, then press Enter.",
-                "auto-pet" => "Summons and feeds your pet for you.",
-                "true-everful-nostrum" => "Takes nostrum for you before its buff runs out. You need the nostrum or noctenium from Elite status or TERA Club, on your premium item bar.",
-                "fps-utils" => "Hides things you don't need to see, so the game runs smoother. Changes show in game right away.",
-                "tera-guide" => "In game, type \"guide\" in the Toolbox chat channel to turn the guide on or off. Changes here show in game right away.",
-                "broker-watcher" => "Keeps checking the Trade Broker for items you want, and tells you when one is for sale.",
-                "ngsp_100" => "Shows your skills right away instead of waiting for the server, so the game feels smoother with a high ping.",
-                "translate-chat" => "Translates chat while you play, using Google Translate. The messages are sent to Google for this.",
-                "translate-chat-ai" => "Translates chat while you play, with translation sites or AI. Messages are sent to the service you choose.",
-                "achievement-tracker" => "Tells you each time you get closer to finishing an achievement.",
-                "auto-ice-lances" => "Automatically casts Ice Lances aimed at the boss while casting other Sorcerer skills.",
-                "warrior-scythe-counter" => "Counts how many of your Scythes and Aerial Scythes hit during Deadly Gamble.",
-                "battle-notify" => "Tells you in game when a skill is ready, a buff runs out, and more. Changes work right away.",
-                "pinger.js" => "Shows your ping in game, and tells you how good your connection is.",
-                "warrior-edge-ui" => "Shows your Warrior's edge in a small window over the game. Changes show in game right away.",
-                "priest-colors" => "Gives the Priest's skills new colors. Only you see them.",
-                "emulator-swapper" => "Turns on Ping Remover or NGSP for you, depending on the class you log in to.",
-                "camera-control" => "Changes show in game right away. Your settings stay on, even after you die or change area.",
-                id if Controller::mod_settings_apply_on_game_start(id) => {
-                    "Changes save automatically. They apply the next time TERA starts, once every TERA client is closed."
-                }
-                _ => "Changes save automatically and apply live while connected. Use Reload after editing extra config files on disk.",
-            }));
+            ))
+            .child(
+                div()
+                    .text_xs()
+                    .when(p.slate, |about| about.text_size(px(14.)).line_height(px(21.)))
+                    .text_color(rgb(p.muted))
+                    .child(self.about()),
+            );
         let on = loaded(&self.id) && self.data["enabled"] == true;
         // Some mods can be turned back on in chat without a restart. My Mods cannot do that.
         let by_chat = running && loaded(&self.id);
@@ -1432,7 +1565,8 @@ impl Render for SettingsWindow {
             _ => None,
         };
         // Pages with their own scroll bar.
-        let scrolls = is_macro
+        let scrolls = p.slate
+            || is_macro
             || is_pr
             || is_ninja
             || is_cards && !matches!(self.id.as_str(), "camera-control" | "auto-pet");
@@ -1496,8 +1630,8 @@ impl Render for SettingsWindow {
             let mut card = div().flex().flex_col().flex_shrink_0().gap(px(7.)).child(
                 div()
                     .px(px(1.))
-                    .text_size(px(if is_pr { 16. } else { 11. }))
-                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(px(if p.slate { 17. } else if is_pr { 16. } else { 11. }))
+                    .font_weight(p.pick(FontWeight::MEDIUM, FontWeight::SEMIBOLD))
                     .text_color(rgb(if is_pr { p.ink } else { p.muted }))
                     .child(if is_macro || is_pr {
                         section.title(is_pr).to_string()
@@ -1568,6 +1702,8 @@ impl Render for SettingsWindow {
             .p_5()
             .when(is_macro || is_ninja, |page| page.py_3().gap(px(8.)))
             .when(is_boss_cards || is_cards, |page| page.py_3().gap(px(14.)))
+            // The launcher keeps the space around the page.
+            .when(p.slate, |page| page.p_0().gap(px(14.)))
             .font_family("Segoe UI")
             .text_color(rgb(p.ink))
             .child(header)
@@ -1577,7 +1713,7 @@ impl Render for SettingsWindow {
             } else {
                 list.into_any_element()
             })
-
+            .into_any_element()
     }
 }
 

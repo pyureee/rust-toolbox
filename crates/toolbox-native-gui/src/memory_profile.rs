@@ -29,27 +29,6 @@ fn output_directory() -> std::path::PathBuf {
                 .join("../../docs/memory-phase2-20261116")
         })
 }
-pub struct ImageOwner {
-    image: std::sync::Weak<gpui::RenderImage>,
-}
-impl toolbox_native::memory_profile::Source for ImageOwner {
-    fn memory_stats(&self) -> serde_json::Value {
-        let image = self.image.upgrade();
-        let bytes = image.as_ref().map_or(0, |image| {
-            (0..image.frame_count())
-                .map(|frame| image.as_bytes(frame).map_or(0, <[u8]>::len))
-                .sum::<usize>()
-        });
-        serde_json::json!({"kind":"decoded_gui_image","asset":"launcher/toolbox-running.gif","alive":image.is_some(),"frames":image.as_ref().map_or(0,|image|image.frame_count()),"decoded_pixel_bytes":bytes,"gpu_and_wrapper_bytes_excluded":true})
-    }
-}
-pub fn track_image(image: &std::sync::Arc<gpui::RenderImage>) -> std::sync::Arc<ImageOwner> {
-    let owner = std::sync::Arc::new(ImageOwner {
-        image: std::sync::Arc::downgrade(image),
-    });
-    toolbox_native::memory_profile::register(&owner);
-    owner
-}
 fn add(bytes: usize) {
     let live = LIVE.fetch_add(bytes as u64, Ordering::Relaxed) + bytes as u64;
     PEAK.fetch_max(live, Ordering::Relaxed);

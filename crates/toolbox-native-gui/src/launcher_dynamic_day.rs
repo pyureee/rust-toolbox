@@ -1,3 +1,27 @@
+/// The switch beside "With weather".
+fn day_track(p: Palette, on: bool) -> AnyElement {
+    if p.slate {
+        return slate::switch("day-weather-knob", on).into_any_element();
+    }
+    div()
+        .w(px(36.))
+        .h(px(20.))
+        .flex_shrink_0()
+        .px(px(3.))
+        .flex()
+        .items_center()
+        .rounded_full()
+        .when(on, |track| track.justify_end())
+        .bg(if on { rgb(p.accent).into() } else { tint_alpha(p.muted, 0.35) })
+        .child(div().size(px(14.)).rounded_full().bg(rgb(if on { p.on_accent } else { p.ink })))
+        .into_any_element()
+}
+fn day_caption(p: Palette, text: &'static str) -> gpui::Div {
+    if p.slate {
+        return slate::caption(text);
+    }
+    div().text_size(px(11.)).text_color(rgb(p.muted)).child(text)
+}
 impl Launcher {
     fn reload_dynamic_day(&mut self, cx: &mut Context<Self>) {
         let result = self.controller.lock().unwrap().read_dynamic_day();
@@ -20,7 +44,7 @@ impl Launcher {
     }
     /// The Dynamic Day page for the window over the game.
     pub(crate) fn dynamic_day_menu(&self, cx: &mut Context<Self>) -> AnyElement {
-        let page = self.dynamic_day_page(Palette::new(&self.state.theme_color, 0), cx);
+        let page = self.dynamic_day_page(Palette::over_game(&self.state.theme_color), cx);
         // The launcher's text size, which the page is made for.
         div().size_full().text_size(px(13.)).child(page).into_any_element()
     }
@@ -74,20 +98,20 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let keyboard_action = action.clone();
+        let clear = gpui::transparent_black();
+        let (edge, fill, hover, press) = match (p.slate, selected) {
+            (true, true) => (rgb(slate::PEACH_EDGE).into(), rgb(slate::PEACH).into(), rgb(slate::PEACH_WELL).into(), rgb(slate::PEACH_WELL).into()),
+            (true, false) => (p.soft_edge, clear, slate::wash(), slate::hairline()),
+            (_, true) => (tint_alpha(p.accent, 0.72), tint_alpha(p.accent, 0.13), tint_alpha(p.accent, 0.19), tint_alpha(p.accent, 0.25)),
+            _ => (p.soft_edge, tint_alpha(p.ink, 0.035), tint_alpha(p.accent, 0.075), tint_alpha(p.accent, 0.25)),
+        };
         div()
+            .debug_selector(|| id.to_owned())
             .id(id)
-            .rounded(px(9.))
+            .rounded(px(if p.slate { 14. } else { 9. }))
             .border_1()
-            .border_color(if selected {
-                tint_alpha(p.accent(), 0.72)
-            } else {
-                p.soft_edge()
-            })
-            .bg(if selected {
-                tint_alpha(p.accent(), 0.13)
-            } else {
-                tint_alpha(p.ink(), 0.035)
-            })
+            .border_color(edge)
+            .bg(fill)
             .when(usable, |el| {
                 el.cursor_pointer()
                     .track_focus(
@@ -104,12 +128,15 @@ impl Launcher {
                                             .is_some_and(|day| day["randomActive"] == true)),
                             ),
                     )
-                    .hover(|s| s.bg(tint_alpha(p.accent(), if selected { 0.19 } else { 0.075 })))
-                    .active(|s| s.bg(tint_alpha(p.accent(), 0.25)))
-                    .focus_visible(|s| s.border_color(rgb(p.ink())))
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.day_focus[index].focus(window, cx);
-                        action(view, cx);
+                    .hover(move |s| s.bg(hover))
+                    .active(move |s| s.bg(press))
+                    .focus_visible(move |s| if p.slate { slate::ring(s) } else { s.border_color(rgb(p.ink)) })
+                    .on_click(cx.listener(move |view, event, window, cx| {
+                        // Keys are taken below, on the way down.
+                        if !matches!(event, gpui::ClickEvent::Keyboard(_)) {
+                            view.day_focus[index].focus(window, cx);
+                            action(view, cx);
+                        }
                     }))
                     .on_key_down(cx.listener(move |view, event: &KeyDownEvent, _, cx| {
                         if !event.is_held
@@ -150,7 +177,7 @@ impl Launcher {
             ("evening-weather", "Evening", true),
         ];
         let Some(data) = &self.day_data else {
-            return div().p(px(22.)).child("Dynamic Day is not available in this profile. Install its folder from My Mods.").into_any_element();
+            return div().when(!p.slate, |d| d.p(px(22.))).child("Dynamic Day is not available in this profile. Install its folder from My Mods.").into_any_element();
         };
         let mode = data["timeType"].as_str().unwrap_or("local");
         let effect = data["enabled"] == true;
@@ -172,69 +199,78 @@ impl Launcher {
                 .rounded(px(9.))
                 .border_1()
                 .border_color(if selected {
-                    rgb(p.accent()).into()
+                    rgb(p.accent).into()
                 } else {
-                    tint_alpha(p.muted(), 0.67)
+                    tint_alpha(p.muted, 0.67)
                 })
                 .when(selected, |e| {
-                    e.child(div().size(px(7.)).rounded(px(4.)).bg(rgb(p.accent())))
+                    e.child(div().size(px(7.)).rounded(px(4.)).bg(rgb(p.accent)))
                 })
         };
-        let toggle = self
-            .day_control(
-                "day-effect",
-                0,
-                false,
-                true,
-                p,
-                move |view, cx| {
+        let toggle = if p.slate {
+            slate::switch_button("day-effect", effect, false)
+                .track_focus(&self.day_focus[0].clone().tab_index(0).tab_stop(true))
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    view.day_focus[0].focus(window, cx);
                     view.change_day(json!({"enabled": !effect}), cx);
-                },
-                cx,
-            )
-            .flex()
-            .items_center()
-            .gap(px(9.))
-            .px(px(10.))
-            .h(px(36.))
-            .flex_none()
-            .child(
-                div()
-                    .w(px(36.))
-                    .h(px(20.))
-                    .rounded(px(10.))
-                    .p(px(2.5))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .border_1()
-                    .border_color(tint_alpha(p.muted(), 0.48))
-                    .bg(if effect {
-                        rgb(p.accent()).into()
-                    } else {
-                        tint_alpha(p.muted(), 0.17)
-                    })
-                    .when(effect, |t| t.child(div().size(px(1.))))
-                    .child(
-                        div()
-                            .size(px(13.))
-                            .rounded(px(7.))
-                            .bg(rgb(if effect && p.bright {
-                                0xffffff
-                            } else if effect {
-                                0x132131
-                            } else {
-                                p.ink()
-                            })),
-                    ),
-            )
-            .child(
-                div()
-                    .w(px(22.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(if effect { "On" } else { "Off" }),
-            );
-        let mut cards = div().flex().flex_col().gap(px(7.));
+                }))
+        } else {
+            self
+                .day_control(
+                    "day-effect",
+                    0,
+                    false,
+                    true,
+                    p,
+                    move |view, cx| {
+                        view.change_day(json!({"enabled": !effect}), cx);
+                    },
+                    cx,
+                )
+                .flex()
+                .items_center()
+                .gap(px(9.))
+                .px(px(10.))
+                .h(px(36.))
+                .flex_none()
+                .child(
+                    div()
+                        .w(px(36.))
+                        .h(px(20.))
+                        .rounded(px(10.))
+                        .p(px(2.5))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .border_1()
+                        .border_color(tint_alpha(p.muted, 0.48))
+                        .bg(if effect {
+                            rgb(p.accent).into()
+                        } else {
+                            tint_alpha(p.muted, 0.17)
+                        })
+                        .when(effect, |t| t.child(div().size(px(1.))))
+                        .child(
+                            div()
+                                .size(px(13.))
+                                .rounded(px(7.))
+                                .bg(rgb(if effect {
+                                    0x132131
+                                } else {
+                                    p.ink
+                                })),
+                        ),
+                )
+                .child(
+                    div()
+                        .w(px(22.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(if effect { "On" } else { "Off" }),
+                )
+        };
+        // Notes are a little bigger in the launcher.
+        let note = |over_game: f32| px(if p.slate { 13. } else { over_game });
+        let mut cards = div().flex().flex_col().gap(px(if p.slate { 10. } else { 7. }));
         for (position, (id, value, label)) in MODES.into_iter().enumerate() {
             let selected = data["randomActive"] != true && mode == value;
             let show_weather = selected && value == "local";
@@ -265,8 +301,8 @@ impl Launcher {
                     }
                 }))
                 .w_full()
-                .min_h(px(48.))
-                .px(px(14.))
+                .min_h(px(if p.slate { 62. } else { 48. }))
+                .px(px(if p.slate { 18. } else { 14. }))
                 .py(px(7.))
                 .flex()
                 .items_center()
@@ -284,14 +320,14 @@ impl Launcher {
                                 .flex_col()
                                 .child(
                                     div()
-                                        .text_size(px(14.5))
+                                        .text_size(px(if p.slate { 16. } else { 14.5 }))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .child(label),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(11.5))
-                                        .text_color(rgb(p.muted()))
+                                        .text_size(note(11.5))
+                                        .text_color(rgb(p.muted))
                                         .child(if value == "local" {
                                             "Follows your local clock."
                                         } else {
@@ -322,12 +358,12 @@ impl Launcher {
                         .flex_none()
                         .child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(note(12.))
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(if weather { p.ink() } else { p.muted() }))
+                                .text_color(rgb(if weather { p.ink } else { p.muted }))
                                 .child("With weather"),
                         )
-                        .child(switch_track(p, weather, false)),
+                        .child(day_track(p, weather)),
                     )
                 });
             cards = cards.child(card);
@@ -339,12 +375,7 @@ impl Launcher {
                     .px(px(6.))
                     .pt(px(2.))
                     .pb(px(2.))
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(rgb(p.muted()))
-                            .child("STATIC PRESETS"),
-                    );
+                    .child(day_caption(p, "STATIC PRESETS"));
                 for (row_index, choices) in PRESETS.chunks_exact(4).enumerate() {
                     let mut row = div().w_full().flex().gap(px(10.));
                     for (column, &(value, title, weather)) in choices.iter().enumerate() {
@@ -379,8 +410,8 @@ impl Launcher {
                                     .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child(title))
                                     .child(
                                         div()
-                                            .text_size(px(11.))
-                                            .text_color(rgb(p.muted()))
+                                            .text_size(note(11.))
+                                            .text_color(rgb(p.muted))
                                             .child(if weather { "With weather" } else { "Clear" }),
                                     ),
                             ),
@@ -416,21 +447,26 @@ impl Launcher {
                         .child(
                             div()
                                 .text_size(px(15.))
-                                .text_color(rgb(if roll_ready { p.accent() } else { p.muted() }))
-                                .child("\u{21bb}"),
+                                .text_color(rgb(if roll_ready { p.accent } else { p.muted }))
+                                .child(if p.slate {
+                                    slate::icon("refresh", slate::INK, 16.).into_any_element()
+                                } else {
+                                    "\u{21bb}".into_any_element()
+                                }),
                         )
                         .child(
                             div()
                                 .text_size(px(13.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child("Random"),
-                        ),
+                        )
+                        .when(p.slate, |button| button.h(px(38.)).rounded_full()),
                 )
                 .when_some(random_hint, |row, hint| {
                     row.child(
                         div()
-                            .text_size(px(12.))
-                            .text_color(rgb(p.faint()))
+                            .text_size(note(12.))
+                            .text_color(rgb(p.faint))
                             .child(hint),
                     )
                 }),
@@ -440,36 +476,34 @@ impl Launcher {
             .tab_group()
             .size_full()
             .overflow_y_scroll()
-            .p(px(16.))
+            .when(!p.slate, |page| page.p(px(16.)))
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(9.))
+                    .gap(px(if p.slate { 12. } else { 9. }))
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap(px(14.))
-                            .child(
+                            .child(if p.slate {
+                                // The name is above the page already.
+                                day_caption(p, "LIGHTING MODE").flex_1()
+                            } else {
                                 div().flex_1().flex().flex_col().gap(px(2.)).child(
                                     div()
                                         .text_size(px(22.))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .child("Dynamic Day"),
-                                ),
-                            )
+                                )
+                            })
                             .child(toggle),
                     )
                     .when_some(self.day_error.clone(), |d, error| {
-                        d.child(div().text_color(rgb(0xff9eaa)).child(error))
+                        d.child(div().text_color(rgb(p.bad)).child(error))
                     })
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(rgb(p.muted()))
-                            .child("LIGHTING MODE"),
-                    )
+                    .when(!p.slate, |page| page.child(day_caption(p, "LIGHTING MODE")))
                     .child(cards),
             )
             .into_any_element()

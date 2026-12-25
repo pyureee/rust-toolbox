@@ -64,9 +64,12 @@ impl SettingsWindow {
                             point(x - px(4.), bounds.top() + px(y)),
                             size(px(8.), px(THUMB)),
                         );
-                        window
-                            .paint_quad(fill(track, tint(colors.muted, 0x40)).corner_radii(px(1.)));
-                        window.paint_quad(fill(thumb, rgb(colors.accent)).corner_radii(px(4.)));
+                        if !colors.slate {
+                            window
+                                .paint_quad(fill(track, tint(colors.muted, 0x40)).corner_radii(px(1.)));
+                        }
+                        let ink = colors.pick(colors.accent, slate::OFF);
+                        window.paint_quad(fill(thumb, rgb(ink)).corner_radii(px(4.)));
                     },
                 )
                 .size_full(),
@@ -99,7 +102,9 @@ impl SettingsWindow {
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .gap(px(4.))
+            .gap(px(colors.pick(4., 2.)))
+            // In the launcher it stands in the space beside the page.
+            .when(colors.slate, |d| d.mr(px(-18.)))
             .child(list)
             .child(rail)
             .on_mouse_move(cx.listener(|view, event: &MouseMoveEvent, _, cx| {

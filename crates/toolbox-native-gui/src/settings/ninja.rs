@@ -295,9 +295,9 @@ impl SettingsWindow {
             } else {
                 p.edge()
             })
-            .bg(tint(p.ink, 0x08))
+            .bg(p.field(0x08))
             .cursor_pointer()
-            .hover(move |d| d.border_color(rgb(p.accent)))
+            .hover(move |d| d.border_color(rgb(p.pick(p.accent, p.muted))))
             .child(
                 div()
                     .size_full()
@@ -308,7 +308,7 @@ impl SettingsWindow {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_size(px(10.))
+                            .text_size(px(p.pick(10., 12.)))
                             .text_color(rgb(p.muted))
                             .child("—")
                     }),
@@ -318,15 +318,15 @@ impl SettingsWindow {
             }));
         let value_control: gpui::AnyElement = if editing {
             div()
-                .w(px(112.))
+                .w(px(p.pick(112., 92.)))
                 .flex_shrink_0()
                 .px_2()
                 .py(px(2.))
                 .rounded(px(6.))
                 .border_1()
                 .border_color(rgb(if error.is_some() { p.error() } else { p.accent }))
-                .bg(tint(p.ink, 0x06))
-                .text_xs()
+                .bg(p.field(0x06))
+                .small(p)
                 .child(self.input.clone())
                 .into_any_element()
         } else {
@@ -334,8 +334,8 @@ impl SettingsWindow {
             let seed = input_seed.clone();
             div()
                 .id(SharedString::from(format!("ninja-hex-{name}")))
-                .w(px(112.))
-                .h(px(26.))
+                .w(px(p.pick(112., 92.)))
+                .h(px(p.pick(26., 28.)))
                 .flex_shrink_0()
                 .px_2()
                 .flex()
@@ -346,11 +346,11 @@ impl SettingsWindow {
                 .border_color(if invalid_msg.is_some() {
                     rgb(p.error()).into()
                 } else if is_custom {
-                    tint(p.accent, 0x70)
+                    p.pick(tint(p.accent, 0x70), p.field_edge())
                 } else {
-                    p.edge()
+                    p.field_edge()
                 })
-                .bg(tint(p.ink, 0x06))
+                .bg(p.field(0x06))
                 .text_xs()
                 .font_family("Monaspace Neon")
                 .text_color(rgb(if invalid_msg.is_some() {
@@ -361,7 +361,7 @@ impl SettingsWindow {
                     p.muted
                 }))
                 .cursor_pointer()
-                .hover(move |d| d.border_color(tint(p.accent, 0xa0)))
+                .hover(move |d| d.border_color(p.pick(tint(p.accent, 0xa0), rgb(p.muted).into())))
                 .child(div().truncate().child(badge))
                 .on_click(cx.listener(move |view, _, window, cx| {
                     if !view.finish_edit(cx) {
@@ -392,12 +392,13 @@ impl SettingsWindow {
                 .items_center()
                 .rounded(px(6.))
                 .border_1()
-                .border_color(p.line())
-                .bg(tint(p.ink, 0x05))
+                .border_color(p.pick(p.line(), p.edge()))
+                .bg(p.pick(tint(p.ink, 0x05), gpui::transparent_black()))
+                .when(p.slate, |b| b.h(px(28.)).rounded_full())
                 .text_xs()
                 .text_color(rgb(p.muted))
                 .cursor_pointer()
-                .hover(move |d| d.bg(tint(p.accent, 0x20)).text_color(rgb(p.ink)))
+                .hover(move |d| d.bg(p.hover(false, 0x20)).text_color(rgb(p.ink)))
                 .child(label)
                 .on_click(cx.listener(move |view, _, _, cx| {
                     if !view.finish_edit(cx) {
@@ -421,32 +422,26 @@ impl SettingsWindow {
             .gap(px(3.))
             .px(px(12.))
             .py(px(7.))
-            .rounded(px(10.))
+            .rounded(px(p.pick(10., 14.)))
             .border_1()
             .border_color(if invalid_msg.is_some() {
                 tint(p.error(), 0x90)
-            } else if is_custom {
-                tint(p.accent, 0x64)
             } else {
-                p.edge()
+                p.card_edge(is_custom, 0x64)
             })
-            .bg(if is_custom {
-                tint(p.accent, 0x10)
-            } else {
-                tint(p.ink, 0x06)
-            })
+            .bg(p.card(is_custom, if is_custom { 0x10 } else { 0x06 }))
             .child(
                 div()
                     .flex()
                     .w_full()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(px(p.pick(8., 6.)))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(13.))
+                            .text_size(px(p.pick(13., 14.)))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(name),
                     )
@@ -455,11 +450,22 @@ impl SettingsWindow {
                     .when_some(reset_btn, |d, b| d.child(b)),
             )
             .when_some(error.map(|(_, m)| m.as_str()).or(invalid_msg), |d, msg| {
-                d.child(div().text_xs().text_color(rgb(p.error())).child(msg.to_owned()))
+                d.child(div().small(p).text_color(rgb(p.error())).child(msg.to_owned()))
             })
             .into_any_element()
     }
 
+    fn ninja_caption(&self, text: &'static str) -> gpui::Div {
+        if self.colors.slate {
+            return slate::caption(text);
+        }
+        div()
+            .px(px(1.))
+            .text_size(px(11.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(rgb(self.colors.muted))
+            .child(text)
+    }
     pub(super) fn ninja_section(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let p = self.colors;
         let apply_rgb = parse_hex(&self.ninja_apply_color)
@@ -476,9 +482,9 @@ impl SettingsWindow {
             .rounded(px(6.))
             .border_1()
             .border_color(p.edge())
-            .bg(tint(p.ink, 0x08))
+            .bg(p.field(0x08))
             .cursor_pointer()
-            .hover(move |d| d.border_color(rgb(p.accent)))
+            .hover(move |d| d.border_color(rgb(p.pick(p.accent, p.muted))))
             .child(div().size_full().rounded(px(4.)).bg(rgb(apply_rgb)))
             .on_click(cx.listener(move |view, _, window, cx| {
                 view.ninja_pick_color(None, apply_rgb, window, cx);
@@ -492,8 +498,8 @@ impl SettingsWindow {
                 .rounded(px(6.))
                 .border_1()
                 .border_color(rgb(if apply_err.is_some() { p.error() } else { p.accent }))
-                .bg(tint(p.ink, 0x06))
-                .text_xs()
+                .bg(p.field(0x06))
+                .small(p)
                 .child(self.input.clone())
                 .into_any_element()
         } else {
@@ -509,12 +515,12 @@ impl SettingsWindow {
                 .justify_center()
                 .rounded(px(6.))
                 .border_1()
-                .border_color(p.edge())
-                .bg(tint(p.ink, 0x06))
-                .text_xs()
+                .border_color(p.field_edge())
+                .bg(p.field(0x06))
+                .small(p)
                 .font_family("Monaspace Neon")
                 .cursor_pointer()
-                .hover(move |d| d.border_color(rgb(p.accent)))
+                .hover(move |d| d.border_color(rgb(p.pick(p.accent, p.muted))))
                 .child(current.clone())
                 .on_click(cx.listener(move |view, _, window, cx| {
                     if !view.finish_edit(cx) {
@@ -539,10 +545,10 @@ impl SettingsWindow {
             .gap(px(4.))
             .px(px(12.))
             .py(px(9.))
-            .rounded(px(10.))
+            .rounded(px(p.pick(10., 14.)))
             .border_1()
-            .border_color(p.edge())
-            .bg(tint(p.ink, 0x07))
+            .border_color(p.card_edge(false, 0))
+            .bg(p.card(false, 0x07))
             .child(
                 div()
                     .flex()
@@ -550,7 +556,7 @@ impl SettingsWindow {
                     .gap(px(10.))
                     .child(
                         div()
-                            .text_xs()
+                            .small(p)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(p.muted))
                             .child("ALL SKILLS"),
@@ -569,11 +575,14 @@ impl SettingsWindow {
                             .border_1()
                             .border_color(tint(p.accent, 0x90))
                             .bg(tint(p.accent, 0x22))
-                            .text_xs()
+                            .small(p)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(p.accent))
+                            .when(p.slate, |b| {
+                                b.h(px(34.)).rounded_full().border_0().bg(rgb(slate::PRIMARY)).text_color(rgb(slate::ON_PRIMARY))
+                            })
                             .cursor_pointer()
-                            .hover(move |d| d.bg(tint(p.accent, 0x35)))
+                            .hover(move |d| d.bg(p.pick(tint(p.accent, 0x35), rgb(slate::PRIMARY_HOVER).into())))
                             .child("Apply to all skills")
                             .on_click(cx.listener(|view, _, _, cx| view.ninja_apply_all(cx))),
                     )
@@ -589,21 +598,22 @@ impl SettingsWindow {
                             .rounded(px(7.))
                             .border_1()
                             .border_color(p.edge())
-                            .bg(tint(p.ink, 0x06))
-                            .text_xs()
+                            .bg(p.pick(tint(p.ink, 0x06), gpui::transparent_black()))
+                            .small(p)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(p.ink))
+                            .when(p.slate, |b| b.h(px(34.)).rounded_full())
                             .when(!has_any, |d| d.opacity(0.42).cursor_default())
                             .when(has_any, |d| {
                                 d.cursor_pointer()
-                                    .hover(move |s| s.bg(tint(p.accent, 0x1e)))
+                                    .hover(move |s| s.bg(p.hover(false, 0x1e)))
                                     .on_click(cx.listener(|view, _, _, cx| view.ninja_reset_all(cx)))
                             })
                             .child("Reset all to default"),
                     ),
             )
             .when_some(apply_err, |d, (_, msg)| {
-                d.child(div().text_xs().text_color(rgb(p.error())).child(msg.clone()))
+                d.child(div().small(p).text_color(rgb(p.error())).child(msg.clone()))
             });
 
         let mut ui_section = div()
@@ -618,16 +628,11 @@ impl SettingsWindow {
                     .justify_between()
                     .gap(px(12.))
                     .child(
-                        div()
-                            .px(px(1.))
-                            .text_size(px(11.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(p.muted))
-                            .child("INTERFACE COLORS"),
+                        self.ninja_caption("INTERFACE COLORS"),
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .small(p)
                             .text_color(rgb(p.muted))
                             .child("Unset follows Inner Harmony; Original keeps the game's UI color."),
                     ),
@@ -644,12 +649,7 @@ impl SettingsWindow {
             .flex_shrink_0()
             .gap(px(6.))
             .child(
-                div()
-                    .px(px(1.))
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(p.muted))
-                    .child("SKILL COLORS"),
+                self.ninja_caption("SKILL COLORS"),
             );
         for pair in SKILL_KEYS.chunks(2) {
             let mut row = div().flex().w_full().items_start().gap(px(8.)).flex_shrink_0();

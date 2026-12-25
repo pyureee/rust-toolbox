@@ -2,17 +2,10 @@
 use gpui::{AssetSource, SharedString};
 use std::borrow::Cow;
 const ASSETS: &[(&str, &[u8])] = &[
-    (
-        "launcher/toolbox-running.gif",
-        include_bytes!("../assets/toolbox-running.gif"),
-    ),
+    ("slate/keys.png", include_bytes!("../assets/slate/keys.png")),
     (
         "launcher/search.svg",
         include_bytes!("../assets/search.svg"),
-    ),
-    (
-        "launcher/folder.svg",
-        include_bytes!("../assets/folder.svg"),
     ),
     (
         "launcher/chevron-down.svg",
@@ -28,52 +21,102 @@ const ASSETS: &[(&str, &[u8])] = &[
         "launcher/toolbox.png",
         include_bytes!("../assets/toolbox.png"),
     ),
-    ("launcher/log.svg", include_bytes!("../assets/log.svg")),
-    ("launcher/mods.svg", include_bytes!("../assets/mods.svg")),
-    (
-        "launcher/settings.svg",
-        include_bytes!("../assets/settings.svg"),
-    ),
-    (
-        "launcher/shield.svg",
-        include_bytes!("../assets/shield.svg"),
-    ),
-    (
-        "launcher/status.svg",
-        include_bytes!("../assets/status.svg"),
-    ),
-    (
-        "launcher/discord.svg",
-        include_bytes!("../assets/discord.svg"),
-    ),
     ("launcher/save.svg", include_bytes!("../assets/save.svg")),
     ("launcher/close.svg", include_bytes!("../assets/close.svg")),
     (
         "launcher/minimize.svg",
         include_bytes!("../assets/minimize.svg"),
     ),
-    (
-        "launcher/maximize.svg",
-        include_bytes!("../assets/maximize.svg"),
-    ),
-    (
-        "launcher/restore.svg",
-        include_bytes!("../assets/restore.svg"),
-    ),
     ("launcher/play.svg", include_bytes!("../assets/play.svg")),
-    ("launcher/more.svg", include_bytes!("../assets/more.svg")),
     ("launcher/copy.svg", include_bytes!("../assets/copy.svg")),
     ("launcher/trash.svg", include_bytes!("../assets/trash.svg")),
-    ("launcher/lock.svg", include_bytes!("../assets/lock.svg")),
     ("launcher/plus.svg", include_bytes!("../assets/plus.svg")),
-    ("launcher/stop.svg", include_bytes!("../assets/stop.svg")),
     ("launcher/check.svg", include_bytes!("../assets/check.svg")),
     ("launcher/warning.svg", include_bytes!("../assets/warning.svg")),
     ("launcher/alert.svg", include_bytes!("../assets/alert.svg")),
-    ("launcher/meter.svg", include_bytes!("../assets/meter.svg")),
-    ("launcher/tune.svg", include_bytes!("../assets/tune.svg")),
-    ("launcher/refresh.svg", include_bytes!("../assets/refresh.svg")),
-    ("launcher/download.svg", include_bytes!("../assets/download.svg")),
+];
+/// The one-colored pictures of the launcher, drawn in the color they are given.
+macro_rules! slate {
+    ($($name:literal),* $(,)?) => {
+        &[$((concat!("slate/", $name, ".svg"), include_bytes!(concat!("../assets/slate/", $name, ".svg")))),*]
+    };
+}
+const SLATE: &[(&str, &[u8])] = slate![
+    "activity",
+    "alert",
+    "arrow-down",
+    "arrow-left",
+    "ban",
+    "bell",
+    "book",
+    "boxes",
+    "camera",
+    "candles",
+    "chart",
+    "check",
+    "chevron-down",
+    "chevron-right",
+    "chevron-up",
+    "clock",
+    "close",
+    "coins",
+    "combine",
+    "copy",
+    "crosshair",
+    "download",
+    "flag",
+    "flask",
+    "folder",
+    "gauge",
+    "gear-hub",
+    "gear-rings",
+    "gear-star",
+    "gear-teeth",
+    "info",
+    "keyboard",
+    "landmark",
+    "languages",
+    "layers",
+    "lock",
+    "memory",
+    "messages",
+    "minus",
+    "moon",
+    "package-open",
+    "package",
+    "palette",
+    "paw",
+    "pin",
+    "play",
+    "plus",
+    "refresh",
+    "repeat",
+    "reset",
+    "restore",
+    "ripples",
+    "search",
+    "settings",
+    "shield",
+    "shuriken",
+    "signal",
+    "skip",
+    "skull",
+    "sliders",
+    "snowflake",
+    "square",
+    "stop",
+    "sun",
+    "swords",
+    "terminal-box",
+    "terminal",
+    "trash",
+    "trophy",
+    "undo",
+    "users",
+    "window",
+    "wine",
+    "wrench",
+    "zap",
 ];
 pub struct LauncherAssets {
     #[cfg(feature = "shinra-preview")]
@@ -89,7 +132,7 @@ impl LauncherAssets {
 }
 impl AssetSource for LauncherAssets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
-        if let Some((_, bytes)) = ASSETS.iter().find(|(name, _)| *name == path) {
+        if let Some((_, bytes)) = ASSETS.iter().chain(SLATE).find(|(name, _)| *name == path) {
             return Ok(Some(Cow::Borrowed(*bytes)));
         }
         #[cfg(feature = "shinra-preview")]
@@ -100,6 +143,7 @@ impl AssetSource for LauncherAssets {
     fn list(&self, path: &str) -> anyhow::Result<Vec<SharedString>> {
         let mut result: Vec<SharedString> = ASSETS
             .iter()
+            .chain(SLATE)
             .filter(|(name, _)| name.starts_with(path))
             .map(|(name, _)| (*name).into())
             .collect();

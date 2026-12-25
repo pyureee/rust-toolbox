@@ -298,10 +298,14 @@ impl SettingsWindow {
     }
 
     pub(super) fn guide_tabs(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let mut tabs = div().flex().flex_shrink_0().gap(px(6.));
+        let mut tabs = self.tab_row();
         for (label, dungeons) in [("Settings", false), ("Dungeons", true)] {
-            let on = self.guide.dungeons == dungeons;
-            tabs = tabs.child(self.guide_button(format!("guide.tab.{label}"), label, on, Press::Tab(dungeons), cx));
+            let key = format!("guide.tab.{label}");
+            let open = {
+                let key = key.clone();
+                move |view: &mut Self, cx: &mut Context<Self>| view.guide_press(&key, label, &Press::Tab(dungeons), cx)
+            };
+            tabs = tabs.child(self.tab_button(key, label, self.guide.dungeons == dungeons, open, cx));
         }
         tabs
     }

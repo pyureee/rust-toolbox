@@ -1,6 +1,37 @@
 use super::*;
 
 impl SettingsWindow {
+    pub(super) fn toggle_class_picker(&mut self, cx: &mut Context<Self>) {
+        if self.finish_edit(cx) {
+            self.discard_action(cx);
+            self.picker_open = !self.picker_open;
+            if self.picker_open {
+                self.classes = self.controller.lock().unwrap().macro_classes();
+            }
+            cx.notify();
+        }
+    }
+    /// Shows another class. If it can't be read, the menu stays open and says why.
+    pub(super) fn choose_class(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
+        let result = self.controller.lock().unwrap().macro_fields(name);
+        cx.notify();
+        match result {
+            Ok(fields) => {
+                self.selected_class = Some(name.to_owned());
+                self.class_fields = fields;
+                self.action_editor = None;
+                self.picker_open = false;
+                self.error = None;
+                self.saved = None;
+                true
+            }
+            Err(e) => {
+                self.error = Some(("class".into(), format!("{name} · {e:#}")));
+                false
+            }
+        }
+    }
+
     fn class_picker(&self, class_section: usize, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.colors;
         let entity = cx.entity();
@@ -44,16 +75,7 @@ impl SettingsWindow {
                 .text_color(rgb(p.ink))
                 .child(self.selected_class.clone().unwrap_or_else(|| "Select class".into())))
             .child(div().text_size(px(13.)).child(if self.picker_open { "▲" } else { "▼" }))
-            .on_click(cx.listener(|view, _, _, cx| {
-                if view.finish_edit(cx) {
-                    view.discard_action(cx);
-                    view.picker_open = !view.picker_open;
-                    if view.picker_open {
-                        view.classes = view.controller.lock().unwrap().macro_classes();
-                    }
-                    cx.notify();
-                }
-            }));
+            .on_click(cx.listener(|view, _, _, cx| view.toggle_class_picker(cx)));
         div().relative().w(px(336.)).flex_shrink_0().child(button)
             .when(self.picker_open, |d| d.child(self.class_menu(class_section, cx)))
     }
@@ -64,7 +86,6 @@ impl SettingsWindow {
         self.selected_class = Some(name.to_owned());
         self.class_fields = self.controller.lock().unwrap().macro_fields(name).unwrap();
         self.picker_open = open;
-        self.scroll.set_offset(gpui::point(px(0.), px(-292.)));
     }
 
     pub(super) fn classes_section(
@@ -193,22 +214,9 @@ impl SettingsWindow {
                     .child(name.clone())
                     .when(self.selected_class.as_ref() == Some(class), |row| row.child("✓"))
                     .on_click(cx.listener(move |view, _, _, cx| {
-                        let result = view.controller.lock().unwrap().macro_fields(&name);
-                        match result {
-                            Ok(fields) => {
-                                view.selected_class = Some(name.clone());
-                                view.class_fields = fields;
-                                view.action_editor = None;
-                                view.scroll.scroll_to_top_of_item(class_section);
-                                view.picker_open = false;
-                                view.error = None;
-                                view.saved = None;
-                            }
-                            Err(e) => {
-                                view.error = Some(("class".into(), format!("{name} · {e:#}")))
-                            }
+                        if view.choose_class(&name, cx) {
+                            view.scroll.scroll_to_top_of_item(class_section);
                         }
-                        cx.notify();
                     })),
             );
         }

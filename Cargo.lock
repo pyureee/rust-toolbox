@@ -5683,7 +5683,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-core"
-version = "0.4.0-beta.11"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -6471,14 +6471,13 @@ dependencies = [
 
 [[package]]
 name = "toolbox-native-gui"
-version = "0.4.0-beta.11"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "async-channel",
  "chrono",
  "gpui",
  "gpui_platform",
- "image",
  "raw-window-handle",
  "serde",
  "serde_json",

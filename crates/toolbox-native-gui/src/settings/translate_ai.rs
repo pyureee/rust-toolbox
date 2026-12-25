@@ -524,7 +524,7 @@ impl SettingsWindow {
         div().min_w_0().text_sm().font_weight(FontWeight::MEDIUM).child(text.into())
     }
     fn ai_bad(&self, text: impl Into<SharedString>) -> gpui::Div {
-        div().text_xs().text_color(rgb(self.colors.error())).child(text.into())
+        div().small(self.colors).text_color(rgb(self.colors.error())).child(text.into())
     }
     fn ai_menu_button(&self, title: &'static str, menu: Menu, shown: String, cx: &mut Context<Self>) -> gpui::Div {
         let open = self.ai.menu == Some(menu);
@@ -539,7 +539,7 @@ impl SettingsWindow {
             )
             .min_w(px(130.))
             .justify_between()
-            .child(div().text_size(px(10.)).child(if open { "▲" } else { "▼" })),
+            .child(self.menu_arrow(open)),
         )
     }
     fn ai_language_button(&self, title: &'static str, key: &'static str, cx: &mut Context<Self>) -> gpui::Div {
@@ -704,7 +704,7 @@ impl SettingsWindow {
                 Some(Answer::Good((text, time))) => Some(
                     div()
                         .debug_selector(|| format!("ai.works.{key}"))
-                        .text_xs()
+                        .small(p)
                         .text_color(rgb(p.accent))
                         .child(format!("Works: \"Hello\" became \"{text}\" in {:.1} seconds.", *time as f64 / 1000.)),
                 ),
@@ -795,7 +795,7 @@ impl SettingsWindow {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(div().truncate().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(name.clone()))
+                        .child(div().truncate().text_size(px(p.pick(16., 17.))).font_weight(FontWeight::SEMIBOLD).child(name.clone()))
                         .child(self.fps_small(what)),
                 )
                 .child(self.push_button(format!("ai.own.{name}"), if open { "Done" } else { "Change" }.into(), open, false, toggle, cx)),
@@ -849,7 +849,7 @@ impl SettingsWindow {
             let press = move |view: &mut Self, _: &mut Context<Self>| view.ai.forget = Some(forget.clone());
             card.child(div().flex().child(self.push_button("ai.own.remove".into(), "Remove This Service".into(), false, false, press, cx)))
         };
-        card.border_color(tint(p.accent, 0x86)).into_any_element()
+        card.border_color(p.pick(tint(p.accent, 0x86), rgb(slate::PEACH_EDGE).into())).into_any_element()
     }
     fn ai_own_models(&self, service: &Service, cx: &mut Context<Self>) -> gpui::Div {
         let name = service.name.clone();
@@ -963,7 +963,7 @@ impl SettingsWindow {
         .child(line("Key").child(self.pot_box(KEY.into(), services::masked(&new.key), "Paste your key here", 460., false, cx)))
         .child(line("Name").child(self.pot_box(NAME.into(), new.name.clone(), "Any name you like", 260., false, cx)))
         .child(self.fps_small("Your key is saved on this PC only, and is sent only to this service. Many services charge for each message."))
-        .child(div().flex().child(self.push_button("ai.add".into(), "Add".into(), ready, !ready, |view, cx| view.ai_add(cx), cx)))
+        .child(div().flex().child(self.main_button("ai.add", "Add", !ready, |view, cx| view.ai_add(cx), cx)))
         .children(self.pot_note("ai.new.", cx))
         .into_any_element()
     }
@@ -992,7 +992,7 @@ impl SettingsWindow {
         self.ai_row()
             .gap_x(px(9.))
             .child(self.ai_bold(question))
-            .child(self.push_button("ai.sure".into(), yes.into(), true, false, |view, cx| view.ai_forget(cx), cx))
+            .child(self.main_button("ai.sure", yes, false, |view, cx| view.ai_forget(cx), cx))
             .child(self.push_button("ai.keep".into(), "Keep".into(), false, false, |view, _| view.ai.forget = None, cx))
     }
     fn ai_forget(&mut self, cx: &mut Context<Self>) {
@@ -1280,7 +1280,7 @@ impl SettingsWindow {
                         .items_center()
                         .gap_4()
                         .child(self.pot_text("Find Out What Goes Wrong", tip))
-                        .child(self.push_button("ai.log".into(), if log { "On" } else { "Off" }.into(), log, !game, press, cx)),
+                        .child(self.on_button("ai.log".into(), log, !game, press, cx)),
                 )
                 .into_any_element(),
             self.play_card("In the Toolbox chat channel, type \"tai\" to open this page. Everything is set here."),
@@ -1288,7 +1288,7 @@ impl SettingsWindow {
     }
 
     pub(super) fn ai_tabs(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let mut tabs = div().flex().flex_wrap().flex_shrink_0().gap(px(6.));
+        let mut tabs = self.tab_row();
         for (tab, label) in Tab::ALL {
             let open = move |view: &mut Self, cx: &mut Context<Self>| {
                 if view.ai.watching {
@@ -1303,7 +1303,7 @@ impl SettingsWindow {
                     view.ai_ask(None, cx);
                 }
             };
-            tabs = tabs.child(self.push_button(format!("ai.tab.{tab:?}"), label.into(), self.ai.tab == tab, false, open, cx));
+            tabs = tabs.child(self.tab_button(format!("ai.tab.{tab:?}"), label, self.ai.tab == tab, open, cx));
         }
         tabs
     }

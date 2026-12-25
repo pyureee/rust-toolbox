@@ -277,16 +277,18 @@ impl SettingsWindow {
             .justify_center()
             .rounded(px(8.))
             .border_1()
-            .border_color(if selected { tint(p.accent, 0xa8) } else { p.edge() })
-            .bg(if selected { tint(p.accent, 0x30) } else { tint(p.ink, 0x06) })
+            .border_color(p.choice_edge(selected))
+            .bg(p.choice(selected))
             .text_sm()
+            .when(p.slate, |button| cards::chip(button, selected, p))
+            .when(p.slate && part < 2, |button| button.px(px(0.)))
             .child(label)
             .when(!locked, |button| {
                 button
                     .tab_index(0)
                     .cursor_pointer()
-                    .hover(move |s| s.bg(tint(p.accent, 0x24)).border_color(tint(p.accent, 0xa8)))
-                    .focus_visible(move |s| s.border_color(rgb(p.accent)))
+                    .hover(move |s| s.bg(p.hover(selected, 0x24)).border_color(p.pick(tint(p.accent, 0xa8), p.choice_edge(selected))))
+                    .focus_visible(move |s| p.focus(s))
                     .on_click(cx.listener(move |view, event, _, cx| {
                         if !cards::is_key(event) {
                             view.camera_change(dial, change, cx);

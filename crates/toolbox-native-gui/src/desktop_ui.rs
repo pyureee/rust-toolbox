@@ -3,7 +3,7 @@ use crate::{
     tray::{self, TrayAction, TrayController},
 };
 use gpui::{
-    div, prelude::*, px, rgb, rgba, uniform_list, Context, Entity, FocusHandle, Focusable,
+    div, prelude::*, px, rgb, uniform_list, Context, Entity, FocusHandle, Focusable,
     KeyDownEvent, PathPromptOptions, SharedString, Window,
 };
 use std::{
@@ -285,7 +285,7 @@ fn memory_label(mib: f64) -> String {
     #[cfg(feature = "memory-profile")]
     return crate::memory_profile::label(mib);
     #[cfg(not(feature = "memory-profile"))]
-    format!("{mib:.1} MiB")
+    if mib > 0. { format!("{mib:.1} MiB") } else { "RAM —".into() }
 }
 
 struct ModSettingsTab {
@@ -373,6 +373,8 @@ pub struct Launcher {
     show_logger: bool,
     started: Instant,
     first_frame: bool,
+    /// Takes the keyboard back when the button that had it is gone.
+    focus_lost: Option<gpui::Subscription>,
     colors: Vec<Entity<text_field::TextField>>,
     fast_connect: toolbox_native::transport::FastConnectConfig,
     fast_connect_text: Entity<text_field::TextField>,
@@ -389,7 +391,10 @@ pub struct Launcher {
     color_picker_open: bool,
     slider_bounds: Option<gpui::Bounds<gpui::Pixels>>,
     slider_dragging: bool,
+    /// The mod shown in the panel of My Mods. Without one it is the first of the list.
     expanded_mod: Option<String>,
+    /// The panel of My Mods was closed, so it stays closed until a mod is picked.
+    inspector_closed: bool,
     log_level: LogLevel,
     memory_mib: f64,
     last_memory_update: Instant,
@@ -830,6 +835,7 @@ impl Launcher {
             show_logger: false,
             started: Instant::now(),
             first_frame: false,
+            focus_lost: None,
             colors,
             fast_connect,
             fast_connect_text,
@@ -845,6 +851,7 @@ impl Launcher {
             slider_bounds: None,
             slider_dragging: false,
             expanded_mod: None,
+            inspector_closed: false,
             log_level: LogLevel::All,
             memory_mib: tray::current_process_memory().private_working_set_bytes as f64 / 1048576.,
             last_memory_update: Instant::now(),
@@ -1220,7 +1227,7 @@ impl Launcher {
                 "i" if self.tab == Tab::Mods && self.state.engine.is_none() => {
                     self.install(event.keystroke.modifiers.shift, cx);
                 }
-                "c" if self.tab == Tab::Logs && !self.show_logger && self.focus.is_focused(window) => {
+                "c" if self.tab == Tab::Logs && !self.show_logger && !self.typing(window, cx) => {
                     self.copy_logs(true, cx);
                     cx.stop_propagation();
                 }
@@ -1229,15 +1236,36 @@ impl Launcher {
         } else {
             match key {
                 "escape" => {
+                    let searching = !self.filter_text.is_empty() || self.search_visible;
+                    if self.tab == Tab::Mods && !self.show_logger && !searching && self.expanded_mod.is_some() {
+                        self.close_inspector(window, cx);
+                    }
                     self.clear_log_search(cx);
                     self.filter_text.clear();
                     self.filter
                         .update(cx, |input, cx| input.set_text(String::new(), cx));
                     cx.notify();
                 }
-                "tab" if self.tab == Tab::ModSettings
-                    && self.mod_settings_tab.as_ref().is_some_and(|tab| tab.id == "dynamic-day")
-                    && self.day_data.is_some() => {
+                "/" if !self.typing(window, cx) => {
+                    let field = match self.tab {
+                        _ if self.show_logger => return,
+                        Tab::Mods | Tab::Store => &self.filter,
+                        Tab::Logs => &self.log_search,
+                        Tab::ModSettings => {
+                            let editor = self.mod_settings_tab.as_ref().and_then(|tab| tab.editor.as_ref());
+                            if editor.is_some_and(|editor| editor.update(cx, |editor, cx| editor.focus_skill_search(window, cx))) {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                            }
+                            return;
+                        }
+                        Tab::Settings => return,
+                    };
+                    field.read(cx).focus.clone().focus(window, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+                "tab" => {
                     if event.keystroke.modifiers.shift {
                         window.focus_prev(cx);
                     } else {
@@ -1495,6 +1523,25 @@ impl Launcher {
                 | "priest-colors"
         )
     }
+    /// Whether a text box of the launcher itself has the keyboard.
+    fn typing(&self, window: &Window, cx: &gpui::App) -> bool {
+        [&self.filter, &self.log_search, &self.fast_connect_text]
+            .into_iter()
+            .chain(&self.colors)
+            .any(|field| field.read(cx).focus.is_focused(window))
+    }
+    /// Shows a mod in the panel of My Mods.
+    fn inspect(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.expanded_mod = Some(id.to_owned());
+        self.inspector_closed = false;
+        cx.notify();
+    }
+    fn close_inspector(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.expanded_mod = None;
+        self.inspector_closed = true;
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
     fn remember_mods_scroll(&mut self) {
         if self.tab == Tab::Mods && !self.show_logger {
             self.mods_scroll_offset = Some(self.mods_scroll.offset());
@@ -1693,7 +1740,7 @@ impl Launcher {
         std::fs::write(
             output.with_extension("json"),
             serde_json::to_vec_pretty(
-                &serde_json::json!({"engine_started":false,"window_visible":false,"tray_started":self.tray.is_some(),"first_frame":self.first_frame,"modules":total,"camera_filter_matches":camera,"settings_buttons":self.state.details.iter().filter(|(id, detail)| Self::mod_settings_enabled(id) && detail.settings).count(),"tabs":["Log","My Mods","Settings"],"ram_visible":true,"settings":["Appearance","Fast Connect","Log","Window","About"],"logs":self.state.logs.len()}),
+                &serde_json::json!({"engine_started":false,"window_visible":false,"tray_started":self.tray.is_some(),"first_frame":self.first_frame,"modules":total,"camera_filter_matches":camera,"settings_buttons":self.state.details.iter().filter(|(id, detail)| Self::mod_settings_enabled(id) && detail.settings).count(),"tabs":NAV.map(|(_, _, label, _)| label),"ram_visible":true,"settings":["Appearance","Fast Connect","Log","Window","About"],"logs":self.state.logs.len()}),
             )?,
         )?;
         Ok(())
@@ -1759,20 +1806,46 @@ impl Launcher {
             _ => Tab::Logs,
         };
         #[cfg(feature = "ui-verify")]
+        if let Some(what) = page.strip_prefix("log:") {
+            self.preview_log(what, cx);
+            return;
+        }
+        #[cfg(feature = "ui-verify")]
+        if let Some(what) = page.strip_prefix("packet-logger") {
+            self.logger.update(cx, |panel, cx| panel.preview(what, cx));
+            self.show_logger = true;
+            return;
+        }
+        #[cfg(feature = "ui-verify")]
         if page == "mods:update" {
             let update = toolbox_native::mod_store::ModUpdate { version: "1.0.1".into(), download: 150_000 };
             self.state.mod_updates = Arc::new([("afker".to_owned(), update)].into());
             self.state.incomplete = Default::default();
+            // The first frame would look at the real mods again.
+            self.first_frame = true;
+        }
+        // The panel of one mod, like "mods:macro-maker".
+        #[cfg(feature = "ui-verify")]
+        if let Some(id) = page.strip_prefix("mods:") {
+            self.expanded_mod = self.state.modules.iter().map(|module| &module.id).find(|own| *own == id).cloned();
         }
         #[cfg(feature = "ui-verify")]
         if page == "mods:busy" {
             self.store.preview(&["afker", "auto-loot", "auto-pet"], true);
         }
         #[cfg(feature = "ui-verify")]
-        if page == "store:busy" {
-            self.store.preview(&["achievement-tracker"], false);
+        if matches!(page, "store:mixed" | "store:busy" | "store:installed" | "store:available" | "store:complete") {
+            if page == "store:busy" {
+                self.store.preview(&["achievement-tracker"], false);
+            }
+            self.store_filter = match page {
+                "store:installed" => StoreFilter::Installed,
+                "store:available" => StoreFilter::NotInstalled,
+                _ => StoreFilter::All,
+            };
             let offers = self.state.offers.iter().cloned().map(|mut offer| {
-                offer.installed = ["anywhere", "auto-boss-cards"].contains(&offer.id.as_str());
+                offer.installed = page == "store:complete"
+                    || ["anywhere", "auto-boss-cards"].contains(&offer.id.as_str());
                 offer.download = if offer.installed { 0 } else { offer.download.max(150_000) };
                 offer
             });
@@ -1781,10 +1854,15 @@ impl Launcher {
             self.first_frame = true;
         }
         #[cfg(feature = "ui-verify")]
-        if matches!(page, "macro-class" | "macro-menu") {
+        if matches!(page, "macro-class" | "macro-menu" | "macro-action") {
             self.mod_settings("macro-maker", cx);
             if let Some(editor) = self.mod_settings_tab.as_ref().and_then(|tab| tab.editor.clone()) {
-                editor.update(cx, |v, _| v.preview_class(page == "macro-menu"));
+                editor.update(cx, |v, cx| {
+                    v.preview_class(page == "macro-menu");
+                    if page == "macro-action" {
+                        v.preview_action(cx);
+                    }
+                });
             }
             return;
         }
@@ -1964,3 +2042,5 @@ mod mod_index_tests {
 include!("launcher_layout.rs");
 #[cfg(feature = "ui-verify")]
 include!("launcher_verify.rs");
+#[cfg(feature = "ui-verify")]
+include!("launcher_buttons.rs");

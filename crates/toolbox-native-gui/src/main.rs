@@ -55,6 +55,7 @@ mod meter_window;
 #[cfg(feature = "shinra-preview")]
 mod overlay_geometry;
 mod settings;
+mod slate;
 mod text_field;
 mod tray;
 use desktop_ui::Launcher;
@@ -331,11 +332,7 @@ fn main() {
         let bounds = Bounds::centered(None, size(px(1295.), px(708.)), cx);
         let hidden = render.is_some();
         #[cfg(feature = "ui-verify")]
-        let exercise = render_page == "exercise";
-        #[cfg(feature = "ui-verify")]
         let review_gear = render_page == "gear-running";
-        #[cfg(feature = "ui-verify")]
-        let review_fast_connect_help = render_page == "fast-connect-help";
         #[cfg(feature = "ui-verify")]
         let review_live_update = render_page == "update-live";
         let handle = cx
@@ -360,8 +357,7 @@ fn main() {
                         }
                         let mut view = Launcher::new(controller, hidden, cx);
                         if hidden {
-                            let page = if render_page == "fast-connect-help" { "settings" } else { &render_page };
-                            view.verification_page(page, cx);
+                            view.verification_page(&render_page, cx);
                         }
                         if !hidden {
                             gpui::Focusable::focus_handle(&view, cx).focus(window, cx);
@@ -412,31 +408,6 @@ fn main() {
                         .timer(std::time::Duration::from_millis(250))
                         .await;
                 }
-                if review_fast_connect_help {
-                    let _ = cx.update_window(handle.into(), |_, window, cx| {
-                        let _ = window.draw(cx);
-                        window.dispatch_event(
-                            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
-                                position: gpui::point(px(182.), px(499.)),
-                                ..Default::default()
-                            }),
-                            cx,
-                        );
-                        let _ = window.draw(cx);
-                    });
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_millis(900))
-                        .await;
-                }
-                if exercise {
-                    if let Err(error) = desktop_ui::exercise_launcher(handle, &output, cx).await {
-                        std::fs::write(
-                            output.with_extension("checks-error.txt"),
-                            format!("{error:#}"),
-                        )
-                        .ok();
-                    }
-                }
                 let result = cx.update_window(handle.into(), |_, window, cx| {
                     let _ = window.draw(cx);
                     window.render_to_image()?.save(&output)?;
@@ -446,20 +417,6 @@ fn main() {
                     app_icon::verify(window, &output)?;
                     view.write_verification(&output)
                 });
-                if review_fast_connect_help {
-                    let _ = cx.update_window(handle.into(), |_, window, cx| {
-                        window.dispatch_event(
-                            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
-                                position: gpui::point(px(240.), px(520.)),
-                                ..Default::default()
-                            }),
-                            cx,
-                        );
-                        let _ = window.draw(cx);
-                        window.render_to_image()?.save(output.with_extension("away.png"))?;
-                        Ok::<_, anyhow::Error>(())
-                    });
-                }
                 if review_gear {
                     cx.background_executor()
                         .timer(std::time::Duration::from_millis(240))
