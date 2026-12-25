@@ -31,6 +31,7 @@ pub struct ViewState {
     pub transparency: u8,
     pub theme_color: String,
     pub clean_start: bool,
+    pub minimize_on_close: bool,
     pub auto_updates_off: bool,
     pub last_change: Option<String>,
     #[serde(serialize_with = "serialize_arc")]
@@ -111,6 +112,25 @@ impl ModFilter {
         }
     }
 }
+/// Which mods Get Mods lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StoreFilter {
+    Installed,
+    NotInstalled,
+    #[default]
+    #[serde(other)]
+    All,
+}
+impl StoreFilter {
+    pub fn shows(self, installed: bool) -> bool {
+        match self {
+            Self::All => true,
+            Self::Installed => installed,
+            Self::NotInstalled => !installed,
+        }
+    }
+}
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(default)]
 struct Preferences {
@@ -119,10 +139,14 @@ struct Preferences {
     theme_color: String,
     #[serde(rename = "cleanStart", alias = "cleanstart")]
     clean_start: bool,
+    #[serde(rename = "minimizeOnClose")]
+    minimize_on_close: bool,
     #[serde(rename = "turnOffAutoUpdates")]
     auto_updates_off: bool,
     #[serde(rename = "modFilter")]
     mod_filter: ModFilter,
+    #[serde(rename = "storeFilter")]
+    store_filter: StoreFilter,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -130,8 +154,10 @@ impl Default for Preferences {
             theme_color: "#000000".into(),
             transparency: 37,
             clean_start: true,
+            minimize_on_close: false,
             auto_updates_off: false,
             mod_filter: ModFilter::All,
+            store_filter: StoreFilter::All,
         }
     }
 }
@@ -421,6 +447,7 @@ impl Controller {
             transparency: self.preferences.transparency.min(100),
             theme_color: self.preferences.theme_color.clone(),
             clean_start: self.preferences.clean_start,
+            minimize_on_close: self.preferences.minimize_on_close,
             auto_updates_off: self.preferences.auto_updates_off,
             last_change: self.last_change.clone(),
             loggers,
@@ -904,6 +931,19 @@ impl Controller {
         self.preferences = preferences;
         Ok(())
     }
+    pub fn store_filter(&self) -> StoreFilter {
+        self.preferences.store_filter
+    }
+    pub fn set_store_filter(&mut self, filter: StoreFilter) -> Result<()> {
+        if self.preferences.store_filter == filter {
+            return Ok(());
+        }
+        let mut preferences = self.preferences.clone();
+        preferences.store_filter = filter;
+        crate::desktop::write_json(&self.root.join("desktop-ui.json"), &preferences)?;
+        self.preferences = preferences;
+        Ok(())
+    }
     pub fn set_clean_start(&mut self, enabled: bool) -> Result<()> {
         let mut preferences = self.preferences.clone();
         preferences.clean_start = enabled;
@@ -911,6 +951,26 @@ impl Controller {
         self.preferences = preferences;
         self.touch();
         Ok(())
+    }
+    pub fn set_minimize_on_close(&mut self, enabled: bool) -> Result<()> {
+        if self.preferences.minimize_on_close == enabled {
+            return Ok(());
+        }
+        let mut preferences = self.preferences.clone();
+        preferences.minimize_on_close = enabled;
+        crate::desktop::write_json(&self.root.join("desktop-ui.json"), &preferences)?;
+        self.preferences = preferences;
+        self.touch();
+        Ok(())
+    }
+    /// The Macro Maker class name of the currently logged-in character, if any.
+    pub fn logged_in_class(&self) -> Option<&'static str> {
+        let job = self.engine.as_ref()?.shared.logged_in_job()?;
+        macro_settings::class_for_job(job)
+    }
+    #[doc(hidden)]
+    pub fn engine_shared(&self) -> Option<Arc<crate::ports::Shared>> {
+        self.engine.as_ref().map(|engine| engine.shared.clone())
     }
     fn stopped(&self) -> Result<()> {
         anyhow::ensure!(
@@ -1716,16 +1776,29 @@ mod tests {
         assert!(state.auto_updates_off);
         ui.set_auto_updates_off(false).unwrap();
         assert_eq!(ui.mod_filter(), ModFilter::All);
+        assert_eq!(ui.store_filter(), StoreFilter::All);
+        assert!(!ui.snapshot().minimize_on_close);
         ui.set_mod_filter(ModFilter::Enabled).unwrap();
+        ui.set_store_filter(StoreFilter::NotInstalled).unwrap();
+        ui.set_minimize_on_close(true).unwrap();
         drop(ui);
         let ui = Controller::open(&root).unwrap();
         assert!(!ui.snapshot().auto_updates_off);
+        assert!(ui.snapshot().minimize_on_close);
         assert_eq!(ui.mod_filter(), ModFilter::Enabled);
+        assert_eq!(ui.store_filter(), StoreFilter::NotInstalled);
         drop(ui);
         // A filter this version doesn't know leaves the other preferences alone.
-        std::fs::write(root.join("desktop-ui.json"), r#"{"transparency":17,"modFilter":"favorites"}"#).unwrap();
+        std::fs::write(
+            root.join("desktop-ui.json"),
+            r#"{"transparency":17,"modFilter":"favorites","storeFilter":"popular"}"#,
+        )
+        .unwrap();
         let ui = Controller::open(&root).unwrap();
-        assert_eq!((ui.mod_filter(), ui.snapshot().transparency), (ModFilter::All, 17));
+        assert_eq!(
+            (ui.mod_filter(), ui.store_filter(), ui.snapshot().transparency),
+            (ModFilter::All, StoreFilter::All, 17)
+        );
         drop(ui);
         assert!(
             !root.join("logs").exists(),

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "data": {
+    "enabled": true,
+    "nova": true,
+    "fireblast": true,
+    "arcane": true,
+    "hailstorm": true,
+    "fusion": true,
+    "distance": 1000
+  }
+}

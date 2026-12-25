@@ -69,8 +69,10 @@ pub fn compact_heap() {
 /// What the app needs from downloaded mods: their settings, and what their pages and windows show.
 /// The mods themselves are not part of it.
 mod mods {
+    pub use toolbox_mod_aacoin as aacoin;
     pub use toolbox_mod_achievement_tracker as achievements;
     pub use toolbox_mod_auto_boss_cards as auto_boss_cards;
+    pub use toolbox_mod_auto_ice_lances as auto_ice_lances;
     pub use toolbox_mod_auto_pot as auto_pot;
     pub use toolbox_mod_battle_notify as battle;
     pub use toolbox_mod_broker_watcher as broker_watcher;
@@ -87,6 +89,8 @@ mod mods {
     pub use toolbox_mod_preset_switch as preset_switch;
     pub use toolbox_mod_priest_colors as priest_colors;
     pub use toolbox_mod_resistance_tracker as resistance_tracker;
+    pub use toolbox_mod_sorc_arcane_pulse_charge as sorc_arcane_pulse_charge;
+    pub use toolbox_mod_sorc_fusion_counter as sorc_fusion_counter;
     pub use toolbox_mod_tcc as tcc;
     pub use toolbox_mod_tera_guide as guide;
     pub use toolbox_mod_translate_chat as translate;

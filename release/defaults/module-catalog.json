@@ -1,4 +1,10 @@
 {
+    "aacoin":  {
+                   "name":  "aacoin",
+                   "author":  "dahlia",
+                   "version":  "1.1.0",
+                   "settings":  true
+               },
     "afker":  {
                   "name":  "AFKer",
                   "author":  "Owyn",
@@ -35,6 +41,12 @@
                           "version":  "",
                           "settings":  true
                       },
+    "auto-ice-lances":  {
+                            "name":  "Salchy Auto Ice Lances",
+                            "author":  "Salchy",
+                            "version":  "1.0.0",
+                            "settings":  true
+                        },
     "auto-loot":  {
                       "name":  "Auto Loot",
                       "author":  "",
@@ -257,6 +269,18 @@
                          "version":  "",
                          "settings":  true
                      },
+    "sorc-arcane-pulse-charge":  {
+                                     "name":  "Sorc Arcane Pulse Charge",
+                                     "author":  "dahlia",
+                                     "version":  "1.0.0",
+                                     "settings":  true
+                                 },
+    "sorc-fusion-counter":  {
+                                "name":  "Sorc Fusion Counter",
+                                "author":  "Hail . Snug",
+                                "version":  "1.0.0",
+                                "settings":  true
+                            },
     "achievement-tracker":  {
                                 "name":  "Achievement Tracker",
                                 "author":  "Memenymous",

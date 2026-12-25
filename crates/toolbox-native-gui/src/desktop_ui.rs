@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 use toolbox_native::{
-    frontend::{Controller, ModFilter, ViewState},
+    frontend::{Controller, ModFilter, StoreFilter, ViewState},
     profile::Module,
     transfer::{follow, Transfer},
 };
@@ -341,9 +341,12 @@ pub struct Launcher {
     filter: Entity<text_field::TextField>,
     filter_text: String,
     mod_filter: ModFilter,
+    store_filter: StoreFilter,
     mod_index: std::cell::OnceCell<ModIndex>,
     mod_filter_cache: Option<(String, ModFilter, Vec<usize>)>,
     mod_rows: crate::lazy_row::Rows,
+    mods_scroll: gpui::ScrollHandle,
+    mods_scroll_offset: Option<gpui::Point<gpui::Pixels>>,
     /// Adding mods from the Get Mods page.
     store: store::Store,
     log_rows_cache: Option<(
@@ -789,7 +792,10 @@ impl Launcher {
                 mods_news.next(Duration::from_secs(1), &executor).await;
             }
         }).detach();
-        let mod_filter = controller.lock().unwrap().mod_filter();
+        let (mod_filter, store_filter) = {
+            let controller = controller.lock().unwrap();
+            (controller.mod_filter(), controller.store_filter())
+        };
         let mut view = Self {
             saved_features,
             live_modules: None,
@@ -798,9 +804,12 @@ impl Launcher {
             filter,
             filter_text: String::new(),
             mod_filter,
+            store_filter,
             mod_index: std::cell::OnceCell::new(),
             mod_filter_cache: None,
             mod_rows: Default::default(),
+            mods_scroll: gpui::ScrollHandle::new(),
+            mods_scroll_offset: None,
             store: Default::default(),
             log_rows_cache: None,
             tab: Tab::Logs,
@@ -914,6 +923,24 @@ impl Launcher {
         if refresh_search {
             self.search_logs(false);
         }
+    }
+
+    pub fn request_close(&mut self, cx: &mut Context<Self>) {
+        if self.state.minimize_on_close && !self.relaunch && !self.closing {
+            if !self.finish_mod_settings_edit(cx) {
+                return;
+            }
+            if self.tray.is_some() {
+                self.hide(true, cx);
+            } else {
+                self.hidden = true;
+                self.hidden_flag
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+                cx.notify();
+            }
+            return;
+        }
+        self.close(cx);
     }
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
@@ -1438,6 +1465,7 @@ impl Launcher {
                 | "macro-maker"
                 | "dynamic-day"
                 | "auto-boss-cards"
+                | "auto-ice-lances"
                 | "camera-control"
                 | "auto-pot"
                 | "auto-pet"
@@ -1458,12 +1486,30 @@ impl Launcher {
                 | "priest-colors"
         )
     }
+    fn remember_mods_scroll(&mut self) {
+        if self.tab == Tab::Mods && !self.show_logger {
+            self.mods_scroll_offset = Some(self.mods_scroll.offset());
+        }
+    }
+    fn open_mods_tab(&mut self, cx: &mut Context<Self>) {
+        let returning = self.tab != Tab::Mods || self.show_logger;
+        self.tab = Tab::Mods;
+        self.show_logger = false;
+        if returning {
+            if let Some(offset) = self.mods_scroll_offset {
+                self.mods_scroll.set_offset(offset);
+            }
+        }
+        self.mods_bell.ring();
+        cx.notify();
+    }
     fn mod_settings(&mut self, id: &str, cx: &mut Context<Self>) {
         if !Self::mod_settings_enabled(id) {
             return;
         }
         self.mod_settings_error = None;
         if self.mod_settings_tab.as_ref().is_some_and(|page| page.id == id) {
+            self.remember_mods_scroll();
             self.tab = Tab::ModSettings;
             self.show_logger = false;
             cx.notify();
@@ -1526,6 +1572,7 @@ impl Launcher {
                 }
             }
         };
+        self.remember_mods_scroll();
         self.mod_settings_tab = Some(ModSettingsTab { id: id.into(), title: name, editor });
         self.tab = Tab::ModSettings;
         self.show_logger = false;
@@ -1555,10 +1602,10 @@ impl Launcher {
         }
         self.mod_settings_tab.take();
         if self.tab == Tab::ModSettings {
-            self.tab = Tab::Mods;
-            self.mods_bell.ring();
+            self.open_mods_tab(cx);
+        } else {
+            cx.notify();
         }
-        cx.notify();
     }
     fn mod_loaded(&self, module: &Module) -> bool {
         if self.state.engine.is_some() && !matches!(module.id.as_str(),
@@ -1637,7 +1684,7 @@ impl Launcher {
         std::fs::write(
             output.with_extension("json"),
             serde_json::to_vec_pretty(
-                &serde_json::json!({"engine_started":false,"window_visible":false,"tray_started":self.tray.is_some(),"first_frame":self.first_frame,"modules":total,"camera_filter_matches":camera,"settings_buttons":self.state.details.iter().filter(|(id, detail)| Self::mod_settings_enabled(id) && detail.settings).count(),"tabs":["Log","My Mods","Settings"],"ram_visible":true,"settings":["Appearance","Fast Connect","Log","About"],"logs":self.state.logs.len()}),
+                &serde_json::json!({"engine_started":false,"window_visible":false,"tray_started":self.tray.is_some(),"first_frame":self.first_frame,"modules":total,"camera_filter_matches":camera,"settings_buttons":self.state.details.iter().filter(|(id, detail)| Self::mod_settings_enabled(id) && detail.settings).count(),"tabs":["Log","My Mods","Settings"],"ram_visible":true,"settings":["Appearance","Fast Connect","Log","Window","About"],"logs":self.state.logs.len()}),
             )?,
         )?;
         Ok(())
@@ -1834,7 +1881,7 @@ mod mod_index_tests {
         let state = ViewState {
             details: Arc::new(details), modules: modules.into(), logs: Arc::default(),
             loggers: Arc::default(), engine: None,
-            total_logs: 0, transparency: 0, theme_color: String::new(), clean_start: false, auto_updates_off: false,
+            total_logs: 0, transparency: 0, theme_color: String::new(), clean_start: false, minimize_on_close: false, auto_updates_off: false,
             last_change: None, startup_blocker: None, profile: Default::default(),
             offers: Arc::from([]), incomplete: Default::default(), mod_updates: Default::default(),
         };
@@ -1857,6 +1904,7 @@ mod mod_index_tests {
             "macro-maker",
             "dynamic-day",
             "auto-boss-cards",
+            "auto-ice-lances",
             "camera-control",
             "auto-pot",
             "auto-pet",
@@ -1889,6 +1937,16 @@ mod mod_index_tests {
         assert!(!ModFilter::Enabled.shows(false));
         assert!(!ModFilter::Disabled.shows(true));
         assert!(ModFilter::Disabled.shows(false));
+    }
+
+    #[test]
+    fn store_filter_matches_installed_and_not_installed_states() {
+        assert!(StoreFilter::All.shows(true));
+        assert!(StoreFilter::All.shows(false));
+        assert!(StoreFilter::Installed.shows(true));
+        assert!(!StoreFilter::Installed.shows(false));
+        assert!(!StoreFilter::NotInstalled.shows(true));
+        assert!(StoreFilter::NotInstalled.shows(false));
     }
 }
 

@@ -9,10 +9,14 @@ use crate::{
 use anyhow::Result;
 use std::{
     path::Path,
-    sync::Arc,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
-use toolbox_core::ProxyConnection;
+use toolbox_core::{FieldValue, HookFilter, HookOptions, ParsedHookOutcome, ProxyConnection};
+static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
 /// Tells the part of Toolbox inside the game how the camera may shake.
 pub type ShakeCamera = Arc<dyn Fn(serde_json::Value) -> Result<()> + Send + Sync>;
 #[derive(Clone)]
@@ -39,6 +43,7 @@ impl Drop for CompactOnDrop {
     }
 }
 pub struct ModSession {
+    session_id: u64,
     pub shared: Arc<crate::ports::Shared>,
     wake: crate::transport::WakeSlot,
     bank: Arc<crate::settings::Bank>,
@@ -221,6 +226,52 @@ impl ModSession {
             .as_ref()
             .and_then(|client| client.shared.clone())
             .unwrap_or_default();
+        let session_id = NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed);
+        {
+            let options = HookOptions {
+                order: -9998.0,
+                filter: HookFilter {
+                    fake: Some(false),
+                    modified: None,
+                    silenced: None,
+                    incoming: Some(true),
+                },
+                once: false,
+            };
+            let dispatch = base.dispatch_mut();
+            let login_version = if dispatch.major_patch_version >= 114 { 15 } else { 14 };
+            let mut class_hooks = vec![("S_LOGIN", login_version)];
+            if dispatch.major_patch_version >= 99 {
+                class_hooks.push(("TTB_S_CHANGE_HERO", 1));
+            }
+            for (name, version) in class_hooks {
+                if dispatch.opcode_for_name(name).is_some()
+                    && dispatch.get_compiled_definition(name, Some(version)).is_ok()
+                {
+                    let shared = shared.clone();
+                    runtime.hook_parsed(&game, dispatch, name, version, options, move |_, packet, _, _| {
+                        if let Some(job) = packet
+                            .get("templateId")
+                            .and_then(FieldValue::as_u64)
+                            .and_then(|tpl| tpl.checked_sub(10101))
+                            .map(|offset| (offset % 100) as u32)
+                        {
+                            shared.set_logged_in_job(session_id, job);
+                        }
+                        ParsedHookOutcome::Pass
+                    })?;
+                }
+            }
+            for name in ["S_RETURN_TO_LOBBY", "S_EXIT"] {
+                if dispatch.opcode_for_name(name).is_some() {
+                    let shared = shared.clone();
+                    runtime.hook_event(&game, dispatch, name, options, move |_, _| {
+                        shared.clear_logged_in_job(session_id);
+                        None
+                    })?;
+                }
+            }
+        }
         let available = profile
             .modules
             .iter()
@@ -313,6 +364,7 @@ impl ModSession {
         }
         bank.track_session(&manager);
         Ok(Self {
+            session_id,
             shared,
             wake,
             bank,
@@ -406,6 +458,7 @@ impl ConnectionHandler for ModSession {
 }
 impl Drop for ModSession {
     fn drop(&mut self) {
+        self.shared.clear_logged_in_job(self.session_id);
         let _ = self.manager.shutdown(self.base.dispatch_mut());
         let _ = self.chat.shutdown();
     }

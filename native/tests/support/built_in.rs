@@ -40,6 +40,7 @@ pub fn use_mods() {
         (windows::symbol(toolbox_mod_tcc::ID), &toolbox_mod_tcc::OWN_WINDOWS),
     ]);
     use_built_in(&[
+        &toolbox_mod_aacoin::PLUGIN,
         &toolbox_mod_achievement_tracker::PLUGIN,
         &toolbox_mod_afker::PLUGIN,
         &toolbox_mod_anti_bodyblock::PLUGIN,
@@ -47,6 +48,7 @@ pub fn use_mods() {
         &toolbox_mod_auto_banker::PLUGIN,
         &toolbox_mod_auto_boss_cards::PLUGIN,
         &toolbox_mod_auto_cutscene::PLUGIN,
+        &toolbox_mod_auto_ice_lances::PLUGIN,
         &toolbox_mod_auto_loot::PLUGIN,
         &toolbox_mod_auto_negotiate::PLUGIN,
         &toolbox_mod_auto_pet::PLUGIN,
@@ -81,6 +83,8 @@ pub fn use_mods() {
         &toolbox_mod_priest_colors::PLUGIN,
         &toolbox_mod_resistance_tracker::PLUGIN,
         &toolbox_mod_salt_remover::PLUGIN,
+        &toolbox_mod_sorc_arcane_pulse_charge::PLUGIN,
+        &toolbox_mod_sorc_fusion_counter::PLUGIN,
         &toolbox_mod_tcc::PLUGIN,
         &toolbox_mod_tera_guide::PLUGIN,
         &toolbox_mod_tera_swear_words::PLUGIN,

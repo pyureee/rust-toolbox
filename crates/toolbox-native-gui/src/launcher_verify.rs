@@ -770,6 +770,68 @@ mod news_tests {
     }
 
     #[test]
+    fn get_mods_opens_with_the_filter_that_was_last_picked() {
+        toolbox_native::plugins::use_built_in(&[&toolbox_mod_afker::PLUGIN]);
+        let root = std::env::temp_dir().join(format!("toolbox-store-filter-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let packaged = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../release");
+        toolbox_native::profile::init_demo(&root).unwrap();
+        for name in ["camera-control.json", "module-catalog.json", "desktop-ui.json"] {
+            std::fs::copy(packaged.join("defaults").join(name), root.join(name)).unwrap();
+        }
+        // Keep one non-core mod installed so Installed, Not Installed, and All are each non-empty.
+        let mut profile = toolbox_native::profile::Profile::load(&packaged.join("defaults")).unwrap();
+        profile.modules.retain(|module| module.id == "afker");
+        toolbox_native::desktop::write_json(&root.join("profile.json"), &profile).unwrap();
+        // Starts the app, opens Get Mods, checks visible offers match the restored filter, and clicks another.
+        let pick = |button: &'static str| {
+            let controller = Controller::open(&root).unwrap();
+            let app = gpui::TestAppContext::single();
+            let window = app
+                .update(|cx| {
+                    let bounds = gpui::Bounds { origin: gpui::point(px(0.), px(0.)), size: gpui::size(px(1295.), px(708.)) };
+                    let options = gpui::WindowOptions {
+                        window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
+                        ..Default::default()
+                    };
+                    cx.open_window(options, |_, cx| cx.new(|cx| Launcher::new(controller, true, cx)))
+                })
+                .unwrap();
+            let mut view = gpui::VisualTestContext::from_window(window.into(), &app);
+            let (started, count) = window
+                .update(&mut view.cx, |view, _, cx| {
+                    view.tab = Tab::Store;
+                    cx.notify();
+                    let shown = view.offers_shown();
+                    assert!(!shown.is_empty());
+                    assert!(shown.iter().all(|&at| view.store_filter.shows(view.state.offers[at].installed)));
+                    (view.store_filter, shown.len())
+                })
+                .unwrap();
+            view.run_until_parked();
+            view.update(|window, cx| {
+                let _ = window.draw(cx);
+            });
+            let bounds = view.debug_bounds(button).unwrap_or_else(|| panic!("{button} is not on the page"));
+            view.simulate_click(bounds.center(), gpui::Modifiers::default());
+            window.update(&mut view.cx, |_, window, _| window.remove_window()).unwrap();
+            view.run_until_parked();
+            view.executor().advance_clock(Duration::from_secs(2));
+            view.run_until_parked();
+            (started, count)
+        };
+        let (first, all_count) = pick("store-filter-installed");
+        let (second, installed_count) = pick("store-filter-not-installed");
+        let (third, not_installed_count) = pick("store-filter-all");
+        let (fourth, restored_all_count) = pick("store-filter-all");
+        assert_eq!((first, second, third, fourth), (StoreFilter::All, StoreFilter::Installed, StoreFilter::NotInstalled, StoreFilter::All));
+        assert_eq!(installed_count, 1);
+        assert_eq!(installed_count + not_installed_count, all_count);
+        assert_eq!(restored_all_count, all_count);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn a_new_install_picks_its_mods_with_a_click() {
         toolbox_native::plugins::use_built_in(&[
             &toolbox_mod_afker::PLUGIN, &toolbox_mod_macro_maker::PLUGIN, &toolbox_mod_packet_logger::PLUGIN, &toolbox_mod_yarm::PLUGIN,
@@ -937,6 +999,102 @@ mod news_tests {
         assert_eq!(first.0, Some(first.1));
         drop(view);
         drop(app);
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn titlebar_has_maximize_minimize_on_close_persists_and_my_mods_keeps_scroll() -> anyhow::Result<()> {
+        let root = std::env::temp_dir().join(format!("toolbox-window-ux-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let packaged = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../release");
+        std::fs::create_dir(&root)?;
+        for name in ["profile.json", "camera-control.json", "module-catalog.json", "desktop-ui.json"] {
+            std::fs::copy(packaged.join("defaults").join(name), root.join(name))?;
+        }
+        std::fs::create_dir(root.join("modules"))?;
+        let ngsp_dir = root.join("modules/ngsp_100");
+        std::fs::create_dir_all(&ngsp_dir)?;
+        std::fs::write(ngsp_dir.join("config.json"), r#"{"enabled":true}"#)?;
+
+        let open = || {
+            let controller = Controller::open(&root).unwrap();
+            let app = gpui::TestAppContext::single();
+            let window = app
+                .update(|cx| {
+                    let bounds = gpui::Bounds { origin: gpui::point(px(0.), px(0.)), size: gpui::size(px(1295.), px(708.)) };
+                    let options = gpui::WindowOptions {
+                        window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
+                        ..Default::default()
+                    };
+                    cx.open_window(options, |_, cx| cx.new(|cx| Launcher::new(controller, true, cx)))
+                })
+                .unwrap();
+            let view = gpui::VisualTestContext::from_window(window.into(), &app);
+            (app, window, view)
+        };
+
+        let (app, window, mut view) = open();
+        view.run_until_parked();
+        view.update(|window, cx| { let _ = window.draw(cx); });
+
+        // 1. Maximize button sits directly between minimize and close.
+        let min = view.debug_bounds("minimize-launcher").expect("minimize-launcher missing");
+        let max = view.debug_bounds("maximize-launcher").expect("maximize-launcher missing");
+        let close = view.debug_bounds("close-launcher").expect("close-launcher missing");
+        assert!(min.right() <= max.left() && max.right() <= close.left(), "min={min:?} max={max:?} close={close:?}");
+
+        // 2. My Mods keeps its scrolled position after opening and closing a mod's settings tab.
+        window.update(&mut view.cx, |view, _, cx| { view.tab = Tab::Mods; cx.notify(); }).unwrap();
+        view.run_until_parked();
+        view.update(|window, cx| { let _ = window.draw(cx); });
+        let scrolled = window.update(&mut view.cx, |view, _, cx| {
+            view.mods_scroll.set_offset(gpui::point(px(0.), px(-280.)));
+            cx.notify();
+            view.mods_scroll.offset()
+        }).unwrap();
+        view.run_until_parked();
+        view.update(|window, cx| { let _ = window.draw(cx); });
+        assert!(scrolled.y < px(-100.), "Expected non-zero scroll offset, got {scrolled:?}");
+        window.update(&mut view.cx, |view, _, cx| view.mod_settings("ngsp_100", cx)).unwrap();
+        view.run_until_parked();
+        view.update(|window, cx| { let _ = window.draw(cx); });
+        assert!(window.update(&mut view.cx, |view, _, _| view.tab == Tab::ModSettings).unwrap());
+        window.update(&mut view.cx, |view, _, cx| view.close_mod_settings(cx)).unwrap();
+        view.run_until_parked();
+        view.update(|window, cx| { let _ = window.draw(cx); });
+        let restored = window.update(&mut view.cx, |view, _, _| (view.tab == Tab::Mods, view.mods_scroll.offset())).unwrap();
+        assert!(restored.0);
+        assert_eq!(restored.1, scrolled);
+
+        // 3. Settings page "Minimize to tray on close" persists and prevents request_close from quitting.
+        window.update(&mut view.cx, |view, _, cx| { view.tab = Tab::Settings; cx.notify(); }).unwrap();
+        view.run_until_parked();
+        view.update(|window, cx| { let _ = window.draw(cx); });
+        let toggle = view.debug_bounds("minimize-on-close").expect("minimize-on-close toggle missing");
+        view.simulate_click(toggle.center(), gpui::Modifiers::default());
+        view.run_until_parked();
+        assert!(window.update(&mut view.cx, |view, _, _| view.state.minimize_on_close).unwrap());
+        window.update(&mut view.cx, |view, _, cx| {
+            view.request_close(cx);
+            assert!(view.hidden && !view.closing, "Minimize to tray on close must hide, not exit");
+        }).unwrap();
+        window.update(&mut view.cx, |_, window, _| window.remove_window()).unwrap();
+        view.run_until_parked();
+        view.executor().advance_clock(Duration::from_secs(2));
+        view.run_until_parked();
+        drop(view);
+        drop(app);
+
+        // Reopen and verify the toggle survived exit.
+        let (app2, window2, mut view2) = open();
+        assert!(window2.update(&mut view2.cx, |view, _, _| view.state.minimize_on_close).unwrap());
+        window2.update(&mut view2.cx, |_, window, _| window.remove_window()).unwrap();
+        view2.run_until_parked();
+        view2.executor().advance_clock(Duration::from_secs(2));
+        view2.run_until_parked();
+        drop(view2);
+        drop(app2);
         std::fs::remove_dir_all(root)?;
         Ok(())
     }

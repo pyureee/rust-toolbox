@@ -10,6 +10,26 @@ pub(super) static NAMES: LazyLock<BTreeMap<String, BTreeMap<u32, String>>> = Laz
     serde_json::from_str(crate::macro_maker::SKILL_NAMES).unwrap()
 });
 
+/// Maps a TERA job index (`(templateId - 10101) % 100`) to its Macro Maker profile name.
+pub(super) fn class_for_job(job: u32) -> Option<&'static str> {
+    const CLASSES: [&str; 13] = [
+        "Warrior",
+        "Lancer",
+        "Slayer",
+        "Berserker",
+        "Sorcerer",
+        "Archer",
+        "Priest",
+        "Mystic",
+        "Reaper",
+        "Gunner",
+        "Brawler",
+        "Ninja",
+        "Valkyrie",
+    ];
+    CLASSES.get(job as usize).copied()
+}
+
 // Existing combat-only profiles already ignore the toggle key at runtime.
 // Materialize that choice before editing so leaving combat mode cannot enable a key.
 pub(super) fn normalize_options(config: &mut Value) {

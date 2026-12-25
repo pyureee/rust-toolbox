@@ -23,6 +23,7 @@ pub(super) struct Editor {
     inputs: [Entity<TextField>; INPUTS.len()],
     error: Option<String>,
     confirm_remove: bool,
+    pub(super) saved: bool,
 }
 
 fn input_text(value: &Value, name: &str) -> String {
@@ -71,6 +72,7 @@ impl Editor {
                     if let Some(editor) = &mut view.action_editor {
                         editor.error = None;
                         editor.confirm_remove = false;
+                        editor.saved = false;
                     }
                     cx.notify();
                 }
@@ -92,6 +94,7 @@ impl Editor {
             inputs,
             error: None,
             confirm_remove: false,
+            saved: false,
         };
         editor.initial = editor.payload(cx);
         editor
@@ -112,6 +115,10 @@ impl Editor {
             data["abnormalityId"] = json!("");
         }
         data
+    }
+
+    pub(super) fn is_saved(&self, cx: &App) -> bool {
+        self.saved && self.payload(cx) == self.initial
     }
 }
 
@@ -156,9 +163,32 @@ impl SettingsWindow {
         let mut value = editor.payload(cx);
         value["remove"] = json!(remove);
         if self.persist(&key, value, cx) {
-            self.action_editor = None;
+            if remove {
+                self.action_editor = None;
+            } else if let Some(editor) = &mut self.action_editor {
+                let dest = if editor.press { "onPress" } else { "onCast" };
+                let same_slot = (editor.original["trigger"].as_str() == Some(dest))
+                    .then(|| editor.original["index"].as_u64())
+                    .flatten();
+                if let Some(rows) = self.class_fields[&key].as_array() {
+                    let saved_row = same_slot
+                        .and_then(|idx| {
+                            rows.iter()
+                                .find(|r| r["trigger"] == dest && r["index"].as_u64() == Some(idx))
+                        })
+                        .or_else(|| rows.iter().rfind(|r| r["trigger"] == dest));
+                    if let Some(row) = saved_row {
+                        editor.original = row.clone();
+                    }
+                }
+                editor.initial = editor.payload(cx);
+                editor.error = None;
+                editor.confirm_remove = false;
+                editor.saved = true;
+            }
         } else if let Some(editor) = &mut self.action_editor {
             editor.error = self.error.as_ref().map(|(_, msg)| msg.clone());
+            editor.saved = false;
         }
         cx.notify();
     }
@@ -289,6 +319,7 @@ impl SettingsWindow {
                             }
                             e.confirm_remove = false;
                             e.error = None;
+                            e.saved = false;
                             cx.notify();
                         }
                     })),
@@ -339,6 +370,9 @@ impl SettingsWindow {
                     .text_color(rgb(p.accent)).child(label)
                     .on_click(cx.listener(move |view, _, window, cx| {
                         if view.finish_edit(cx) {
+                            if let Some(editor) = &mut view.action_editor {
+                                editor.saved = false;
+                            }
                             view.record_action(input.clone(), window, cx);
                         }
                     })));
@@ -448,6 +482,15 @@ impl SettingsWindow {
         }
         footer = footer
             .child(div().flex_1())
+            .when(editor.is_saved(cx), |d| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(p.accent))
+                        .child("Saved"),
+                )
+            })
             .child(
                 div()
                     .id("action-cancel")
@@ -629,10 +672,86 @@ fn record_macro_keys_and_confirm_draft_before_saving() -> anyhow::Result<()> {
         assert_eq!(view.action_editor.as_ref().unwrap().payload(cx)["key"], "alt+f3");
         view.save_action(false, cx);
         assert!(view.error.is_none(), "{:?}", view.error);
+        // Save Macro keeps the editor open and updates its baseline for subsequent edits.
+        let editor = view.action_editor.as_ref().expect("Editor stays open after Save Macro");
+        assert!(editor.is_saved(cx));
+        assert!(!editor.original.is_null());
+        editor.inputs[4].update(cx, |field, cx| field.set_text("250".into(), cx));
+        assert!(!view.action_editor.as_ref().unwrap().is_saved(cx));
+        view.save_action(false, cx);
+        assert!(view.error.is_none(), "{:?}", view.error);
+        assert!(view.action_editor.as_ref().is_some_and(|e| e.is_saved(cx)));
+        // Clicking outside (discard_action) still closes it.
+        view.discard_action(cx);
+        assert!(view.action_editor.is_none());
     })?;
-    let action = &read()["skills"]["1"]["onCast"][0];
-    assert_eq!(action["key"], "alt+f3");
-    assert_eq!(action["delay"], 123);
+    let actions = read()["skills"]["1"]["onCast"].as_array().unwrap().clone();
+    assert_eq!(actions.len(), 1, "Second save must update in place, not duplicate");
+    assert_eq!(actions[0]["key"], "alt+f3");
+    assert_eq!(actions[0]["delay"], 250);
+    drop(app);
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[cfg(all(test, feature = "ui-verify"))]
+#[test]
+fn macro_maker_auto_loads_logged_in_class_profile() -> anyhow::Result<()> {
+    use std::fs;
+    let root = std::env::temp_dir().join(format!("toolbox-macro-class-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    toolbox_native::profile::init_demo(&root)?;
+    let defaults = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../release/defaults");
+    for file in ["camera-control.json", "module-catalog.json", "desktop-ui.json"] {
+        fs::copy(defaults.join(file), root.join(file))?;
+    }
+    let mut profile = toolbox_native::profile::Profile::load(&root)?;
+    let mut macro_mod = toolbox_native::profile::Profile::load(&defaults)?
+        .modules
+        .into_iter()
+        .find(|module| module.id == "macro-maker")
+        .expect("macro-maker in defaults profile");
+    macro_mod.enabled = false;
+    macro_mod.dependencies.clear();
+    profile.modules.push(macro_mod);
+    toolbox_native::desktop::write_json(&root.join("profile.json"), &profile)?;
+    let dir = root.join("modules/macro-maker");
+    fs::create_dir_all(dir.join("macros"))?;
+    fs::write(dir.join("config.json"), r#"{"enabled":true,"repeaterEnabled":true,"toggleRepeaterKeyEnabled":true}"#)?;
+    fs::write(dir.join("macros/Priest.json"), r#"{"enabled":true,"toggleRepeaterKey":"f1","skills":{}}"#)?;
+    fs::write(dir.join("macros/Lancer.json"), r#"{"enabled":true,"toggleRepeaterKey":"f2","skills":{}}"#)?;
+    let controller = Arc::new(Mutex::new(Controller::open(&root)?));
+    controller.lock().unwrap().start()?;
+    let shared = controller.lock().unwrap().engine_shared().expect("Running engine shared state");
+    // Job 6 = Priest.
+    shared.set_logged_in_job(1, 6);
+
+    let mut app = gpui::TestAppContext::single();
+    let handle = app.update(|cx| cx.open_window(gpui::WindowOptions::default(), |_, cx| {
+        SettingsWindow::embedded("macro-maker".into(), "Macro Maker".into(), controller.clone(), cx).unwrap()
+    }))?;
+    handle.update(&mut app, |view, _, cx| {
+        assert_eq!(view.selected_class.as_deref(), Some("Priest"));
+        assert_eq!(view.class_fields["macro.toggle"], "f1");
+        // Manual pick while still on the same logged-in character is respected on refresh.
+        view.selected_class = Some("Lancer".into());
+        view.class_fields = view.controller.lock().unwrap().macro_fields("Lancer").unwrap();
+        view.refresh(cx);
+        assert_eq!(view.selected_class.as_deref(), Some("Lancer"));
+    })?;
+    // Switching character to Lancer (1) and back to Priest (6) auto-loads the new class.
+    shared.set_logged_in_job(1, 1);
+    handle.update(&mut app, |view, _, cx| {
+        view.refresh(cx);
+        assert_eq!(view.selected_class.as_deref(), Some("Lancer"));
+    })?;
+    shared.set_logged_in_job(1, 6);
+    handle.update(&mut app, |view, _, cx| {
+        view.refresh(cx);
+        assert_eq!(view.selected_class.as_deref(), Some("Priest"));
+        assert_eq!(view.class_fields["macro.toggle"], "f1");
+    })?;
+    let _ = controller.lock().unwrap().stop();
     drop(app);
     fs::remove_dir_all(root)?;
     Ok(())

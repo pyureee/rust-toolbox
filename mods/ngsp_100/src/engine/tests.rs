@@ -689,3 +689,143 @@ fn skills_this_server_made_faster_are_played_that_fast() {
         near(speeds(10108, id, 1.0, &[], &[], Some(882330)), 1.25, 1.25);
     }
 }
+
+#[test]
+fn movable_charging_stages_keep_the_players_current_location() {
+    let Some(mut sandbox) = Sandbox::new() else { return; };
+    let advance = |sandbox: &mut Sandbox, ms: u64| {
+        for _ in 0..ms {
+            let now = sandbox.time.fetch_add(1, Ordering::Relaxed) + 1;
+            sandbox.runtime.clone().advance(&mut sandbox.dispatch, now).unwrap();
+        }
+        let chat = sandbox.dispatch.opcode_for_name("S_JOIN_PRIVATE_CHANNEL");
+        sandbox.dispatch.emitted_packets.retain(|p| Some(p.opcode) != chat);
+    };
+    let assert_at = |packet: &Packet, x: f64, y: f64, z: f64, w: f64| {
+        let F::Vec3(loc) = packet["loc"] else { panic!() };
+        let F::Angle(angle) = packet["w"] else { panic!() };
+        assert!((loc.x - x).abs() < 0.01 && (loc.y - y).abs() < 0.01 && (loc.z - z).abs() < 0.01, "{loc:?}");
+        assert!((angle - w).abs() < 0.01, "{angle} vs {w}");
+    };
+
+    // Switch to Priest (job 6, template 10107) and cast Divine Charge (280200).
+    let login = json!({"gameId":111,"templateId":10107,"alive":true,"name":"Priest"});
+    sandbox.packet("S_LOGIN", 14, login, false);
+    sandbox.packet("S_SPAWN_ME", 3, json!({"gameId":111,"alive":true}), false);
+    sandbox.library.seed_guide_reference(
+        json!({
+            "gameId":111,"templateId":10107,"job":6,"alive":true,
+            "inven":{"weapon":true},"attackSpeed":110,"attackSpeedBonus":60,"stamina":1000
+        }),
+        json!({"gameId":222}),
+    );
+    sandbox.dispatch.emitted_packets.clear();
+
+    let start = json!({"skill":280200,"press":true,"loc":{"x":100.0,"y":200.0,"z":300.0},"w":1.14});
+    assert!(sandbox.packet("C_PRESS_SKILL", 4, start, false).1.is_some());
+    let stage0 = sandbox.received(STAGE.0, STAGE.1);
+    assert_eq!(integer(&stage0, "stage"), Some(0));
+    assert_at(&stage0, 100.0, 200.0, 300.0, 1.14);
+
+    // Server confirms stage 0 so NGSP continues through stages 1 -> 2 -> 3.
+    let server0 = json!({
+        "skill":280200,"gameId":111,"templateId":10107,"id":42,"stage":0,
+        "loc":{"x":100.0,"y":200.0,"z":300.0},"dest":{"x":0.0,"y":0.0,"z":0.0},"w":1.14,
+        "speed":1.619,"projectileSpeed":1.619,"effectScale":1.0,"animSeq":[]
+    });
+    assert!(sandbox.packet(STAGE.0, STAGE.1, server0, false).1.is_none());
+
+    // Walk across stages 0 -> 1 -> 2 -> 3 (each stage is ceil(900 / (170 / 105)) = 556 ms).
+    for (stage, x, y, w) in [
+        (1u64, 10.0, 120.0, -1.96),
+        (2, -140.0, -40.0, -1.95),
+        (3, -260.0, -180.0, 0.50),
+    ] {
+        let moved = json!({"type":0,"loc":{"x":x,"y":y,"z":300.0},"dest":{"x":x,"y":y,"z":300.0},"w":w});
+        assert!(sandbox.packet("C_PLAYER_LOCATION", 5, moved, false).1.is_some());
+        advance(&mut sandbox, 556);
+        let emitted = sandbox.received(STAGE.0, STAGE.1);
+        assert_eq!(integer(&emitted, "stage"), Some(stage));
+        assert_at(&emitted, x, y, 300.0, w);
+    }
+
+    // Walking further on the held final stage and jumping ends at the latest location.
+    let jump = json!({"type":2,"loc":{"x":-320.0,"y":-240.0,"z":300.0},"dest":{"x":-320.0,"y":-240.0,"z":300.0},"w":0.25});
+    assert!(sandbox.packet("C_PLAYER_LOCATION", 5, jump, false).1.is_some());
+    let ended = sandbox.received(END.0, END.1);
+    assert_eq!(ended["type"], F::Int32(33));
+    assert_at(&ended, -320.0, -240.0, 300.0, 0.25);
+
+    // Non-movable skill (280213 release) ignores stray C_PLAYER_LOCATION heading/loc updates.
+    let release = json!({"skill":280213,"loc":{"x":-320.0,"y":-240.0,"z":300.0},"w":-0.03});
+    assert!(sandbox.packet("C_START_SKILL", 7, release, false).1.is_some());
+    let rel0 = sandbox.received(STAGE.0, STAGE.1);
+    assert_at(&rel0, -320.0, -240.0, 300.0, -0.03);
+    let server_rel = json!({
+        "skill":280213,"gameId":111,"templateId":10107,"id":43,"stage":0,
+        "loc":{"x":-320.0,"y":-240.0,"z":300.0},"dest":{"x":0.0,"y":0.0,"z":0.0},"w":-0.03,
+        "speed":1.619,"projectileSpeed":1.619,"effectScale":1.0,"animSeq":[]
+    });
+    assert!(sandbox.packet(STAGE.0, STAGE.1, server_rel, false).1.is_none());
+    let stray = json!({"type":7,"loc":{"x":-999.0,"y":-999.0,"z":300.0},"dest":{"x":-999.0,"y":-999.0,"z":300.0},"w":3.11});
+    assert!(sandbox.packet("C_PLAYER_LOCATION", 5, stray, false).1.is_some());
+    let cancel = json!({"skill":280213,"type":29});
+    assert!(sandbox.packet("C_CANCEL_SKILL", 3, cancel, false).1.is_some());
+    let rel_end = sandbox.received(END.0, END.1);
+    assert_at(&rel_end, -320.0, -240.0, 300.0, -0.03);
+}
+
+#[test]
+fn mixed_stage_movable_skill_tracks_position_only_on_movable_stages() {
+    let Some(mut sandbox) = Sandbox::new() else { return; };
+    let advance = |sandbox: &mut Sandbox, ms: u64| {
+        for _ in 0..ms {
+            let now = sandbox.time.fetch_add(1, Ordering::Relaxed) + 1;
+            sandbox.runtime.clone().advance(&mut sandbox.dispatch, now).unwrap();
+        }
+        let chat = sandbox.dispatch.opcode_for_name("S_JOIN_PRIVATE_CHANNEL");
+        sandbox.dispatch.emitted_packets.retain(|p| Some(p.opcode) != chat);
+    };
+
+    // Switch to Mystic (job 7, template 10108): skill 250100 has isStageMovable [true, false], length [1000, 1700].
+    let login = json!({"gameId":111,"templateId":10108,"alive":true,"name":"Mystic"});
+    sandbox.packet("S_LOGIN", 14, login, false);
+    sandbox.packet("S_SPAWN_ME", 3, json!({"gameId":111,"alive":true}), false);
+    sandbox.library.seed_guide_reference(
+        json!({
+            "gameId":111,"templateId":10108,"job":7,"alive":true,
+            "inven":{"weapon":true},"attackSpeed":105,"attackSpeedBonus":0,"stamina":1000
+        }),
+        json!({"gameId":222}),
+    );
+    sandbox.dispatch.emitted_packets.clear();
+
+    let cast = json!({"skill":250100,"loc":{"x":10.0,"y":20.0,"z":30.0},"w":0.5});
+    assert!(sandbox.packet("C_START_SKILL", 7, cast, false).1.is_some());
+    sandbox.received(STAGE.0, STAGE.1);
+    let server0 = json!({
+        "skill":250100,"gameId":111,"templateId":10108,"id":44,"stage":0,
+        "loc":{"x":10.0,"y":20.0,"z":30.0},"dest":{"x":0.0,"y":0.0,"z":0.0},"w":0.5,
+        "speed":1.0,"projectileSpeed":1.0,"effectScale":1.0,"animSeq":[]
+    });
+    assert!(sandbox.packet(STAGE.0, STAGE.1, server0, false).1.is_none());
+
+    // Stage 0 is movable: walking updates where stage 1 begins.
+    let walked = json!({"type":0,"loc":{"x":250.0,"y":140.0,"z":30.0},"dest":{"x":250.0,"y":140.0,"z":30.0},"w":1.2});
+    assert!(sandbox.packet("C_PLAYER_LOCATION", 5, walked, false).1.is_some());
+    advance(&mut sandbox, 1000);
+    let stage1 = sandbox.received(STAGE.0, STAGE.1);
+    assert_eq!(integer(&stage1, "stage"), Some(1));
+    let F::Vec3(loc1) = stage1["loc"] else { panic!() };
+    assert!((loc1.x - 250.0).abs() < 0.01 && (loc1.y - 140.0).abs() < 0.01, "{loc1:?}");
+
+    // Stage 1 is not movable: a stray C_PLAYER_LOCATION must not change S_ACTION_END.
+    let stray = json!({"type":7,"loc":{"x":999.0,"y":999.0,"z":30.0},"dest":{"x":999.0,"y":999.0,"z":30.0},"w":-2.0});
+    assert!(sandbox.packet("C_PLAYER_LOCATION", 5, stray, false).1.is_some());
+    advance(&mut sandbox, 1700);
+    let ended = sandbox.received(END.0, END.1);
+    let F::Vec3(loc_end) = ended["loc"] else { panic!() };
+    let F::Angle(w_end) = ended["w"] else { panic!() };
+    assert!((loc_end.x - 250.0).abs() < 0.01 && (loc_end.y - 140.0).abs() < 0.01, "{loc_end:?}");
+    assert!((w_end - 1.2).abs() < 0.01, "{w_end}");
+}

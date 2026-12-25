@@ -93,6 +93,7 @@ fn field_label(module: &str, key: &str) -> String {
         "ngsp_100" => &[ngsp::SWITCHES],
         "true-everful-nostrum" => &[nostrum::SWITCHES],
         "achievement-tracker" => &[achievements::SWITCHES],
+        "auto-ice-lances" => &[auto_ice_lances::SWITCHES],
         "warrior-scythe-counter" => &[scythe::SWITCHES],
         "pinger.js" => &[pinger::SWITCHES],
         _ => &[],
@@ -329,6 +330,7 @@ pub struct SettingsWindow {
     data: Value,
     classes: Vec<String>,
     selected_class: Option<String>,
+    last_logged_in_class: Option<String>,
     class_fields: Value,
     action_editor: Option<actions::Editor>,
     picker_open: bool,
@@ -379,10 +381,20 @@ impl SettingsWindow {
             data.is_object(),
             "This mod does not have an editable settings object"
         );
-        let classes = if id == "macro-maker" {
-            controller.lock().unwrap().macro_classes()
+        let (classes, selected_class, last_logged_in_class, class_fields) = if id == "macro-maker" {
+            let c = controller.lock().unwrap();
+            let classes = c.macro_classes();
+            let logged_in = c.logged_in_class().map(str::to_owned);
+            let loaded = logged_in
+                .as_ref()
+                .filter(|class| classes.contains(class))
+                .and_then(|class| c.macro_fields(class).ok().map(|fields| (class.clone(), fields)));
+            match loaded {
+                Some((class, fields)) => (classes, Some(class), logged_in, fields),
+                None => (classes, None, logged_in, Value::Null),
+            }
         } else {
-            Vec::new()
+            (Vec::new(), None, None, Value::Null)
         };
         let boss_cards_collections = if id == "auto-boss-cards" {
             controller.lock().unwrap().read_boss_cards_collections()
@@ -432,8 +444,9 @@ impl SettingsWindow {
                 controller,
                 data,
                 classes,
-                selected_class: None,
-                class_fields: Value::Null,
+                selected_class,
+                last_logged_in_class,
+                class_fields,
                 action_editor: None,
                 picker_open: false,
                 block_panel: None,
@@ -744,6 +757,36 @@ impl SettingsWindow {
             self.data = data;
             cx.notify();
         }
+        if self.id == "macro-maker" {
+            let logged_in = self
+                .controller
+                .lock()
+                .ok()
+                .and_then(|c| c.logged_in_class().map(str::to_owned));
+            if logged_in != self.last_logged_in_class {
+                self.last_logged_in_class = logged_in.clone();
+                if let Some(class) = logged_in {
+                    if self.action_editor.is_none() && self.recording.is_none() {
+                        if let Ok(c) = self.controller.lock() {
+                            let classes = c.macro_classes();
+                            self.classes = classes;
+                            if self.classes.contains(&class)
+                                && self.selected_class.as_deref() != Some(class.as_str())
+                            {
+                                if let Ok(fields) = c.macro_fields(&class) {
+                                    self.selected_class = Some(class);
+                                    self.class_fields = fields;
+                                    self.picker_open = false;
+                                    self.error = None;
+                                    self.saved = None;
+                                    cx.notify();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let before = (self.potions.clone(), self.potions_error.clone());
         self.fps_refresh(cx);
         self.load_potions();
@@ -761,7 +804,7 @@ impl SettingsWindow {
     ) -> gpui::AnyElement {
         let p = self.colors;
         let skill_key = key.starts_with("macro.key.");
-        let compact = matches!(self.id.as_str(), "ping-remover-legacy" | "fps-utils" | "tera-guide" | "ngsp_100" | "true-everful-nostrum" | "translate-chat" | "achievement-tracker" | "warrior-scythe-counter" | "pinger.js")
+        let compact = matches!(self.id.as_str(), "ping-remover-legacy" | "fps-utils" | "tera-guide" | "ngsp_100" | "true-everful-nostrum" | "translate-chat" | "achievement-tracker" | "auto-ice-lances" | "warrior-scythe-counter" | "pinger.js")
             || skill_key
             || key.starts_with("macro.repeat.")
             || key.starts_with("macro.active.");
@@ -1066,6 +1109,7 @@ impl SettingsWindow {
     }
 }
 mod achievements;
+mod auto_ice_lances;
 mod edge;
 mod scythe;
 mod actions;
@@ -1161,7 +1205,7 @@ impl Render for SettingsWindow {
             "Recording key".into()
         } else if self.editing.is_some() {
             "Editing".into()
-        } else if self.action_editor.is_some() {
+        } else if self.action_editor.as_ref().is_some_and(|editor| !editor.is_saved(cx)) {
             "Editing macro".into()
         } else if let Some(key) = &self.saved {
             if matches!(key.as_str(), "Reload requested" | "Settings reloaded") {
@@ -1264,6 +1308,7 @@ impl Render for SettingsWindow {
                                 "ngsp_100" => "NGSP".to_string(),
                                 "translate-chat" => "Translate Chat".to_string(),
                                 "achievement-tracker" => "Achievement Tracker".to_string(),
+                                "auto-ice-lances" => "Salchy Auto Ice Lances".to_string(),
                                 "warrior-scythe-counter" => "Warrior Scythe Counter".to_string(),
                                 "warrior-edge-ui" => "Warrior Edge UI".to_string(),
                                 "battle-notify" => "Battle Notify".to_string(),
@@ -1311,6 +1356,7 @@ impl Render for SettingsWindow {
                 "ngsp_100" => "Shows your skills right away instead of waiting for the server, so the game feels smoother with a high ping.",
                 "translate-chat" => "Translates chat while you play, using Google Translate. The messages are sent to Google for this.",
                 "achievement-tracker" => "Tells you each time you get closer to finishing an achievement.",
+                "auto-ice-lances" => "Automatically casts Ice Lances aimed at the boss while casting other Sorcerer skills.",
                 "warrior-scythe-counter" => "Counts how many of your Scythes and Aerial Scythes hit during Deadly Gamble.",
                 "battle-notify" => "Tells you in game when a skill is ready, a buff runs out, and more. Changes work right away.",
                 "pinger.js" => "Shows your ping in game, and tells you how good your connection is.",
@@ -1342,6 +1388,7 @@ impl Render for SettingsWindow {
             "ngsp_100" => Some(self.ngsp_section(on, by_chat, loaded("ping-remover-legacy"), cx)),
             "translate-chat" => Some(self.translate_section(on, cx)),
             "achievement-tracker" => Some(self.achievements_section(on, cx)),
+            "auto-ice-lances" => Some(self.auto_ice_lances_section(on, cx)),
             "warrior-scythe-counter" => Some(self.scythe_section(on, cx)),
             "warrior-edge-ui" => Some(self.edge_section(loaded(&self.id), cx)),
             "battle-notify" => Some(self.notify_section(loaded(&self.id), cx)),

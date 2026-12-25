@@ -1,4 +1,5 @@
 {
+  "aacoin": "Automatically uses Adventure Coin items when your Adventure Coins drop below your set threshold.",
   "achievement-tracker": "Tells you each time you get closer to finishing an achievement.",
   "afker": "Keeps you in the game while you are away, instead of being sent back to character select.",
   "anti-bodyblock": "Lets you walk through party members, so they can't block your way.",
@@ -6,6 +7,7 @@
   "auto-banker": "Puts items in your bank for you if the bank already has some of them.",
   "auto-boss-cards": "Changes to the right card preset for the boss you are about to fight.",
   "auto-cutscene": "Skips cutscenes for you.",
+  "auto-ice-lances": "Automatically casts Ice Lances aimed at the boss while casting other Sorcerer skills.",
   "auto-loot": "Picks up items on the ground for you.",
   "auto-negotiate": "Accepts or declines broker offers for you.",
   "auto-pet": "Summons and feeds your pet, and uses its buff for you.",
@@ -41,6 +43,8 @@
   "priest-colors": "Gives the Priest's skill effects new colors.",
   "resistance-tracker": "Shows how much the boss really resists your damage.",
   "salt-remover": "Hides annoying messages, such as items used and loot other players got.",
+  "sorc-arcane-pulse-charge": "Automatically charges and releases Sorcerer's Arcane Pulse using a configurable key.",
+  "sorc-fusion-counter": "Counts Sorcerer Fusion casts during Mana Boost and Archer casts, in chat or on screen.",
   "tcc": "New windows over the game: cooldowns, buffs, boss HP, party, chat and more.",
   "tera-guide": "Warns you about boss attacks in dungeons, on screen or by voice.",
   "tera-swear-words": "Turns off the swear word filter in chat.",

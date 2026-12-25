@@ -246,7 +246,8 @@ impl Launcher {
         })
         .detach();
     }
-    /// The mods on the page: what was typed in the search box, in a name, author or description.
+    /// The mods on the page: active Installed/Not Installed filter and what was typed in the
+    /// search box, in a name, author or description.
     pub(super) fn offers_shown(&self) -> Vec<usize> {
         let needle = self.filter_text.to_lowercase();
         let shows = |text: &str| text.to_lowercase().contains(&needle);
@@ -254,7 +255,13 @@ impl Launcher {
             .offers
             .iter()
             .enumerate()
-            .filter(|(_, offer)| [&offer.id, &offer.name, &offer.author, &offer.about].into_iter().any(|text| shows(text)))
+            .filter(|(_, offer)| {
+                self.store_filter.shows(offer.installed)
+                    && (needle.is_empty()
+                        || [&offer.id, &offer.name, &offer.author, &offer.about]
+                            .into_iter()
+                            .any(|text| shows(text)))
+            })
             .map(|(at, _)| at)
             .collect()
     }

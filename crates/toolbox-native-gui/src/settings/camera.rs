@@ -126,9 +126,21 @@ pub(super) const EDGE_SIZE: Dial = Dial {
     hint: "Try 50 – 150",
     presets: &[("Small", 50.), ("Default", 75.), ("Big", 100.)],
 };
+pub(super) const LANCES_DISTANCE: Dial = Dial {
+    key: "distance",
+    label: "Ice Lances Distance",
+    min: 1.,
+    max: 99_999.,
+    step: 50.,
+    saved: Saved::Whole,
+    unit: "",
+    hint: "Try 500 – 1500",
+    presets: &[("Close", 500.), ("Default", 1000.), ("Far", 1500.)],
+};
 /// Every number and the mod it belongs to.
-const DIALS: [(&str, &Dial); 9] = [
+const DIALS: [(&str, &Dial); 10] = [
     ("warrior-edge-ui", &EDGE_SIZE),
+    ("auto-ice-lances", &LANCES_DISTANCE),
     ("camera-control", &DISTANCE),
     ("camera-control", &FOV),
     ("camera-control", &POWER),

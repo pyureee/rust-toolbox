@@ -51,6 +51,18 @@ pub fn start_drag(window: &gpui::Window) -> anyhow::Result<()> {
     }
     Ok(())
 }
+pub fn toggle_maximize(window: &gpui::Window) -> anyhow::Result<()> {
+    let hwnd = handle(window)? as HWND;
+    unsafe {
+        let cmd = if IsZoomed(hwnd) != 0 {
+            SW_RESTORE
+        } else {
+            SW_MAXIMIZE
+        };
+        ShowWindowAsync(hwnd, cmd);
+    }
+    Ok(())
+}
 pub fn choose_color(owner: isize, color: u32) -> anyhow::Result<Option<u32>> {
     use windows_sys::Win32::UI::Controls::Dialogs::*;
     // The native dialog runs outside the GPUI callback to avoid re-entering a

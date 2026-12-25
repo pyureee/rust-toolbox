@@ -2,7 +2,8 @@
 use crate::settings::Bank;
 
 /// What to type before "ui", and the mod whose page it opens.
-pub const COMMANDS: [(&str, &str); 13] = [
+pub const COMMANDS: [(&str, &str); 14] = [
+    ("al", "auto-ice-lances"),
     ("bcards", "auto-boss-cards"),
     ("bn", "battle-notify"),
     ("cc", "camera-control"),

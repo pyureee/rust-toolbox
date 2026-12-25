@@ -927,6 +927,74 @@
                         "reason":  "Priest Colors 0.1.5 in Rust",
                         "commandPrefix":  "Priest Colors",
                         "reloadable":  false
+                    },
+                    {
+                        "id":  "aacoin",
+                        "enabled":  false,
+                        "implementation":  "native-fixture",
+                        "sourceHash":  "",
+                        "settingsHash":  "",
+                        "dependencies":  [
+                                             "command",
+                                             "tera-game-state"
+                                         ],
+                        "conflicts":  [
+
+                                      ],
+                        "reason":  "Native port of dahlia's aacoin 1.1.0",
+                        "commandPrefix":  "aacoin",
+                        "reloadable":  true
+                    },
+                    {
+                        "id":  "sorc-arcane-pulse-charge",
+                        "enabled":  false,
+                        "implementation":  "native-fixture",
+                        "sourceHash":  "",
+                        "settingsHash":  "",
+                        "dependencies":  [
+                                             "command",
+                                             "tera-game-state",
+                                             "library"
+                                         ],
+                        "conflicts":  [
+
+                                      ],
+                        "reason":  "Native port of dahlia's sorc-arcane-pulse-charge 1.0.0 with toolbox-input",
+                        "commandPrefix":  "sorc-arcane-pulse-charge",
+                        "reloadable":  true
+                    },
+                    {
+                        "id":  "sorc-fusion-counter",
+                        "enabled":  false,
+                        "implementation":  "native-fixture",
+                        "sourceHash":  "",
+                        "settingsHash":  "",
+                        "dependencies":  [
+                                             "command",
+                                             "tera-game-state"
+                                         ],
+                        "conflicts":  [
+
+                                      ],
+                        "reason":  "Native port of Sorc Fusion Counter 1.0.0 (Sorcerer + Archer)",
+                        "commandPrefix":  "sorc-fusion-counter",
+                        "reloadable":  true
+                    },
+                    {
+                        "id":  "auto-ice-lances",
+                        "enabled":  false,
+                        "implementation":  "native-fixture",
+                        "sourceHash":  "",
+                        "settingsHash":  "",
+                        "dependencies":  [
+                                             "command"
+                                         ],
+                        "conflicts":  [
+
+                                      ],
+                        "reason":  "Native port of Salchy Auto Ice Lances 1.0.0 with boss aiming",
+                        "commandPrefix":  "Salchy Auto Ice Lances",
+                        "reloadable":  true
                     }
                 ]
 }

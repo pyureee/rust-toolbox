@@ -80,6 +80,9 @@ review and removal on request):
 | `priest-colors` | Litok | Unspecified |
 | `warrior-scythe-counter` | Dominic | Unspecified |
 | `warrior-edge-ui` | Snug | Unspecified |
+| `aacoin`, `sorc-arcane-pulse-charge` | dahlia | Unspecified |
+| `sorc-fusion-counter` | Hail . Snug | Unspecified |
+| `auto-ice-lances` | Salchy | Unspecified |
 | `preset-switch` | omk-education | MIT (file included) |
 | `tera-game-state` | Caali | Unspecified |
 | `yarm` | Hail | Unspecified |

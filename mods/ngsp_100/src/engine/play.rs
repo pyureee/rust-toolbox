@@ -34,6 +34,7 @@ struct Cast {
 struct Action {
     skill: SkillId,
     id: u32,
+    stage: usize,
     local: bool,
     air: bool,
 }
@@ -143,6 +144,15 @@ fn parts(rule: &Value) -> usize {
 }
 fn is_held(rule: &Value) -> bool {
     matches!(rule["type"].as_str(), Some("charging" | "holdInfinite"))
+}
+/// Whether the player can freely walk during this stage of the skill.
+/// Falls back to the last entry when a held overcharge stage extends past `isStageMovable`.
+fn stage_movable(rule: &Value, stage: usize) -> bool {
+    rule["isStageMovable"]
+        .as_array()
+        .and_then(|stages| stages.get(stage).or_else(|| stages.last()))
+        .and_then(Value::as_bool)
+        == Some(true)
 }
 
 #[derive(Default)]
@@ -740,7 +750,7 @@ impl Ngsp {
             }
         }
         let id = session.next_id | FIRST_LOCAL_ID;
-        session.play.current = Some(Action { skill: cast.skill, id, local: true, air: false });
+        session.play.current = Some(Action { skill: cast.skill, id, stage: part, local: true, air: false });
         out.push((STAGE.0, STAGE.1, json!({
             "gameId": self.library.game_id(), "templateId": self.library.template_id(), "skill": cast.skill.id, "id": id,
             "loc": at.loc, "w": at.w, "stage": part, "speed": cast.motion.speed, "projectileSpeed": cast.motion.animation_speed,
@@ -896,7 +906,7 @@ impl Ngsp {
             }
             self.end(session, out, 6, 0.0, None);
         }
-        session.play.current = Some(Action { skill, id, local: false, air: false });
+        session.play.current = Some(Action { skill, id, stage: stage as usize, local: false, air: false });
         self.at(session, packet, false);
         P::Pass
     }
@@ -951,6 +961,7 @@ impl Ngsp {
         session.play.current = Some(Action {
             skill,
             id: integer(reaction, "id").unwrap_or(0) as u32,
+            stage: 0,
             local: false,
             air: reaction.get("air") == Some(&F::Bool(true)),
         });
@@ -960,7 +971,9 @@ impl Ngsp {
 
     pub(super) fn at(&self, session: &mut Session, packet: &Packet, exact: bool) {
         if let (Some(F::Vec3(loc)), Some(F::Angle(w))) = (packet.get("loc"), packet.get("w")) {
-            session.play.position = Some(Position { loc: *loc, w: *w, exact });
+            if [loc.x, loc.y, loc.z, *w].into_iter().all(f64::is_finite) {
+                session.play.position = Some(Position { loc: *loc, w: *w, exact });
+            }
         }
     }
 
@@ -977,13 +990,18 @@ impl Ngsp {
         }
     }
 
-    /// Where the player says to be. It moves and turns no skill that is played here.
+    /// Where the player says to be. Tracks movement while the active local stage is movable,
+    /// and silences updates during distance skills so the client does not fight predicted travel.
     pub(super) fn moved(self: &Arc<Self>, session: &mut Session, out: &mut Out, packet: &Packet) -> P {
         let kind = packet.get("type").map(toolbox_plugin::game_model::value).and_then(|kind| kind.as_i64());
         if let Some(now) = session.play.current.filter(|now| now.local) {
+            let rule = self.rule(session, now.skill);
+            if rule.as_deref().is_some_and(|rule| stage_movable(rule, now.stage)) {
+                self.at(session, packet, true);
+            }
             if kind == Some(2) {
                 self.end(session, out, 33, 0.0, None);
-            } else if self.rule(session, now.skill).is_some_and(|rule| truthy(&rule["distance"])) {
+            } else if rule.as_deref().is_some_and(|rule| truthy(&rule["distance"])) {
                 return P::Silenced;
             }
         }

@@ -368,7 +368,7 @@ fn main() {
                         }
                         let weak = cx.weak_entity();
                         window.on_window_should_close(cx, move |_, cx| {
-                            let _ = weak.update(cx, |view, cx| view.close(cx));
+                            let _ = weak.update(cx, |view, cx| view.request_close(cx));
                             false
                         });
                         view

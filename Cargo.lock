@@ -5717,6 +5717,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "toolbox-mod-aacoin"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "tempfile",
+ "toolbox-core",
+ "toolbox-native",
+ "toolbox-plugin",
+]
+
+[[package]]
 name = "toolbox-mod-achievement-tracker"
 version = "1.0.1"
 dependencies = [
@@ -5783,6 +5795,18 @@ version = "1.0.1"
 dependencies = [
  "anyhow",
  "serde_json",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-auto-ice-lances"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "tempfile",
+ "toolbox-core",
+ "toolbox-native",
  "toolbox-plugin",
 ]
 
@@ -6030,7 +6054,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-mod-ngsp-100"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -6177,6 +6201,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "toolbox-mod-sorc-arcane-pulse-charge"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "tempfile",
+ "toolbox-core",
+ "toolbox-input",
+ "toolbox-native",
+ "toolbox-plugin",
+]
+
+[[package]]
+name = "toolbox-mod-sorc-fusion-counter"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "tempfile",
+ "toolbox-core",
+ "toolbox-native",
+ "toolbox-plugin",
+]
+
+[[package]]
 name = "toolbox-mod-tcc"
 version = "1.0.2"
 dependencies = [
@@ -6305,6 +6354,7 @@ dependencies = [
  "toolbox-gpk",
  "toolbox-input",
  "toolbox-meter",
+ "toolbox-mod-aacoin",
  "toolbox-mod-achievement-tracker",
  "toolbox-mod-afker",
  "toolbox-mod-anti-bodyblock",
@@ -6312,6 +6362,7 @@ dependencies = [
  "toolbox-mod-auto-banker",
  "toolbox-mod-auto-boss-cards",
  "toolbox-mod-auto-cutscene",
+ "toolbox-mod-auto-ice-lances",
  "toolbox-mod-auto-loot",
  "toolbox-mod-auto-negotiate",
  "toolbox-mod-auto-pet",
@@ -6346,6 +6397,8 @@ dependencies = [
  "toolbox-mod-priest-colors",
  "toolbox-mod-resistance-tracker",
  "toolbox-mod-salt-remover",
+ "toolbox-mod-sorc-arcane-pulse-charge",
+ "toolbox-mod-sorc-fusion-counter",
  "toolbox-mod-tcc",
  "toolbox-mod-tera-guide",
  "toolbox-mod-tera-swear-words",

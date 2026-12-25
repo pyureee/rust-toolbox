@@ -22,7 +22,8 @@ pub mod host;
 pub mod inspector;
 
 /// Mods that are downloaded instead of being part of the app.
-pub const IDS: [&str; 49] = [
+pub const IDS: [&str; 53] = [
+    "aacoin",
     "achievement-tracker",
     "afker",
     "anti-bodyblock",
@@ -30,6 +31,7 @@ pub const IDS: [&str; 49] = [
     "auto-banker",
     "auto-boss-cards",
     "auto-cutscene",
+    "auto-ice-lances",
     "auto-loot",
     "auto-negotiate",
     "auto-pet",
@@ -64,6 +66,8 @@ pub const IDS: [&str; 49] = [
     "priest-colors",
     "resistance-tracker",
     "salt-remover",
+    "sorc-arcane-pulse-charge",
+    "sorc-fusion-counter",
     "tcc",
     "tera-guide",
     "tera-swear-words",

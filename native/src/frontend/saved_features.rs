@@ -24,6 +24,7 @@ const IDS: &[&str] = &[
     "auto-banker",
     "auto-boss-cards",
     "auto-cutscene",
+    "auto-ice-lances",
     "auto-pet",
     "auto-pot",
     "auto-vanguard",
@@ -39,6 +40,8 @@ const IDS: &[&str] = &[
     "ping-remover-legacy",
     "resistance-tracker",
     "salt-remover",
+    "sorc-arcane-pulse-charge",
+    "sorc-fusion-counter",
     "achievement-tracker",
     "party-deaths-notifier",
     "warrior-scythe-counter",
@@ -59,9 +62,10 @@ fn path(dir: &Path, id: &str) -> std::path::PathBuf {
 /// These mods gate their behavior on the shared setting itself. Keep
 /// their commands registered even when the user turns the effect off.
 pub fn live_switch(id: &str) -> bool {
-    matches!(id, "tera-guide" | "afker" | "auto-banker" | "auto-cutscene"
+    matches!(id, "tera-guide" | "afker" | "auto-banker" | "auto-cutscene" | "auto-ice-lances"
         | "auto-pet" | "auto-vanguard" | "auto-wine" | "true-everful-nostrum" | "justspamf" | "no-more-motes"
-        | "salt-remover" | "achievement-tracker" | "party-deaths-notifier" | "emulator-swapper" | "translate-chat"
+        | "salt-remover" | "sorc-arcane-pulse-charge" | "sorc-fusion-counter"
+        | "achievement-tracker" | "party-deaths-notifier" | "emulator-swapper" | "translate-chat"
         | "warrior-scythe-counter")
 }
 pub(super) fn key(id: &str) -> &'static str {
@@ -97,6 +101,12 @@ fn load(file: &Path, id: &str) -> std::io::Result<Vec<u8>> {
         }
         Err(e) if id == crate::scythe_counter::ID && e.kind() == std::io::ErrorKind::NotFound => {
             Ok(crate::scythe_counter::SETTINGS.into())
+        }
+        Err(e) if id == crate::auto_ice_lances::ID && e.kind() == std::io::ErrorKind::NotFound => {
+            Ok(crate::auto_ice_lances::SETTINGS.into())
+        }
+        Err(e) if id == crate::sorc_fusion_counter::ID && e.kind() == std::io::ErrorKind::NotFound => {
+            Ok(crate::sorc_fusion_counter::SETTINGS.into())
         }
         Err(e) if id == crate::emulator_swapper::ID && e.kind() == std::io::ErrorKind::NotFound => {
             Ok(crate::emulator_swapper::SETTINGS.into())

@@ -52,6 +52,14 @@ const ASSETS: &[(&str, &[u8])] = &[
         "launcher/minimize.svg",
         include_bytes!("../assets/minimize.svg"),
     ),
+    (
+        "launcher/maximize.svg",
+        include_bytes!("../assets/maximize.svg"),
+    ),
+    (
+        "launcher/restore.svg",
+        include_bytes!("../assets/restore.svg"),
+    ),
     ("launcher/play.svg", include_bytes!("../assets/play.svg")),
     ("launcher/more.svg", include_bytes!("../assets/more.svg")),
     ("launcher/copy.svg", include_bytes!("../assets/copy.svg")),

@@ -79,6 +79,10 @@ pub fn implemented(id: &str) -> bool {
             | "lotus-cycle"
             | "ninja-skill-effects"
             | "priest-colors"
+            | "aacoin"
+            | "auto-ice-lances"
+            | "sorc-arcane-pulse-charge"
+            | "sorc-fusion-counter"
     )
 }
 pub fn revisions_shared() -> &'static Value {
@@ -153,6 +157,23 @@ pub struct Shared {
     #[cfg(feature = "shinra-preview")]
     pub meter: Arc<crate::shinra::Registry>,
     pub logger: crate::plugins::inspector::Logger,
+    logged_in_jobs: Mutex<Vec<(u64, u32)>>,
+}
+impl Shared {
+    pub fn set_logged_in_job(&self, session_id: u64, job: u32) {
+        let mut jobs = self.logged_in_jobs.lock().unwrap();
+        jobs.retain(|(id, _)| *id != session_id);
+        jobs.push((session_id, job));
+    }
+    pub fn clear_logged_in_job(&self, session_id: u64) {
+        self.logged_in_jobs
+            .lock()
+            .unwrap()
+            .retain(|(id, _)| *id != session_id);
+    }
+    pub fn logged_in_job(&self) -> Option<u32> {
+        self.logged_in_jobs.lock().unwrap().last().map(|(_, job)| *job)
+    }
 }
 #[derive(Clone)]
 pub struct Services {

@@ -219,8 +219,10 @@ fn icon_button_with_hover(
     p: Palette,
     hover: gpui::Hsla,
 ) -> gpui::Stateful<gpui::Div> {
+    let id = id.into();
     div()
-        .id(id)
+        .debug_selector(|| id.to_string())
+        .id(id.clone())
         .size(px(32.))
         .flex_shrink_0()
         .flex()
@@ -777,7 +779,8 @@ impl Launcher {
             self.appearance(self.state.theme_color.clone(), value, cx);
         }
     }
-    fn titlebar(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn titlebar(&self, p: Palette, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let maximized = window.is_maximized();
         let controls = div()
             .flex()
             .items_center()
@@ -794,9 +797,25 @@ impl Launcher {
                     .on_click(|_, window, _| window.minimize_window()),
             )
             .child(
+                icon_button(
+                    "maximize-launcher",
+                    if maximized { "restore" } else { "maximize" },
+                    p,
+                )
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(|view, _, window, _| {
+                    if let Err(error) = crate::launcher_window::toggle_maximize(window) {
+                        view.controller
+                            .lock()
+                            .unwrap()
+                            .note("ERR", format!("[launcher] {error:#}"));
+                    }
+                })),
+            )
+            .child(
                 icon_button_with_hover("close-launcher", "close", p, tint_alpha(0xe45560, 0.22))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(|view, _, _, cx| view.close(cx))),
+                    .on_click(cx.listener(|view, _, _, cx| view.request_close(cx))),
             );
         div()
             .id("launcher-titlebar")
@@ -841,7 +860,12 @@ impl Launcher {
                 MouseButton::Left,
                 cx.listener(|view, event: &gpui::MouseDownEvent, window, cx| {
                     if event.click_count == 2 {
-                        window.zoom_window();
+                        if let Err(error) = crate::launcher_window::toggle_maximize(window) {
+                            view.controller
+                                .lock()
+                                .unwrap()
+                                .note("ERR", format!("[launcher] {error:#}"));
+                        }
                     } else if let Err(error) = crate::launcher_window::start_drag(window) {
                         view.controller
                             .lock()
@@ -1060,6 +1084,11 @@ impl Launcher {
                     if view.tab == Tab::ModSettings && !view.finish_mod_settings_edit(cx) {
                         return;
                     }
+                    if tab == Tab::Mods {
+                        view.open_mods_tab(cx);
+                        return;
+                    }
+                    view.remember_mods_scroll();
                     view.tab = tab;
                     view.mods_bell.ring();
                     view.show_logger = false;
@@ -1110,6 +1139,7 @@ impl Launcher {
                                 .child(icon("tune", if selected { p.accent() } else { p.muted() }, 14.))
                                 .child(div().truncate().child(page.title.clone()))
                                 .on_click(cx.listener(|view, _, _, cx| {
+                                    view.remember_mods_scroll();
                                     view.tab = Tab::ModSettings;
                                     view.show_logger = false;
                                     cx.notify();
@@ -1525,12 +1555,39 @@ impl Launcher {
             })
             .into_any_element()
     }
+    /// Picks which Get Mods entries are listed, also for the next time the app starts.
+    fn show_offers(&mut self, filter: StoreFilter, cx: &mut Context<Self>) {
+        self.store_filter = filter;
+        let mut controller = self.controller.lock().unwrap();
+        if let Err(error) = controller.set_store_filter(filter) {
+            controller.note("WARN", format!("[launcher] Could not save the Get Mods filter: {error:#}"));
+        }
+        cx.notify();
+    }
     /// Every mod but the core ones, each with a button that adds it. Installed ones are dimmed.
-    fn store_page(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn store_page(&self, p: Palette, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
         let running = self.state.engine.is_some();
         let shown = self.offers_shown();
         let body: AnyElement = if shown.is_empty() {
-            div().p(px(32.)).flex().justify_center().text_color(rgb(p.muted())).child("No mods match.").into_any_element()
+            div()
+                .p(px(32.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(12.))
+                .text_color(rgb(p.muted()))
+                .child("No mods match.")
+                .child(
+                    settings_action("clear-store-search", p)
+                        .child("Show all mods")
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.filter_text.clear();
+                            view.filter
+                                .update(cx, |input, cx| input.set_text(String::new(), cx));
+                            view.show_offers(StoreFilter::All, cx);
+                        })),
+                )
+                .into_any_element()
         } else {
             let mut grid = div().w_full().flex().flex_col().gap(px(8.)).p(px(10.));
             for pair in shown.chunks(2) {
@@ -1559,13 +1616,29 @@ impl Launcher {
         let all = if total == 0 { "Install All".to_owned() } else { format!("Install All ({})", store::megabytes(total)) };
         let complete = self.state.offers.iter().all(|offer| offer.installed);
         let top = match self.mod_download() {
-            Some((title, transfer)) => download_line(title, transfer, false, p),
-            None => div().min_w_0().text_size(px(13.)).text_color(rgb(p.muted())).child(if complete {
+            Some((title, transfer)) => download_line(title, transfer, narrow, p),
+            None => div().min_w_0().truncate().text_size(px(13.)).text_color(rgb(p.muted())).child(if complete {
                 "You have every mod."
             } else {
                 "Pick the mods you want. They are switched on right away."
             }),
         };
+        let filter_segments = segments(p)
+            .child(
+                segment("store-filter-all", self.store_filter == StoreFilter::All, p.muted(), p)
+                    .child("All")
+                    .on_click(cx.listener(|view, _, _, cx| view.show_offers(StoreFilter::All, cx))),
+            )
+            .child(
+                segment("store-filter-installed", self.store_filter == StoreFilter::Installed, p.muted(), p)
+                    .child("Installed")
+                    .on_click(cx.listener(|view, _, _, cx| view.show_offers(StoreFilter::Installed, cx))),
+            )
+            .child(
+                segment("store-filter-not-installed", self.store_filter == StoreFilter::NotInstalled, p.muted(), p)
+                    .child("Not Installed")
+                    .on_click(cx.listener(|view, _, _, cx| view.show_offers(StoreFilter::NotInstalled, cx))),
+            );
         div()
             .size_full()
             .flex()
@@ -1579,6 +1652,7 @@ impl Launcher {
                     .flex()
                     .items_center()
                     .gap(px(12.))
+                    .child(filter_segments)
                     .child(top.flex_1())
                     .when(!complete, |d| {
                         d.child(
@@ -1691,6 +1765,7 @@ impl Launcher {
         let installed = offer.installed && !matches!(progress, Progress::Waiting | Progress::Downloading(_));
         let (about, ink) = match &progress {
             Progress::Failed(error) if !installed => (error.clone(), p.bad()),
+            _ if installed => (offer.about.clone(), p.faint()),
             _ => (offer.about.clone(), p.muted()),
         };
         let button = if installed {
@@ -1698,13 +1773,19 @@ impl Launcher {
             div()
                 .debug_selector(move || name)
                 .flex_shrink_0()
-                .h(px(30.))
+                .h(px(28.))
+                .px(px(9.))
                 .flex()
                 .items_center()
                 .gap(px(5.))
-                .text_size(px(12.5))
+                .rounded(px(7.))
+                .border_1()
+                .border_color(tint_alpha(p.good(), if p.bright { 0.34 } else { 0.28 }))
+                .bg(tint_alpha(p.good(), if p.bright { 0.13 } else { 0.10 }))
+                .text_size(px(12.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(icon("check", p.ink(), 14.))
+                .text_color(rgb(p.good()))
+                .child(icon("check", p.good(), 13.))
                 .child("Installed")
                 .into_any_element()
         } else {
@@ -1712,7 +1793,6 @@ impl Launcher {
         };
         div()
             .relative()
-            .when(installed, |d| d.opacity(0.62))
             .w_full()
             // Room for two lines of text, so that the cards line up.
             .h(px(88.))
@@ -1722,8 +1802,16 @@ impl Launcher {
             .gap(px(12.))
             .rounded(px(10.))
             .border_1()
-            .border_color(tint_alpha(p.ink(), 0.09))
-            .bg(tint_alpha(p.ink(), 0.02))
+            .border_color(if installed {
+                tint_alpha(p.ink(), if p.bright { 0.07 } else { 0.055 })
+            } else {
+                tint_alpha(p.accent(), if p.bright { 0.52 } else { 0.45 })
+            })
+            .bg(if installed {
+                tint_alpha(p.ink(), if p.bright { 0.015 } else { 0.01 })
+            } else {
+                tint_alpha(p.ink(), if p.bright { 0.08 } else { 0.065 })
+            })
             .child(
                 div()
                     .flex_1()
@@ -1731,11 +1819,13 @@ impl Launcher {
                     .flex()
                     .flex_col()
                     .gap(px(4.))
+                    .when(installed, |d| d.opacity(0.68))
                     .child(
                         div()
                             .truncate()
                             .text_size(px(13.5))
                             .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(if installed { p.faint() } else { p.ink() }))
                             .child(offer.name.clone()),
                     )
                     .child(
@@ -1878,6 +1968,7 @@ impl Launcher {
                     .child(
                         div()
                             .id("installed-mods-scroll")
+                            .track_scroll(&self.mods_scroll)
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
@@ -2695,6 +2786,58 @@ impl Launcher {
             true,
             p,
         );
+        let minimize_on_close = self.state.minimize_on_close;
+        let window_band = settings_band(
+            "Window",
+            None,
+            None,
+            div().child(
+                div()
+                    .id("minimize-on-close")
+                    .debug_selector(|| "minimize-on-close".into())
+                    .flex()
+                    .items_center()
+                    .gap(px(16.))
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(div().text_size(px(13.5)).child("Minimize to tray on close"))
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .text_color(rgb(p.faint()))
+                                    .child("Closing the window hides it to the system tray instead of exiting. Quit from the tray icon or Ctrl+Q."),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(if minimize_on_close { p.accent() } else { p.faint() }))
+                            .child(div().w(px(24.)).flex().justify_end().child(if minimize_on_close { "On" } else { "Off" }))
+                            .child(switch_track(p, minimize_on_close, true)),
+                    )
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        let enabled = !view.state.minimize_on_close;
+                        let result = view.controller.lock().unwrap().set_minimize_on_close(enabled);
+                        match result {
+                            Ok(()) => view.state.minimize_on_close = enabled,
+                            Err(error) => view.appearance_error = Some(format!("{error:#}")),
+                        }
+                        cx.notify();
+                    })),
+            ),
+            false,
+            p,
+        );
         div()
             .id("settings-scroll")
             .size_full()
@@ -2712,6 +2855,7 @@ impl Launcher {
                     .child(appearance)
                     .child(self.fast_connect_band(p, cx))
                     .child(log)
+                    .child(window_band)
                     .child(about),
             )
             .into_any_element()
@@ -2787,7 +2931,7 @@ impl Render for Launcher {
             match self.tab {
                 Tab::Logs => self.log_page(p, cx),
                 Tab::Mods => self.mods_page(p, narrow, cx),
-                Tab::Store => self.store_page(p, cx),
+                Tab::Store => self.store_page(p, narrow, cx),
                 Tab::Settings => self.settings_page(p, cx),
                 Tab::ModSettings => match self.mod_settings_tab.as_ref() {
                     Some(page) if page.id == "dynamic-day" => well(self.dynamic_day_page(p, cx)),
@@ -2809,6 +2953,7 @@ impl Render for Launcher {
                 },
             }
         };
+        let maximized = window.is_maximized();
         let sheen = p.sheen(((if p.bright { 0.36 } else { 0.14 }) * p.scale()).min(0.36));
         let body = div()
             .relative()
@@ -2817,13 +2962,13 @@ impl Render for Launcher {
             .w_full()
             .flex()
             .flex_col()
-            .rounded_b(px(17.))
+            .rounded_b(px(if maximized { 0. } else { 17. }))
             .bg(tint_alpha(p.tint, 0.22 * p.scale()))
             .child(
                 div()
                     .absolute()
                     .inset_0()
-                    .rounded_b(px(17.))
+                    .rounded_b(px(if maximized { 0. } else { 17. }))
                     .bg(linear_gradient(
                         135.,
                         linear_color_stop(sheen, 0.),
@@ -2862,7 +3007,7 @@ impl Render for Launcher {
                 }
             }))
             .size_full()
-            .rounded(px(18.))
+            .rounded(px(if maximized { 0. } else { 18. }))
             .overflow_hidden()
             .border_1()
             .border_color(tint_alpha(0xffffff, 0.20))
@@ -2872,7 +3017,7 @@ impl Render for Launcher {
             .text_color(rgb(p.ink()))
             .flex()
             .flex_col()
-            .child(self.titlebar(p, cx))
+            .child(self.titlebar(p, window, cx))
             .child(body)
             .on_mouse_move(cx.listener(|view, event: &gpui::MouseMoveEvent, _, cx| {
                 if view.slider_dragging && event.dragging() {

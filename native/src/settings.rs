@@ -266,6 +266,12 @@ impl Settings {
             "barsetrum.js" => (None, json!({"enabled":false})),
             "afker" => (Some(81.3), json!({"enabled":true,"logs":false})),
             "auto-wine" => (Some(1.0), json!({"enabled":true})),
+            crate::aacoin::ID => (Some(1.0), crate::aacoin::defaults()),
+            crate::auto_ice_lances::ID => (Some(1.0), crate::auto_ice_lances::defaults()),
+            crate::sorc_arcane_pulse_charge::ID => {
+                (Some(1.0), crate::sorc_arcane_pulse_charge::defaults())
+            }
+            crate::sorc_fusion_counter::ID => (Some(1.0), crate::sorc_fusion_counter::defaults()),
             "true-everful-nostrum" => (Some(3.0), crate::everful_nostrum::defaults()),
             "ngsp_100" => (None, crate::mods::ngsp::defaults()),
             "auto-boss-cards" => (Some(3.0), crate::auto_boss_cards::defaults()),
@@ -442,6 +448,17 @@ impl Settings {
                         } else if id == "resistance-tracker" {
                             saved["data"] =
                                 crate::resistance_tracker::migrate_settings(saved["data"].take());
+                        } else if id == crate::aacoin::ID {
+                            saved["data"] = crate::aacoin::migrate_settings(saved["data"].take());
+                        } else if id == crate::auto_ice_lances::ID {
+                            saved["data"] =
+                                crate::auto_ice_lances::migrate_settings(saved["data"].take());
+                        } else if id == crate::sorc_arcane_pulse_charge::ID {
+                            saved["data"] =
+                                crate::sorc_arcane_pulse_charge::migrate_settings(saved["data"].take());
+                        } else if id == crate::sorc_fusion_counter::ID {
+                            saved["data"] =
+                                crate::sorc_fusion_counter::migrate_settings(saved["data"].take());
                         } else if matches!(id, "auto-boss-cards" | "achievement-tracker" | "true-everful-nostrum") {
                             if let (Some(data), Some(defaults)) =
                                 (saved["data"].as_object_mut(), defaults.as_object())
@@ -458,10 +475,17 @@ impl Settings {
                     data.as_object_mut()
                         .unwrap()
                         .extend(saved.as_object().unwrap().clone());
-                    let data = if id == "resistance-tracker" {
-                        crate::resistance_tracker::migrate_settings(data)
-                    } else {
-                        data
+                    let data = match id {
+                        "resistance-tracker" => crate::resistance_tracker::migrate_settings(data),
+                        crate::aacoin::ID => crate::aacoin::migrate_settings(data),
+                        crate::auto_ice_lances::ID => crate::auto_ice_lances::migrate_settings(data),
+                        crate::sorc_arcane_pulse_charge::ID => {
+                            crate::sorc_arcane_pulse_charge::migrate_settings(data)
+                        }
+                        crate::sorc_fusion_counter::ID => {
+                            crate::sorc_fusion_counter::migrate_settings(data)
+                        }
+                        _ => data,
                     };
                     json!({"version":target,"data":data})
                 }
