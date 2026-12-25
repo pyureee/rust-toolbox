@@ -212,6 +212,10 @@ impl Rules {
             (GUNNER, 15, _) => {
                 merged.remove("fixedSpeed");
             }
+            // Divine Charge's `*` rule sets `noRetry` for its granted releases; charging still retries.
+            (PRIEST, 28, 0) => {
+                merged.remove("noRetry");
+            }
             // The chained version gets the talent of the skill, too.
             (MYSTIC, 23, 30) => {
                 merged.insert("talents".into(), json!([882330]));
@@ -224,6 +228,7 @@ impl Rules {
 }
 
 const ARCHER: u32 = 5;
+const PRIEST: u32 = 6;
 const MYSTIC: u32 = 7;
 const GUNNER: u32 = 9;
 /// The archer's talent that charges Radiant Arrow faster.

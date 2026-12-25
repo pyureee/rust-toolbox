@@ -829,3 +829,66 @@ fn mixed_stage_movable_skill_tracks_position_only_on_movable_stages() {
     assert!((loc_end.x - 250.0).abs() < 0.01 && (loc_end.y - 140.0).abs() < 0.01, "{loc_end:?}");
     assert!((w_end - 1.2).abs() < 0.01, "{w_end}");
 }
+
+#[test]
+fn priest_divine_charge_retries_stops_on_release_and_no_retry_rejects_immediately() {
+    let Some(mut sandbox) = Sandbox::new() else { return; };
+    let login = json!({"gameId":111,"templateId":10107,"alive":true,"name":"Priest"});
+    sandbox.packet("S_LOGIN", 14, login, false);
+    sandbox.packet("S_SPAWN_ME", 3, json!({"gameId":111,"alive":true}), false);
+    sandbox.library.seed_guide_reference(
+        json!({
+            "gameId":111,"templateId":10107,"job":6,"alive":true,
+            "inven":{"weapon":true},"attackSpeed":110,"attackSpeedBonus":95,"stamina":1000
+        }),
+        json!({"gameId":222}),
+    );
+    sandbox.dispatch.emitted_packets.clear();
+
+    let press = |sandbox: &mut Sandbox, down: bool| {
+        let data = json!({"skill":280200,"press":down,"loc":{"x":100.0,"y":200.0,"z":300.0},"w":0.25});
+        sandbox.packet("C_PRESS_SKILL", 4, data, false).1.is_some()
+    };
+    let reject = |sandbox: &mut Sandbox, id: u32| {
+        sandbox.packet("S_CANNOT_START_SKILL", 4, json!({"skill":{"type":1,"id":id}}), false).1.is_some()
+    };
+
+    // 1. Reproduces chargeghost.txt 20:00:00: initial 280200 press is rejected while the prior
+    //    skill is finishing on the server, then the 25 ms retry succeeds and confirms the charge.
+    assert!(press(&mut sandbox, true));
+    assert_eq!(sandbox.shown(), ["play 280200 part 0"]);
+    sandbox.wait(14);
+    assert!(!reject(&mut sandbox, 280200));
+    assert!(sandbox.shown().is_empty());
+    assert_eq!(sandbox.wait(11), ["C_PRESS_SKILL 280200"]);
+    let server0 = json!({
+        "skill":280200,"gameId":111,"templateId":10107,"id":42,"stage":0,
+        "loc":{"x":100.0,"y":200.0,"z":300.0},"dest":{"x":0.0,"y":0.0,"z":0.0},"w":0.25,
+        "speed":1.952,"projectileSpeed":1.952,"effectScale":1.0,"animSeq":[]
+    });
+    assert!(sandbox.packet(STAGE.0, STAGE.1, server0, false).1.is_none());
+    // Confirmed: no second retry fires at +50 ms, and no timeout fires later.
+    assert!(sandbox.wait(300).is_empty());
+    // Clean up cast before next scenario.
+    sandbox.actor.reset(&mut sandbox.dispatch, false, true).unwrap();
+    sandbox.shown();
+
+    // 2. Safeguard: releasing (press:0) before the 25 ms retry fires cancels pending retries so
+    //    no stale press:1 is ever sent after press:0.
+    assert!(press(&mut sandbox, true));
+    assert_eq!(sandbox.shown(), ["play 280200 part 0"]);
+    assert!(sandbox.wait(15).is_empty());
+    assert!(press(&mut sandbox, false));
+    assert!(sandbox.wait(60).is_empty(), "No C_PRESS_SKILL retry may fire after press:0");
+    // A rejection for that initial press now ends the unconfirmed cast immediately.
+    assert!(!reject(&mut sandbox, 280200));
+    assert_eq!(sandbox.shown(), ["end 280200 type 99"]);
+
+    // 3. Granted release (280213) keeps noRetry: true and ends immediately on rejection rather
+    //    than ghosting until NO ANSWER.
+    let release = json!({"skill":280213,"loc":{"x":100.0,"y":200.0,"z":300.0},"w":0.25});
+    assert!(sandbox.packet("C_START_SKILL", 7, release, false).1.is_some());
+    assert_eq!(sandbox.shown(), ["play 280213 part 0"]);
+    assert!(!reject(&mut sandbox, 280213));
+    assert_eq!(sandbox.shown(), ["end 280213 type 99"]);
+}

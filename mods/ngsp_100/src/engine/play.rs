@@ -54,6 +54,7 @@ pub(super) struct Play {
     /// The server's number for it.
     action: u32,
     sent: u32,
+    max_sent: u32,
     rejected: u32,
     /// The part the server is at.
     server: Option<(u32, u64)>,
@@ -72,6 +73,7 @@ pub(super) struct Play {
     locks: HashMap<u32, Option<u64>>,
     stage_timer: Option<u64>,
     answer_timer: Option<u64>,
+    retry_timer: Option<u64>,
     chained_active: bool,
     chained_pending: bool,
     pub(super) carried: bool,
@@ -441,6 +443,22 @@ impl Ngsp {
         let letting_go = name == "C_PRESS_SKILL" && packet.get("press") != Some(&F::Bool(true));
         let instant = job == BERSERKER && base(pressed.id) == 10 && self.has(&session.play, INSTANT_CHARGE);
         if letting_go && !(session.play.chained_active && job == BERSERKER && base(pressed.id) == 15) {
+            if !session.play.confirmed
+                && session
+                    .play
+                    .current
+                    .is_some_and(|now| now.local && base(now.skill.id) == base(pressed.id))
+            {
+                let play = &mut session.play;
+                self.cancel(&mut play.retry_timer);
+                play.max_sent = play.sent.max(1);
+                if play.rejected >= play.sent.max(1) {
+                    self.note(|| format!("REJECTED skill:{}", pressed.id));
+                    play.casts.remove(&base(pressed.id));
+                    self.end(session, out, NO_ANSWER, 0.0, None);
+                    return P::Pass;
+                }
+            }
             if !instant {
                 self.let_go(session, out, pressed, &rule, at, job);
             }
@@ -566,7 +584,7 @@ impl Ngsp {
             () if truthy(&rule["delayedRetry"]) => DELAYED_RETRIES,
             () => (rule["maxRetryCount"].as_u64().map_or(RETRIES.0, |most| RETRIES.0.min(most as u32)), RETRIES.1),
         };
-        self.asked(session, target.id, wait + u64::from(retries) * pause);
+        self.asked(session, target.id, wait + u64::from(retries) * pause, retries);
         self.begin(session, out, cast, job);
         if matches!(name, "C_START_INSTANCE_SKILL" | "C_START_COMBO_INSTANT_SKILL") {
             let list = |key: &str| packet.get(key).map_or_else(|| json!([]), toolbox_plugin::game_model::value);
@@ -578,34 +596,38 @@ impl Ngsp {
         self.gain(&mut session.play, &rule["addAbnormal"], speed);
         if retries > 0 {
             let fields = Value::Object(toolbox_plugin::game_model::packet(packet));
-            self.again(session.next_id, (name, version, fields), retries, pause);
+            self.again(session, session.next_id, (name, version, fields), retries, pause);
         }
         P::Pass
     }
 
     /// Sends the press again until the server answered it.
-    fn again(self: &Arc<Self>, id: u32, press: (&'static str, u32, Value), left: u32, pause: u64) {
-        self.later(pause as f64, move |actor, session, out| {
+    fn again(self: &Arc<Self>, session: &mut Session, id: u32, press: (&'static str, u32, Value), left: u32, pause: u64) {
+        self.cancel(&mut session.play.retry_timer);
+        session.play.retry_timer = self.later(pause as f64, move |actor, session, out| {
             let play = &mut session.play;
+            play.retry_timer = None;
             if play.confirmed || !play.current.is_some_and(|now| now.local && now.id == id | FIRST_LOCAL_ID) {
                 return;
             }
             play.sent += 1;
             out.push(press.clone());
             if left > 1 {
-                actor.again(id, press.clone(), left - 1, pause);
+                actor.again(session, id, press.clone(), left - 1, pause);
             }
         });
     }
 
     /// The next skill played here waits for the server's answer.
-    fn asked(&self, session: &mut Session, skill: u32, wait: u64) {
+    fn asked(&self, session: &mut Session, skill: u32, wait: u64, retries: u32) {
         let now = (self.clock)();
         let play = &mut session.play;
+        self.cancel(&mut play.retry_timer);
         play.casts.insert(base(skill), now + wait);
         play.open.retain(|(_, _, until)| now <= *until);
         play.open.push((skill, session.next_id | FIRST_LOCAL_ID, now + wait));
-        (play.confirmed, play.sent, play.rejected, play.server) = (false, 1, 0, None);
+        (play.confirmed, play.sent, play.max_sent, play.rejected, play.server) =
+            (false, 1, 1 + retries, 0, None);
     }
 
     fn begin(self: &Arc<Self>, session: &mut Session, out: &mut Out, cast: Cast, job: u32) {
@@ -632,7 +654,7 @@ impl Ngsp {
         let next = with_sub(skill, to as u32);
         let Some(rule) = self.rule(session, next) else { return };
         let speed = number(&rule["fixedSpeed"]).unwrap_or_else(|| self.attack_speed(&session.play, job));
-        self.asked(session, next.id, self.timeout());
+        self.asked(session, next.id, self.timeout(), 0);
         let motion = Motion { real: speed, speed, animation_speed: speed, effect_scale: 1.0, stamina: 0.0, distance: 1.0, animation: Value::Null, scale_bonus: 1.0 };
         self.begin(session, out, Cast { skill: next, rule: rule.clone(), stage: 0, motion, moving: false, distance: 0.0, slow: 1.0 }, job);
         self.gain(&mut session.play, &rule["addAbnormal"], speed);
@@ -710,6 +732,7 @@ impl Ngsp {
     fn stop_timers(&self, play: &mut Play) {
         self.cancel(&mut play.stage_timer);
         self.cancel(&mut play.answer_timer);
+        self.cancel(&mut play.retry_timer);
     }
 
     fn walk(play: &mut Play, distance: f64, facing: Option<f64>) {
@@ -887,6 +910,7 @@ impl Ngsp {
                     });
                     play.confirmed = true;
                     play.action = id;
+                    self.cancel(&mut play.retry_timer);
                 } else {
                     self.note(|| format!("late answer skill:{}", skill.id));
                 }
@@ -943,7 +967,7 @@ impl Ngsp {
         }
         if !play.confirmed && play.current.is_some_and(|now| now.local && base(now.skill.id) == base(skill.id)) {
             play.rejected += 1;
-            if play.rejected >= play.sent.max(1) && play.sent > RETRIES.0 {
+            if play.rejected >= play.sent.max(1) && play.sent >= play.max_sent.max(1) {
                 self.note(|| format!("REJECTED skill:{}", skill.id));
                 play.casts.remove(&base(skill.id));
                 self.end(session, out, NO_ANSWER, 0.0, None);
