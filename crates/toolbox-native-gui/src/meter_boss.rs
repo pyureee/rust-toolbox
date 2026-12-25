@@ -236,7 +236,7 @@ impl Render for BossWindow {
         } * scale;
         if self.height != height {
             self.height = height;
-            window.resize(size(px(400. * scale), px(height)));
+            crate::meter_geometry::resize(window, size(px(400. * scale), px(height)), cx.foreground_executor());
         }
         let a = &self.preferences.appearance;
         let korean = self.preferences.language == "ko-KR";

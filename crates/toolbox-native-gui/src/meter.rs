@@ -113,6 +113,15 @@ fn displayed_players<'a>(
     players.truncate(preferences.shown_players);
     players
 }
+/// "Hide when there's no fight" hides the meter then.
+fn has_nothing_to_show(view: Option<&View>, preferences: &Preferences) -> bool {
+    let advanced = &preferences.advanced;
+    advanced.invisible_when_no_stats
+        && !advanced.always_visible
+        && view.is_none_or(|view| {
+            view.summary.players.is_empty() && view.bosses.is_empty() && view.encounters.is_empty()
+        })
+}
 /// Room for the 1, 2, 3… place number in front of each player row.
 const ROW_PAD: f32 = 6.;
 pub fn refresh_interval(updates_per_second: u32) -> Duration {
@@ -146,14 +155,10 @@ impl MeterWindow {
         let preferences = controller.lock().unwrap().meter_preferences()?;
         let initial_ups = preferences.updates_per_second;
         let s = preferences.scale;
-        let collapsed =
-            !preferences.advanced.always_visible && preferences.advanced.invisible_when_no_stats;
-        let idle_width = if collapsed { 78. } else { 235. };
-        let idle_height = if collapsed { 24. } else { 60. };
         let footer_space = if preferences.click_through { 0. } else { 35. };
         let mut bounds = Bounds::centered(
             None,
-            size(px(idle_width * s), px((idle_height + footer_space) * s)),
+            size(px(235. * s), px((60. + footer_space) * s)),
             cx,
         );
         let p = point(
@@ -239,9 +244,10 @@ impl MeterWindow {
                                 if placed.changed {
                                     cx.notify();
                                 }
-                                #[cfg(windows)]
                                 if visible && !placed.moving {
-                                    crate::meter_window::follow_game(view.preferences.topmost);
+                                    let idle = has_nothing_to_show(view.views.first(), &view.preferences)
+                                        .then_some((&*window, view.hovered));
+                                    crate::meter_window::follow_game(view.preferences.topmost, idle);
                                 }
                                 if visible {
                                     let inside = placed.moving
@@ -870,12 +876,7 @@ impl Render for MeterWindow {
         let active = self.views.first();
         let empty =
             active.is_none_or(|view| view.summary.players.is_empty() && view.encounters.is_empty());
-        let no_stats = active.is_none_or(|view| {
-            view.summary.players.is_empty() && view.bosses.is_empty() && view.encounters.is_empty()
-        });
-        let collapsed =
-            no_stats && !p.advanced.always_visible && p.advanced.invisible_when_no_stats;
-        let footer = self.hovered && !p.click_through && !(collapsed && !self.hovered);
+        let footer = self.hovered && !p.click_through;
         if s.to_bits() != self.measure_scale_bits || self.measure_cache.len() > 2048 {
             self.measure_cache.clear();
             self.measure_scale_bits = s.to_bits();
@@ -975,33 +976,14 @@ impl Render for MeterWindow {
                 None
             }
         });
-        let width =
-            if collapsed && !self.hovered {
-                78. * s
-            } else if empty {
-                235. * s
-            } else {
-                (ROW_PAD * s + 25. * s + name_width + widths.iter().sum::<f32>() + 12. * s)
-                    .max(if !a.hide_general { 300. * s } else { 235. * s })
-            };
+        let width = if empty {
+            235. * s
+        } else {
+            (ROW_PAD * s + 25. * s + name_width + widths.iter().sum::<f32>() + 12. * s)
+                .max(if !a.hide_general { 300. * s } else { 235. * s })
+        };
         let mut content = div().relative().flex().flex_col();
-        if collapsed && !self.hovered {
-            content = content.child(
-                div()
-                    .h(px(24. * s))
-                    .px(px(10. * s))
-                    .flex()
-                    .items_center()
-                    .gap(px(6. * s))
-                    .child(icon("Svg.Settings", 12. * s, 0xffc3cbd6))
-                    .child(
-                        div()
-                            .text_size(px(11.5 * s))
-                            .text_color(rgb(theme::MUTED))
-                            .child("Shinra"),
-                    ),
-            );
-        } else if empty {
+        if empty {
             let status_text: String = active
                 .map(|view| {
                     if !view.server_name.is_empty() {
@@ -1577,9 +1559,7 @@ impl Render for MeterWindow {
                     .child(error.clone()),
             );
         }
-        let main_height = if collapsed && !self.hovered {
-            24. * s
-        } else if empty {
+        let main_height = if empty {
             60. * s
         } else {
             (36. + if a.hide_general { 0. } else { 30. }
@@ -1745,7 +1725,7 @@ fn apply_native_window(topmost: bool) {
 }
 #[cfg(test)]
 mod tests {
-    use super::refresh_interval;
+    use super::{has_nothing_to_show, refresh_interval, Preferences};
     use std::time::Duration;
 
     #[test]
@@ -1756,6 +1736,15 @@ mod tests {
         assert_eq!(refresh_interval(4), Duration::from_millis(250));
         assert_eq!(refresh_interval(60), Duration::from_millis(16));
         assert_eq!(refresh_interval(120), Duration::from_millis(16));
+    }
+    #[test]
+    fn without_a_fight_the_meter_hides_only_if_its_switches_say_so() {
+        for (hide, always, nothing) in [(true, false, true), (true, true, false), (false, false, false), (false, true, false)] {
+            let mut preferences = Preferences::default();
+            preferences.advanced.invisible_when_no_stats = hide;
+            preferences.advanced.always_visible = always;
+            assert_eq!(has_nothing_to_show(None, &preferences), nothing, "{hide} {always}");
+        }
     }
 }
 #[cfg(feature = "ui-verify")]

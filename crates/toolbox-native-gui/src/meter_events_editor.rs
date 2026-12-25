@@ -1531,7 +1531,7 @@ fn result<K>(id: &str, entry: &Entry<K>) -> Stateful<Div> {
 }
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let _ = crate::meter_window::apply_interactive(window, true);
+        let _ = crate::meter_window::apply_interactive(window);
         let mut classes = div().flex().flex_wrap().gap(px(4.));
         for class in 0..=13 {
             let name = if class == 0 { "All classes" } else { presentation::class_name(class) };

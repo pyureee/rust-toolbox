@@ -50,27 +50,50 @@ fn queue_rect(hwnd: HWND, rect: Rect, executor: &gpui::ForegroundExecutor) {
     // Windows sends WM_SIZE synchronously. Queue this outside the borrowed GPUI
     // view/app so its resize callback can update the viewport before painting.
     executor
-        .spawn(async move {
-            unsafe {
-                let hwnd = hwnd as HWND;
-                let mut process = 0;
-                GetWindowThreadProcessId(hwnd, &mut process);
-                if IsWindow(hwnd) != 0
-                    && process == windows_sys::Win32::System::Threading::GetCurrentProcessId()
-                {
-                    SetWindowPos(
-                        hwnd,
-                        std::ptr::null_mut(),
-                        rect.x,
-                        rect.y,
-                        rect.width,
-                        rect.height,
-                        SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER,
-                    );
-                }
-            }
-        })
+        .spawn(async move { set_rect(hwnd as HWND, rect) })
         .detach();
+}
+fn set_rect(hwnd: HWND, rect: Rect) {
+    unsafe {
+        let mut process = 0;
+        GetWindowThreadProcessId(hwnd, &mut process);
+        if IsWindow(hwnd) != 0
+            && process == windows_sys::Win32::System::Threading::GetCurrentProcessId()
+        {
+            SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                rect.x,
+                rect.y,
+                rect.width,
+                rect.height,
+                SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER,
+            );
+        }
+    }
+}
+/// Changes the size of a window over the game. GPUI's own resize also activates the window, which
+/// can take the game out of the foreground in the middle of a fight.
+pub fn resize(window: &gpui::Window, size: gpui::Size<gpui::Pixels>, executor: &gpui::ForegroundExecutor) {
+    let Some(hwnd) = handle(window) else {
+        return;
+    };
+    let hwnd = hwnd as isize;
+    let pixels = |value: gpui::Pixels| (f32::from(value) * window.scale_factor()).round() as i32;
+    let (width, height) = (pixels(size.width), pixels(size.height));
+    executor
+        .spawn(async move { set_size(hwnd as HWND, width, height) })
+        .detach();
+}
+fn set_size(hwnd: HWND, width: i32, height: i32) {
+    let (mut outer, mut client): (RECT, RECT) = unsafe { std::mem::zeroed() };
+    if unsafe { GetWindowRect(hwnd, &mut outer) == 0 || GetClientRect(hwnd, &mut client) == 0 } {
+        return;
+    }
+    let mut rect = read_rect(outer);
+    rect.width += width - (client.right - client.left);
+    rect.height += height - (client.bottom - client.top);
+    set_rect(hwnd, rect);
 }
 /// Puts a new window exactly at its saved place. GPUI leaves room for a title bar that
 /// these windows do not have, so they open a few pixels off and would creep on every save.
@@ -243,5 +266,42 @@ impl Geometry {
             self.moving = false;
         }
         update
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
+
+    #[test]
+    fn a_window_over_the_game_changes_its_size_without_becoming_active() {
+        // Never shown, and off the screen.
+        let class: Vec<u16> = "STATIC".encode_utf16().chain(Some(0)).collect();
+        let none = std::ptr::null_mut();
+        let style = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
+        let hwnd = unsafe {
+            CreateWindowExW(style, class.as_ptr(), std::ptr::null(), WS_POPUP, -32000, -32000, 260, 60, none, none, none, std::ptr::null())
+        };
+        assert!(!hwnd.is_null(), "{}", std::io::Error::last_os_error());
+        set_size(hwnd, 400, 90);
+        let mut outer: RECT = unsafe { std::mem::zeroed() };
+        unsafe { GetWindowRect(hwnd, &mut outer) };
+        let active = unsafe { GetActiveWindow() };
+        unsafe { DestroyWindow(hwnd) };
+        assert_eq!((outer.left, outer.top, outer.right - outer.left, outer.bottom - outer.top), (-32000, -32000, 400, 90));
+        assert_ne!(active, hwnd, "It took the focus");
+    }
+    #[test]
+    fn the_windows_of_a_fight_do_not_use_the_resize_that_activates() {
+        for (name, source) in [
+            ("meter", include_str!("meter.rs")),
+            ("boss", include_str!("meter_boss.rs")),
+            ("breakdown", include_str!("meter_details.rs")),
+            ("debuffs", include_str!("meter_encounter.rs")),
+            ("alerts", include_str!("meter_notify.rs")),
+        ] {
+            assert!(!source.contains("window.resize("), "{name}");
+            assert!(source.contains("focus: false"), "{name}");
+        }
     }
 }

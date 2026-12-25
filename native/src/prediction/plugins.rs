@@ -1114,7 +1114,9 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
                 // Nothing was taken off a version of the skill that is not in the list of skills.
                 let extra = if host.enabled(Some(skill))? { 0. } else { cooldown_adjust(host) };
                 let later = host.now() as f64 + n(&event["cooldown"]) - extra - end;
-                if name == "S_START_COOLTIME_SKILL" && SAME_COOLDOWN.contains(&later) {
+                // Presses are refused until the number of the server is over, so the icon has to end with it.
+                let same = if is_impact_bomb(host, skill) { -5.0..=5.0 } else { SAME_COOLDOWN };
+                if name == "S_START_COOLTIME_SKILL" && same.contains(&later) {
                     return Ok(Some(false));
                 }
                 shown.lock().unwrap().shown.remove(&skill);
@@ -1139,11 +1141,12 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
             options(-110., Some(false), Some(false)),
             |host, dispatch, event, _| {
                 let skill = skill(event);
-                if event["press"] == false
-                    || event["continue"] == true
-                    || !awaits_server_cooldown(host, skill)
-                    || !host.enabled(Some(skill))?
-                {
+                let refuse = if is_impact_bomb(host, skill) {
+                    refuses_impact_bomb(host, skill, event["continue"] == true)
+                } else {
+                    event["continue"] != true && awaits_server_cooldown(host, skill)
+                };
+                if event["press"] == false || !refuse || !host.enabled(Some(skill))? {
                     return Ok(None);
                 }
                 host.send(dispatch, "S_CANNOT_START_SKILL", json!({"skill": event["skill"]}))?;
@@ -1306,6 +1309,17 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
                 - host.action_stage_delay(skill) as f64;
             let delay = typed.cooldown_delay / action.speed_real;
             let state = shared.clone();
+            if is_impact_bomb(host, skill) {
+                let key = start_cooldown(host, dispatch, &state, skill, cooltime, timestamp, delay)?;
+                host.timer(delay, move |host, dispatch| {
+                    let action = host.kernel.core.action_snap();
+                    if !action.in_action || action.last_stage_id != local {
+                        finish_reset(host, dispatch, &state, key)?;
+                    }
+                    Ok(())
+                })?;
+                return Ok(None);
+            }
             let timer = host.timer(delay, move |host, dispatch| {
                 if n(&cooldown(host, skill / 10000, true)["time"]) > timestamp {
                     return Ok(());
@@ -1321,34 +1335,7 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
                 {
                     return Ok(());
                 }
-                let skills = linked_skills(host, skill);
-                let (linked, shown) = predict_cooldown(host, dispatch, &state, skill, skills, cooltime)?;
-                let key = {
-                    let mut state = state.lock().unwrap();
-                    state.next = state
-                        .next
-                        .checked_add(1)
-                        .ok_or_else(|| anyhow::anyhow!("Cooldown owner exhausted"))?;
-                    let key = state.next;
-                    state.pending.insert(
-                        key,
-                        PendingReset {
-                            linked,
-                            shown,
-                            source: skill / 10000,
-                            timestamp,
-                            timer: None,
-                        },
-                    );
-                    key
-                };
-                let pending = state.clone();
-                let timer = host.timer(host.kernel.packet_buffer(0.), move |host, dispatch| {
-                    finish_reset(host, dispatch, &pending, key)
-                })?;
-                if let Some(entry) = state.lock().unwrap().pending.get_mut(&key) {
-                    entry.timer = Some(timer);
-                }
+                start_cooldown(host, dispatch, &state, skill, cooltime, timestamp, 0.)?;
                 Ok(())
             })?;
             shared.lock().unwrap().timer = Some(timer);
@@ -1521,6 +1508,21 @@ fn cooldown_adjust(host: &Host) -> f64 {
     let offset = if host.kernel.library.job() == 9 { 15. } else { 5. };
     (ping - jitter - offset).max(0.)
 }
+/// The server casts it again even on cooldown (53200, then 53230), and the game presses it again before
+/// it handled the answer of the server. So this one skill goes on cooldown as soon as it is cast.
+fn is_impact_bomb(host: &Host, skill: u32) -> bool {
+    host.kernel.library.job() == 11 && skill / 10000 == 5
+}
+/// Whether a press would cast it twice. If the server `granted` it without having put it on cooldown,
+/// the server chained the first press itself, so this one is still the first cast.
+pub(super) fn refuses_impact_bomb(host: &Host, skill: u32, granted: bool) -> bool {
+    is_impact_bomb(host, skill)
+        && host.kernel.core.is_on_cooldown_base(skill / 10000)
+        && (!granted
+            || host.kernel.core.cooldown_snap(skill / 10000, true).is_some_and(|cooldown| {
+                cooldown.time + cooldown.cooldown > host.now() as f64
+            }))
+}
 /// The skill was just used and the server did not say yet how long its cooldown is.
 fn awaits_server_cooldown(host: &Host, skill: u32) -> bool {
     host.kernel.core.cooldown_snap(skill, false).is_some_and(|cooldown| {
@@ -1551,6 +1553,7 @@ fn predict_cooldown(
     used: u32,
     mut skills: Vec<u32>,
     mut cooldown: f64,
+    early: f64,
 ) -> Result<(Vec<PredictedCooldown>, Vec<(u32, f64)>)> {
     let mut known = Vec::new();
     // The tables use 1 for skills whose cooldown only the server can tell.
@@ -1566,6 +1569,10 @@ fn predict_cooldown(
             cooldown = real + if way.is_finite() { way.round() } else { 0. };
             known = versions;
         }
+    }
+    cooldown += early.round();
+    if known.is_empty() && is_impact_bomb(host, used) {
+        known.push(used);
     }
     skills.extend(&known);
     let mut seen = std::collections::BTreeSet::new();
@@ -1587,6 +1594,53 @@ fn predict_cooldown(
         linked.push(PredictedCooldown { skill, owner });
     }
     Ok((linked, shown))
+}
+/// Predicts the cooldown and takes it away again if the server does not answer in time.
+/// It starts `early` ms before the one of the server.
+fn start_cooldown(
+    host: &Host,
+    dispatch: &mut Dispatch,
+    state: &Arc<Mutex<Cooldowns>>,
+    skill: u32,
+    cooldown: f64,
+    timestamp: f64,
+    early: f64,
+) -> Result<u64> {
+    let skills = if host.kernel.library.job() == 9 {
+        gunner_linked_skills(host, skill)
+    } else {
+        linked_skills(host, skill)
+    };
+    let (linked, shown) = predict_cooldown(host, dispatch, state, skill, skills, cooldown, early)?;
+    let key = {
+        let mut state = state.lock().unwrap();
+        state.next = state
+            .next
+            .checked_add(1)
+            .ok_or_else(|| anyhow::anyhow!("Cooldown owner exhausted"))?;
+        let key = state.next;
+        state.pending.insert(
+            key,
+            PendingReset {
+                linked,
+                shown,
+                source: skill / 10000,
+                timestamp,
+                timer: None,
+            },
+        );
+        key
+    };
+    // A second Impact Bomb must not get through because an answer is a bit late.
+    let late = if is_impact_bomb(host, skill) { 300. } else { 0. };
+    let pending = state.clone();
+    let timer = host.timer(early + host.kernel.packet_buffer(late), move |host, dispatch| {
+        finish_reset(host, dispatch, &pending, key)
+    })?;
+    if let Some(entry) = state.lock().unwrap().pending.get_mut(&key) {
+        entry.timer = Some(timer);
+    }
+    Ok(key)
 }
 fn gunner_linked_skills(host: &Host, skill: u32) -> Vec<u32> {
     let mut linked = vec![skill];
@@ -1630,34 +1684,7 @@ fn emulate_gunner_cooldown_with_fallback(
         * (1. - applied.passive_cooldown_rate).max(0.1)
         * (1. - applied.abnorm_cooldown_rate).max(0.1))
     .round();
-    let skills = gunner_linked_skills(host, skill);
-    let (linked, shown) = predict_cooldown(host, dispatch, state, skill, skills, final_cooldown)?;
-    let key = {
-        let mut guard = state.lock().unwrap();
-        guard.next = guard
-            .next
-            .checked_add(1)
-            .ok_or_else(|| anyhow::anyhow!("Cooldown owner exhausted"))?;
-        let key = guard.next;
-        guard.pending.insert(
-            key,
-            PendingReset {
-                linked,
-                shown,
-                source: skill / 10000,
-                timestamp: action_time,
-                timer: None,
-            },
-        );
-        key
-    };
-    let pending = state.clone();
-    let timer = host.timer(host.kernel.packet_buffer(0.), move |host, dispatch| {
-        finish_reset(host, dispatch, &pending, key)
-    })?;
-    if let Some(entry) = state.lock().unwrap().pending.get_mut(&key) {
-        entry.timer = Some(timer);
-    }
+    start_cooldown(host, dispatch, state, skill, final_cooldown, action_time, 0.)?;
     Ok(())
 }
 fn linked_skills(host: &Host, skill: u32) -> Vec<u32> {
@@ -1730,12 +1757,18 @@ fn finish_reset(
     // (30800/30830) updates family 3 and must not mask an unconfirmed fake 30840.
     let exact_only = host.kernel.library.job() == 11
         && entry.linked.iter().any(|item| item.skill == 30840);
+    let mut told = ("S_DECREASE_COOLTIME_SKILL", 0.);
     if !exact_only {
         let source_cd = cooldown(host, entry.source, true);
         if source_cd.is_object()
             && source_cd["cooldown"] != 0
             && n(&source_cd["time"]) > entry.timestamp
         {
+            // Its versions share one cooldown, so taking one away could free the one that was used.
+            if is_impact_bomb(host, entry.source * 10000) {
+                let end = n(&source_cd["time"]) + n(&source_cd["cooldown"]);
+                told = ("S_START_COOLTIME_SKILL", (end - host.now() as f64).max(0.));
+            }
             // Only what the game shows without the server having confirmed it has to go.
             entry.linked.retain(|item| shown.contains(&item.skill));
         }
@@ -1754,7 +1787,7 @@ fn finish_reset(
         if !still_owned {
             continue;
         }
-        send_predicted(host, dispatch, state, "S_DECREASE_COOLTIME_SKILL", item.skill, 0., show)?;
+        send_predicted(host, dispatch, state, told.0, item.skill, told.1, show)?;
     }
     Ok(())
 }

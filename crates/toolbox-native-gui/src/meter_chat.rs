@@ -183,7 +183,7 @@ mod tests {
 }
 impl Render for Chat {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let _ = crate::meter_window::apply_interactive(window, true);
+        let _ = crate::meter_window::apply_interactive(window);
         let a = &self.preferences.appearance;
         let mut body = div()
             .id("meter-chat")

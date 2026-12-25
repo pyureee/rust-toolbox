@@ -249,7 +249,7 @@ mod tests {
 }
 impl Render for History {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let _ = crate::meter_window::apply_interactive(window, true);
+        let _ = crate::meter_window::apply_interactive(window);
         let a = &self.preferences.appearance;
         let column = |width: f32| div().w(px(width)).flex_shrink_0().truncate();
         let mut rows = div()

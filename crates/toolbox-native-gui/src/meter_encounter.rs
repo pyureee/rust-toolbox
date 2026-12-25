@@ -51,6 +51,7 @@ impl EncounterWindow {
                 display_id: crate::meter_window::display_for(bounds, cx),
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: None,
+                focus: false,
                 kind: WindowKind::PopUp,
                 is_resizable: false,
                 window_background: WindowBackgroundAppearance::Transparent,
@@ -194,7 +195,7 @@ impl Render for EncounterWindow {
         let height = (TITLE + content) * s + 2.;
         if self.height != height {
             self.height = height;
-            window.resize(size(px(665. * s), px(height)));
+            crate::meter_geometry::resize(window, size(px(665. * s), px(height)), cx.foreground_executor());
         }
         let mut table = div()
             .id("encounter-buffs")

@@ -29,6 +29,9 @@ struct TraceCounts {
     // Generated S_ACTION_END packets sent to the client: (t, skill, type).
     client_ends: Vec<(u64, u32, u32)>,
     outbound_starts: Vec<(u64, u32, bool)>,
+    // Every packet made for the server, and every cooldown the game was told: (t, skill, ms).
+    outbound: Vec<(u64, Vec<u8>)>,
+    client_cooldowns: Vec<(u64, u32, u32)>,
     server_skill_results: Vec<(u64, u32)>,
 }
 
@@ -169,6 +172,9 @@ fn drain_emitted(rig: &mut Rig, counts: &mut TraceCounts) {
             .get_compiled_definition(&name, Some(version))
             .unwrap();
         let fields = def.parse(&packet.data).unwrap();
+        if packet.outgoing {
+            counts.outbound.push((t, packet.data.to_vec()));
+        }
         let val = crate::game_model::value(&toolbox_core::FieldValue::Object(fields));
         match (packet.outgoing, name.as_str()) {
             (false, "S_ACTION_STAGE") => {
@@ -186,6 +192,9 @@ fn drain_emitted(rig: &mut Rig, counts: &mut TraceCounts) {
                 counts
                     .client_ends
                     .push((t, id(&val["skill"]), id(&val["type"])));
+            }
+            (false, "S_START_COOLTIME_SKILL" | "S_DECREASE_COOLTIME_SKILL") => {
+                counts.client_cooldowns.push((t, id(&val["skill"]), id(&val["cooldown"])));
             }
             (true, "C_START_SKILL") => {
                 counts.outbound_starts.push((

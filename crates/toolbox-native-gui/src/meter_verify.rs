@@ -50,21 +50,26 @@ pub async fn exercise_meter_geometry(
             "combat",
             "hover-combat",
             "idle-again",
-            "collapsed",
-            "hover-collapsed",
+            "hides",
+            "hover-hides",
         ] {
             handle.update(cx, |view, _, cx| {
                 std::sync::Arc::make_mut(&mut view.preferences)
                     .advanced
-                    .invisible_when_no_stats = phase.contains("collapsed");
+                    .invisible_when_no_stats = phase.contains("hides");
                 if phase.contains("combat") {
                     view.render_fixture(cx);
                 } else {
                     view.views.clear();
                 }
                 view.hovered = phase.starts_with("hover");
+                ensure!(
+                    has_nothing_to_show(view.views.first(), &view.preferences) == phase.contains("hides"),
+                    "Wrong about having something to show during {phase}"
+                );
                 cx.notify();
-            })?;
+                Ok(())
+            })??;
             frame(handle, cx).await?;
             let (rect, current_work, dirty, position) =
                 handle.update(cx, |view, window, _| {
@@ -94,7 +99,7 @@ pub async fn exercise_meter_geometry(
             if phase == "idle"
                 || phase == "hover-idle"
                 || phase == "idle-again"
-                || phase == "hover-collapsed"
+                || phase.contains("hides")
             {
                 ensure!(
                     rect == idle.0,

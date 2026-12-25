@@ -1085,7 +1085,7 @@ impl Launcher {
         // Manual requests may raise an existing window. Auto-start keeps
         // its usual non-focusing behavior and the same session controller.
         let result = crate::meter::MeterWindow::open(self.controller.clone(), cx)
-            .and_then(|handle| handle.update(cx, |_, window, _| window.activate_window()));
+            .and_then(|handle| handle.update(cx, |_, window, _| crate::meter_window::bring_up(window)));
         if let Err(error) = result {
             self.controller.lock().unwrap().note("ERR", format!("[Shinra] Opening meter: {error:#}"));
         }

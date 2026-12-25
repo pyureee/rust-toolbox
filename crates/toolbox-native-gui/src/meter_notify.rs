@@ -252,16 +252,11 @@ impl Popup {
         };
         let bounds = Bounds::new(origin, size(px(popup_width(scale)), px(init_height)));
         let prefs_init = effective_prefs;
-        let kind = if prefs_init.topmost {
-            WindowKind::PopUp
-        } else {
-            WindowKind::Normal
-        };
         let handle = cx.open_window(
             WindowOptions {
                 display_id: crate::meter_window::display_for(bounds, cx),
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                kind,
+                kind: WindowKind::PopUp,
                 titlebar: None,
                 focus: false,
                 show: visible,
@@ -355,7 +350,8 @@ impl Render for Popup {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let click_through = self.preferences.advanced.popup_click_through;
         let opacity = 1. - self.preferences.advanced.popup_transparency;
-        let _ = crate::meter_window::apply_overlay(window, self.preferences.topmost, click_through);
+        let _ = crate::meter_window::apply_overlay(window, click_through);
+        crate::meter_window::register(window, self.preferences.topmost);
         let scale = self.preferences.advanced.popup_notification.scale.max(0.5);
         let a = &self.preferences.appearance;
         let width = popup_width(scale);

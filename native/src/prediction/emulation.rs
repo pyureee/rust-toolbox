@@ -709,6 +709,10 @@ impl Emulator {
         if !self.host.enabled(Some(cast.input.skill()))? {
             return self.release_disabled(dispatch, &cast);
         }
+        // Pressed while the first one was still waiting to be cast.
+        if super::plugins::refuses_impact_bomb(&self.host, cast.input.skill(), cast.input.request().by_grant) {
+            return self.cannot_input(dispatch, &cast.input);
+        }
         let gen = self.state.lock().unwrap().generation;
         let h = self.helpers()?;
         if h.hits
@@ -819,6 +823,9 @@ impl Emulator {
             }
             if !self.host.enabled(Some(cast.input.skill()))? {
                 return self.release_disabled(dispatch, &cast);
+            }
+            if super::plugins::refuses_impact_bomb(&self.host, cast.input.skill(), cast.input.request().by_grant) {
+                return self.cannot_input(dispatch, &cast.input);
             }
             if !h.flatten.valid(&self.host, cast.flatten)?
                 || h.hits

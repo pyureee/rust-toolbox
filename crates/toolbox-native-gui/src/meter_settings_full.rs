@@ -2054,7 +2054,7 @@ impl Render for MeterSettings {
             self.initial_size_applied = true;
             window.resize(size(px(800.), px(600.)));
         }
-        let _ = crate::meter_window::apply_interactive(window, true);
+        let _ = crate::meter_window::apply_interactive(window);
         let mut sidebar = div()
             .id("settings-sidebar")
             .w(px(SIDEBAR_WIDTH))

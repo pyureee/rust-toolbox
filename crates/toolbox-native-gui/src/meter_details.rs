@@ -189,13 +189,9 @@ impl DetailsWindow {
                     cx,
                 ))),
                 titlebar: None,
-                focus: visible,
+                focus: false,
                 show: visible,
-                kind: if preferences.topmost {
-                    WindowKind::PopUp
-                } else {
-                    WindowKind::Normal
-                },
+                kind: WindowKind::PopUp,
                 is_resizable: false,
                 window_background: WindowBackgroundAppearance::Transparent,
                 ..Default::default()
@@ -203,6 +199,20 @@ impl DetailsWindow {
             move |window, cx| {
                 window.set_window_title("Shinra Meter — player skills");
                 cx.new(|cx: &mut Context<Self>| {
+                    // The meter takes care of it while it runs, but it can be closed first.
+                    cx.spawn(async move |view, cx| loop {
+                        cx.background_executor().timer(Duration::from_millis(100)).await;
+                        let followed = view.update(cx, |view, cx| {
+                            let meter_runs = cx.try_global::<crate::meter_presence::MeterRunning>().is_some_and(|meter| meter.0);
+                            if visible && !meter_runs {
+                                crate::meter_window::follow_game(view.preferences.topmost, None);
+                            }
+                        });
+                        if followed.is_err() {
+                            break;
+                        }
+                    })
+                    .detach();
                     let poll = controller.clone();
                     cx.spawn(async move |view, cx| {
                         let mut last_selected = selected;
@@ -1019,13 +1029,14 @@ fn badge(image: &str, label: &'static str, text: String, s: f32) -> gpui::Div {
 }
 impl Render for DetailsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let _ = crate::meter_window::apply_interactive(window, self.preferences.topmost);
+        let _ = crate::meter_window::apply_overlay(window, false);
+        crate::meter_window::register(window, self.preferences.topmost);
         let s = self.preferences.scale;
         // One size for every tab, so switching tabs or opening rows never resizes the window.
         let dimensions = (DETAILS_WIDTH * s, DETAILS_HEIGHT * s);
         if self.rendered_size != dimensions {
             self.rendered_size = dimensions;
-            window.resize(size(px(dimensions.0), px(dimensions.1)));
+            crate::meter_geometry::resize(window, size(px(dimensions.0), px(dimensions.1)), cx.foreground_executor());
         }
         let a = &self.preferences.appearance;
         let mut body = div()

@@ -1,10 +1,12 @@
 //! Offline speed and memory measurement of one full login session: every
-//! default mod, real packet layouts, real encryption. No game, sockets or input.
+//! mod that is on, real packet layouts, real encryption. No game, sockets or input.
 //! Usage: session-bench <profile folder> [seconds per packet kind, default 0.05]
 //! BENCH_WITHOUT=<mod id,...> leaves mods out; BENCH_QUERIES=1 lists the game-data questions.
 #[allow(dead_code)]
 #[path = "../tests/support/mod.rs"]
 mod support;
+#[path = "../tests/support/built_in.rs"]
+mod built_in;
 use serde_json::{json, Value};
 use std::{
     alloc::{GlobalAlloc, Layout, System},
@@ -135,6 +137,7 @@ fn answer(request: &Value) -> String {
     }
 }
 fn main() -> anyhow::Result<()> {
+    built_in::use_mods();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let root = Path::new(args.first().expect("profile folder"));
     let seconds: f64 = args.get(1).map_or(0.05, |v| v.parse().unwrap());

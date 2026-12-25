@@ -1,6 +1,8 @@
 //! GPUI's pinned start_window_move is a Windows no-op. Hand the actual window
 //! to the native move loop, posting rather than synchronously entering it from
 //! a GPUI callback (which would re-enter the borrowed application).
+use toolbox_tcc_gui::native::Handle;
+
 pub fn start_drag(window: &gpui::Window) -> anyhow::Result<()> {
     #[cfg(windows)]
     {
@@ -42,10 +44,10 @@ pub fn foreground_pid() -> u32 {
     }
 }
 #[cfg(windows)]
-fn applied_cache() -> &'static std::sync::Mutex<std::collections::HashMap<isize, (bool, bool, bool)>>
+fn applied_cache() -> &'static std::sync::Mutex<std::collections::HashMap<isize, (bool, bool)>>
 {
     static CACHE: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashMap<isize, (bool, bool, bool)>>,
+        std::sync::Mutex<std::collections::HashMap<isize, (bool, bool)>>,
     > = std::sync::OnceLock::new();
     CACHE.get_or_init(Default::default)
 }
@@ -55,105 +57,183 @@ pub fn apply(
     preferences: &toolbox_native::shinra::Preferences,
     click_allowed: bool,
 ) -> anyhow::Result<()> {
-    // With "Stay on top" off they are still over the game, but hidden while another window is in use.
-    apply_overlay(window, true, preferences.click_through && click_allowed)?;
-    #[cfg(windows)]
-    {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        if let Ok(RawWindowHandle::Win32(handle)) = HasWindowHandle::window_handle(window).map(|handle| handle.as_raw()) {
-            overlays().lock().unwrap().entry(handle.hwnd.get()).or_insert(false);
-        }
-    }
+    apply_overlay(window, preferences.click_through && click_allowed)?;
+    register(window, preferences.topmost);
     Ok(())
 }
-/// The windows of the meter that come and go with the game, and whether they are hidden now.
-#[cfg(windows)]
+/// The windows that come and go with the game, and whether another window covers them now.
 fn overlays() -> &'static std::sync::Mutex<std::collections::HashMap<isize, bool>> {
     static OVERLAYS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<isize, bool>>> = std::sync::OnceLock::new();
     OVERLAYS.get_or_init(Default::default)
+}
+/// With "Stay on top" off a window of the meter is still over the game, but hidden while
+/// another window is in use. A new one doesn't show up over that window first.
+pub fn register(window: &gpui::Window, stay_on_top: bool) {
+    let Some(Handle(window)) = toolbox_tcc_gui::native::handle(window) else { return };
+    overlays().lock().unwrap().entry(window).or_insert_with(|| {
+        let mut covered = false;
+        // The checks draw windows that are never shown.
+        if Handle(window).is_visible() {
+            follow(window, &mut covered, stay_on_top, None);
+        }
+        covered
+    });
 }
 /// The window that is in use.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Front {
     /// None, for a moment while switching.
     Nothing,
+    Itself,
     Game,
     /// The meter's settings and the like.
     OwnPopup,
     Other { same_monitor: bool },
 }
-/// Whether an overlay should be hidden.
-fn is_hidden(stay_on_top: bool, front: Front, now: bool) -> bool {
+/// The meter while it has nothing to show.
+#[derive(Clone, Copy, Debug)]
+struct Idle {
+    hovered: bool,
+    hidden: bool,
+}
+/// Whether another window covers an overlay.
+fn is_covered(stay_on_top: bool, front: Front, now: bool) -> bool {
     match front {
         _ if stay_on_top => false,
-        Front::Game | Front::OwnPopup => false,
+        Front::Itself | Front::Game | Front::OwnPopup => false,
         Front::Other { same_monitor: true } => true,
         // The game can still be seen, or still be covered.
         Front::Nothing | Front::Other { same_monitor: false } => now,
     }
 }
-/// Hides the meter's windows while another window on their monitor is in use, unless they stay on top.
-#[cfg(windows)]
-pub fn follow_game(stay_on_top: bool) {
-    use toolbox_tcc_gui::native::Handle;
+/// Whether an overlay should be hidden.
+fn is_hidden(covered: bool, front: Front, idle: Option<Idle>) -> bool {
+    match (idle, front) {
+        _ if covered => true,
+        (None, _) | (_, Front::Itself) => false,
+        (Some(idle), Front::Nothing) => idle.hidden,
+        // The mouse can't be on a window that is hidden.
+        (Some(idle), _) => idle.hidden || !idle.hovered,
+    }
+}
+fn follow(window: isize, covered: &mut bool, stay_on_top: bool, idle_hovered: Option<bool>) {
     use windows_sys::Win32::{Graphics::Gdi::*, System::Threading::GetCurrentProcessId, UI::WindowsAndMessaging::*};
-    unsafe {
-        let own = GetCurrentProcessId();
+    let front = unsafe {
         let front = GetForegroundWindow();
         let mut pid = 0;
         GetWindowThreadProcessId(front, &mut pid);
         let mut class = [0u16; 64];
         let length = GetClassNameW(front, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
-        let is_game = String::from_utf16_lossy(&class[..length]) == "LaunchUnrealUWindowsClient";
-        let is_popup = pid == own && GetWindowLongPtrW(front, GWL_EXSTYLE) & WS_EX_TOPMOST as isize != 0;
-        overlays().lock().unwrap().retain(|&window, hidden| {
-            let mut owner = 0;
-            GetWindowThreadProcessId(window as _, &mut owner);
-            if owner != own {
-                return false;
-            }
-            let monitor = |window| MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
-            let front = match () {
-                _ if front.is_null() => Front::Nothing,
-                _ if is_game => Front::Game,
-                _ if is_popup => Front::OwnPopup,
-                _ => Front::Other { same_monitor: monitor(front) == monitor(window as _) },
-            };
-            let wanted = is_hidden(stay_on_top, front, *hidden);
-            if wanted != *hidden {
-                *hidden = wanted;
-                Handle(window).show(!wanted, false);
-            }
-            true
-        });
+        let monitor = |window| MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+        match () {
+            _ if front.is_null() => Front::Nothing,
+            _ if front as isize == window => Front::Itself,
+            _ if String::from_utf16_lossy(&class[..length]) == "LaunchUnrealUWindowsClient" => Front::Game,
+            _ if pid == GetCurrentProcessId() && GetWindowLongPtrW(front, GWL_EXSTYLE) & WS_EX_TOPMOST as isize != 0 => Front::OwnPopup,
+            _ => Front::Other { same_monitor: monitor(front) == monitor(window as _) },
+        }
+    };
+    let hidden = !Handle(window).is_visible();
+    *covered = is_covered(stay_on_top, front, *covered);
+    let wanted = is_hidden(*covered, front, idle_hovered.map(|hovered| Idle { hovered, hidden }));
+    if wanted != hidden {
+        Handle(window).show(!wanted, false);
     }
+}
+/// Hides the meter's windows while another window on their monitor is in use, unless they stay on top.
+/// `idle` is the meter if it has nothing to show, and whether the mouse is on it: it hides either way.
+pub fn follow_game(stay_on_top: bool, idle: Option<(&gpui::Window, bool)>) {
+    use windows_sys::Win32::{System::Threading::GetCurrentProcessId, UI::WindowsAndMessaging::GetWindowThreadProcessId};
+    let idle = idle.and_then(|(window, hovered)| Some((toolbox_tcc_gui::native::handle(window)?.0, hovered)));
+    overlays().lock().unwrap().retain(|&window, covered| {
+        let mut owner = 0;
+        unsafe { GetWindowThreadProcessId(window as _, &mut owner) };
+        if owner != unsafe { GetCurrentProcessId() } {
+            return false;
+        }
+        follow(window, covered, stay_on_top, idle.filter(|idle| idle.0 == window).map(|idle| idle.1));
+        true
+    });
+}
+/// Shows an overlay that may be hidden, and makes it the window in use.
+pub fn bring_up(window: &gpui::Window) {
+    if let Some(handle) = toolbox_tcc_gui::native::handle(window) {
+        handle.show(true, false);
+    }
+    window.activate_window();
 }
 #[cfg(test)]
 mod follow_tests {
     use super::*;
+    const NEAR: Front = Front::Other { same_monitor: true };
+    const FAR: Front = Front::Other { same_monitor: false };
 
     #[test]
     fn overlays_hide_only_behind_another_window_on_their_monitor() {
-        let near = Front::Other { same_monitor: true };
-        let far = Front::Other { same_monitor: false };
         for (stay_on_top, front, now, hidden) in [
-            (true, near, true, false),
+            (true, NEAR, true, false),
             (true, Front::Nothing, true, false),
             (false, Front::Game, true, false),
-            (false, near, false, true),
+            (false, NEAR, false, true),
+            // The settings, or the breakdown for the other windows. An alert is never in front.
             (false, Front::OwnPopup, true, false),
+            // One of them is in use itself.
+            (false, Front::Itself, false, false),
+            (false, Front::Itself, true, false),
             // Another monitor changes nothing, and neither does the moment between two windows.
-            (false, far, false, false),
-            (false, far, true, true),
+            (false, FAR, false, false),
+            (false, FAR, true, true),
             (false, Front::Nothing, false, false),
             (false, Front::Nothing, true, true),
         ] {
-            assert_eq!(is_hidden(stay_on_top, front, now), hidden, "{stay_on_top} {front:?} {now}");
+            let covered = is_covered(stay_on_top, front, now);
+            assert_eq!(is_hidden(covered, front, None), hidden, "{stay_on_top} {front:?} {now}");
+        }
+    }
+    #[test]
+    fn the_meter_hides_with_nothing_to_show_whatever_is_in_front() {
+        for stay_on_top in [true, false] {
+            for (front, hovered, now, hidden) in [
+                (Front::Game, false, false, true),
+                (Front::OwnPopup, false, false, true),
+                (NEAR, false, false, true),
+                (FAR, false, false, true),
+                (Front::Nothing, false, false, false),
+                (Front::Nothing, false, true, true),
+                // The mouse keeps it there, but doesn't bring it back.
+                (Front::Game, true, false, false),
+                (Front::Game, true, true, true),
+                (FAR, true, false, false),
+                // The Toolbox's button makes it the window in use.
+                (Front::Itself, false, true, false),
+                (Front::Itself, false, false, false),
+            ] {
+                let covered = is_covered(stay_on_top, front, false);
+                let idle = Some(Idle { hovered, hidden: now });
+                assert_eq!(is_hidden(covered, front, idle), hidden, "{stay_on_top} {front:?} {hovered} {now}");
+            }
+        }
+    }
+    #[test]
+    fn the_meter_comes_back_when_a_fight_starts_unless_it_is_covered() {
+        let idle = Some(Idle { hovered: false, hidden: true });
+        for (stay_on_top, before, front, hidden) in [
+            (true, Front::Game, Front::Game, false),
+            (true, NEAR, NEAR, false),
+            (false, Front::Game, Front::Game, false),
+            (false, Front::Game, FAR, false),
+            (false, Front::Game, NEAR, true),
+            (false, NEAR, FAR, true),
+        ] {
+            let covered = is_covered(stay_on_top, before, false);
+            assert!(is_hidden(covered, before, idle));
+            let covered = is_covered(stay_on_top, front, covered);
+            assert_eq!(is_hidden(covered, front, None), hidden, "{stay_on_top} {before:?} {front:?}");
         }
     }
 }
 /// Keeps an overlay over the game, and lets clicks fall through it if `click` is set.
-pub fn apply_overlay(window: &gpui::Window, topmost: bool, click: bool) -> anyhow::Result<()> {
+pub fn apply_overlay(window: &gpui::Window, click: bool) -> anyhow::Result<()> {
     #[cfg(windows)]
     unsafe {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -168,7 +248,7 @@ pub fn apply_overlay(window: &gpui::Window, topmost: bool, click: bool) -> anyho
         };
         let hwnd = handle.hwnd.get() as _;
         let hwnd_key = handle.hwnd.get();
-        let desired_state = (topmost, click, false);
+        let desired_state = (click, false);
         if applied_cache().lock().unwrap().get(&hwnd_key) == Some(&desired_state) {
             return Ok(());
         }
@@ -185,11 +265,7 @@ pub fn apply_overlay(window: &gpui::Window, topmost: bool, click: bool) -> anyho
         } else {
             style &= !((WS_EX_LAYERED | WS_EX_TRANSPARENT) as isize);
         }
-        if topmost {
-            style = (style | WS_EX_TOOLWINDOW as isize) & !(WS_EX_APPWINDOW as isize);
-        } else {
-            style = (style | WS_EX_APPWINDOW as isize) & !(WS_EX_TOOLWINDOW as isize);
-        }
+        style = (style | WS_EX_TOOLWINDOW as isize) & !(WS_EX_APPWINDOW as isize);
         if style != old {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
             if click && SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA) == 0 {
@@ -198,14 +274,10 @@ pub fn apply_overlay(window: &gpui::Window, topmost: bool, click: bool) -> anyho
             }
         }
         suppress_dwm_frame(hwnd);
-        if (old & WS_EX_TOPMOST as isize != 0) != topmost {
+        if old & WS_EX_TOPMOST as isize == 0 {
             SetWindowPos(
                 hwnd,
-                if topmost {
-                    HWND_TOPMOST
-                } else {
-                    HWND_NOTOPMOST
-                },
+                HWND_TOPMOST,
                 0,
                 0,
                 0,
@@ -221,7 +293,7 @@ pub fn apply_overlay(window: &gpui::Window, topmost: bool, click: bool) -> anyho
     }
     Ok(())
 }
-pub fn apply_interactive(window: &gpui::Window, topmost: bool) -> anyhow::Result<()> {
+pub fn apply_interactive(window: &gpui::Window) -> anyhow::Result<()> {
     #[cfg(windows)]
     unsafe {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -236,7 +308,7 @@ pub fn apply_interactive(window: &gpui::Window, topmost: bool) -> anyhow::Result
         };
         let hwnd = handle.hwnd.get() as _;
         let hwnd_key = handle.hwnd.get();
-        let desired_state = (topmost, false, true);
+        let desired_state = (false, true);
         if applied_cache().lock().unwrap().get(&hwnd_key) == Some(&desired_state) {
             return Ok(());
         }
@@ -252,14 +324,10 @@ pub fn apply_interactive(window: &gpui::Window, topmost: bool) -> anyhow::Result
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
         }
         suppress_dwm_frame(hwnd);
-        if (old & WS_EX_TOPMOST as isize != 0) != topmost {
+        if old & WS_EX_TOPMOST as isize == 0 {
             SetWindowPos(
                 hwnd,
-                if topmost {
-                    HWND_TOPMOST
-                } else {
-                    HWND_NOTOPMOST
-                },
+                HWND_TOPMOST,
                 0,
                 0,
                 0,
@@ -274,7 +342,7 @@ pub fn apply_interactive(window: &gpui::Window, topmost: bool) -> anyhow::Result
         cache.insert(hwnd_key, desired_state);
     }
     #[cfg(not(windows))]
-    let _ = (window, topmost);
+    let _ = window;
     Ok(())
 }
 #[cfg(windows)]
