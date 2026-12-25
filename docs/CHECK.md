@@ -73,7 +73,7 @@ the workflow and the commit. With [GitHub CLI](https://cli.github.com), the sign
 on your PC:
 
 ```powershell
-gh attestation verify .\RustToolbox-Setup-0.4.0-beta.6.exe --repo pyureee/rust-toolbox
+gh attestation verify .\RustToolbox-Setup-0.4.0-beta.7.exe --repo pyureee/rust-toolbox
 ```
 
 Only the lists that the app checks before it installs anything (`rust-toolbox-update.json` and
