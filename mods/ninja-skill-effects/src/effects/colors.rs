@@ -379,6 +379,7 @@ pub fn build(
         offset += part.len();
         parts.push(part);
     }
+    drop(extra_bytes);
     for (row, part) in interface(&colors)? {
         effects.push(Effect { offset, size: part.len(), ..row });
         offset += part.len();
@@ -395,7 +396,11 @@ pub fn build(
         // Only interface parts were set, and the client's interface packages are not the expected ones.
         return Ok((None, Spec { effects: vec![], screen: None, ..spec.clone() }));
     }
-    let bytes = parts.concat();
+    let total: usize = parts.iter().map(Vec::len).sum();
+    let mut bytes = Vec::with_capacity(total);
+    for part in parts {
+        bytes.extend_from_slice(&part);
+    }
     let package = Checked { sha256: sha256(&bytes), ..spec.package.clone() };
     Ok((Some(bytes), Spec { effects, screen, package, ..spec.clone() }))
 }

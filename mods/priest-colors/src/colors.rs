@@ -13,7 +13,9 @@ use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
-use toolbox_gpk::{decode, encode, install_anchor, install_package, read_anchor, sha256, ANCHOR};
+use toolbox_gpk::{
+    decode, encode, install_anchor, install_package_file, read_anchor, sha256, sha256_file, ANCHOR,
+};
 use toolbox_plugin::launch::{Effects, Game, Maps, Say, Staged};
 
 /// The chosen package's name in the session folder, and its group in the package map.
@@ -110,19 +112,19 @@ impl PriestColors {
                 .context("config.json is not valid")?;
         let look = if config[SAKURA] == true { Look::Sakura } else { Look::Gold };
         let source = self.module.join("data").join(format!("{}.gpk", look.key()));
-        let package = fs::read(&source).with_context(|| format!("data/{}.gpk is missing", look.key()))?;
         let expected = &self.index.palettes.get(look.key()).context("Unknown look")?.sha256;
-        ensure!(sha256(&package) == *expected, "data/{}.gpk is damaged", look.key());
+        let actual = sha256_file(&source).with_context(|| format!("data/{}.gpk is missing", look.key()))?;
+        ensure!(actual == *expected, "data/{}.gpk is damaged", look.key());
         self.check_game(cooked)?;
 
         let folder = cooked.join(folder);
         let target = folder.join(PACKAGE);
         if target.exists() {
             // Another game is using it. Never change the bytes it reads.
-            ensure!(sha256(&fs::read(&target)?) == *expected, "Close every TERA window before changing the look");
+            ensure!(sha256_file(&target)? == *expected, "Close every TERA window before changing the look");
         } else {
             fs::create_dir_all(&folder)?;
-            install_package(&source, &target, &package)?;
+            install_package_file(&source, &target)?;
         }
         Ok(look)
     }

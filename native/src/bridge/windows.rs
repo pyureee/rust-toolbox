@@ -77,16 +77,51 @@ unsafe extern "system" {
 /// Windows' lists of running programs: their number, and where a program's ID and name are in it.
 /// The first one is short and quick, but older versions than Windows 11 24H2 don't have it.
 const LISTS: [(i32, usize, usize); 2] = [(252, 8, 32), (5, 80, 56)];
-/// Goes through one of the lists. `None` if it isn't what it should be: this program must be in it.
-fn programs((class, id_at, name_at): (i32, usize, usize), mut each: impl FnMut(u32, &[u16])) -> Option<()> {
-    let mut list = vec![0u64; 8 * 1024];
+
+/// Reads a single UTF-16 code unit from an aligned `u64` buffer at `byte_offset`.
+#[inline]
+fn utf16_unit(list: &[u64], byte_offset: usize) -> Option<u16> {
+    Some((list.get(byte_offset / 8)? >> ((byte_offset % 8) * 8)) as u16)
+}
+/// Compares a UTF-16 slice inside `list` against an ASCII target without allocating.
+#[inline]
+fn utf16_eq_ascii(list: &[u64], byte_offset: usize, units: usize, target: &[u8]) -> bool {
+    if units != target.len() {
+        return false;
+    }
+    for (i, &expected) in target.iter().enumerate() {
+        let Some(unit) = utf16_unit(list, byte_offset + i * 2) else {
+            return false;
+        };
+        if unit > 0x7f || !(unit as u8).eq_ignore_ascii_case(&expected) {
+            return false;
+        }
+    }
+    true
+}
+#[inline]
+fn is_game_utf16(list: &[u64], byte_offset: usize, units: usize) -> bool {
+    utf16_eq_ascii(list, byte_offset, units, b"TERA.exe")
+        || utf16_eq_ascii(list, byte_offset, units, b"VTEQ.exe")
+}
+/// Queries a Windows process list into a reusable buffer and invokes `each(pid, byte_offset, units)`.
+fn scan_programs(
+    (class, id_at, name_at): (i32, usize, usize),
+    list: &mut Vec<u64>,
+    mut each: impl FnMut(u32, &[u64], usize, usize),
+) -> Option<()> {
+    if list.len() < 8 * 1024 {
+        list.resize(8 * 1024, 0);
+    }
     let mut needed = 0;
     loop {
         let bytes = (list.len() * 8) as u32;
         match unsafe { NtQuerySystemInformation(class, list.as_mut_ptr(), bytes, &mut needed) } {
             0 => break,
             // Too short. More programs may start before the next try.
-            -0x3fff_fffc if needed > bytes && needed < 1 << 26 => list = vec![0; needed as usize / 8 + 8 * 1024],
+            -0x3fff_fffc if needed > bytes && needed < 1 << 26 => {
+                list.resize(needed as usize / 8 + 8 * 1024, 0);
+            }
             _ => return None,
         }
     }
@@ -97,33 +132,78 @@ fn programs((class, id_at, name_at): (i32, usize, usize), mut each: impl FnMut(u
     loop {
         let id = number(at + id_at)? as u32;
         let length = usize::from(number(at + name_at)? as u16) / 2;
-        let mut name = Vec::with_capacity(length);
-        if length > 0 {
-            let from = (number(at + name_at + 8)? as usize).checked_sub(start).filter(|from| from % 2 == 0)?;
-            for unit in 0..length {
-                let byte = from + unit * 2;
-                name.push((list.get(byte / 8)? >> (byte % 8 * 8)) as u16);
-            }
-        }
+        let from = if length > 0 {
+            let from = (number(at + name_at + 8)? as usize)
+                .checked_sub(start)
+                .filter(|from| from % 2 == 0)?;
+            // Bounds-check the final code unit once.
+            utf16_unit(list, from + (length - 1) * 2)?;
+            from
+        } else {
+            0
+        };
         complete |= id == own && length > 0;
-        each(id, &name);
+        each(id, list, from, length);
         match number(at)? as u32 as usize {
             0 => return complete.then_some(()),
             next => at += next,
         }
     }
 }
+#[cfg(test)]
+fn programs(spec: (i32, usize, usize), mut each: impl FnMut(u32, &[u16])) -> Option<()> {
+    let mut list = Vec::new();
+    let mut name = Vec::new();
+    scan_programs(spec, &mut list, |id, buf, from, len| {
+        name.clear();
+        name.reserve(len);
+        for unit in 0..len {
+            if let Some(ch) = utf16_unit(buf, from + unit * 2) {
+                name.push(ch);
+            }
+        }
+        each(id, &name);
+    })
+}
 fn is_game(name: &str) -> bool {
     name.eq_ignore_ascii_case("TERA.exe") || name.eq_ignore_ascii_case("VTEQ.exe")
 }
 /// While Toolbox waits for the game it looks many times a second, and a whole snapshot takes
-/// milliseconds each time. `true` also if the lists can't tell.
+/// milliseconds each time. Reuses one query buffer and caches the working list class so
+/// idle polling makes zero heap allocations. `true` also if the lists can't tell.
 fn game_may_run() -> bool {
-    LISTS.into_iter().find_map(|list| {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Mutex, OnceLock,
+    };
+    static WORKING: AtomicUsize = AtomicUsize::new(usize::MAX);
+    static BUFFER: OnceLock<Mutex<Vec<u64>>> = OnceLock::new();
+    let mut buf = BUFFER
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .unwrap();
+    let probe = |spec: (i32, usize, usize), buf: &mut Vec<u64>| -> Option<bool> {
         let mut found = false;
-        programs(list, |_, name| found |= is_game(&String::from_utf16_lossy(name)))?;
+        scan_programs(spec, buf, |_, data, from, len| {
+            if !found && len == 8 && is_game_utf16(data, from, len) {
+                found = true;
+            }
+        })?;
         Some(found)
-    }).unwrap_or(true)
+    };
+    let cached = WORKING.load(Ordering::Relaxed);
+    if let Some(&spec) = LISTS.get(cached) {
+        if let Some(found) = probe(spec, &mut buf) {
+            return found;
+        }
+    }
+    for (idx, spec) in LISTS.into_iter().enumerate() {
+        if let Some(found) = probe(spec, &mut buf) {
+            WORKING.store(idx, Ordering::Relaxed);
+            return found;
+        }
+    }
+    true
 }
 pub(super) fn discover() -> Result<Discovery> {
     if !game_may_run() {

@@ -354,6 +354,63 @@ impl ItemRows {
         shared
     }
 
+    fn write_span_json(
+        &self,
+        span: Span,
+        id: u64,
+        atoms: &super::Atoms,
+        out: &mut Vec<u8>,
+        first: &mut bool,
+    ) -> std::io::Result<()> {
+        let mut cells = self.values[span.offset as usize..].iter();
+        for key in self.layouts[span.layout as usize].iter() {
+            if !*first {
+                out.push(b',');
+            }
+            *first = false;
+            let key = atoms.names.get(*key);
+            serde_json::to_writer(&mut *out, key).map_err(std::io::Error::other)?;
+            out.push(b':');
+            if key == "id" {
+                serde_json::to_writer(&mut *out, &id).map_err(std::io::Error::other)?;
+            } else {
+                cells
+                    .next()
+                    .expect("Item layout matches its cells")
+                    .write_json(atoms, out)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Streams an unopened item row directly as JSON without allocating a `Map<String, Value>`.
+    pub(crate) fn write_unopened_json(
+        &self,
+        id: u64,
+        atoms: &super::Atoms,
+        out: &mut Vec<u8>,
+    ) -> std::io::Result<bool> {
+        let (base, localized) = match self.rows.get(&id) {
+            Some(Item::Shared(_)) => return Ok(false),
+            Some(Item::Cold { base, localized }) => (*base, *localized),
+            None => {
+                let Ok(index) = self.cold.binary_search_by_key(&id, |row| row.0) else {
+                    return Ok(false);
+                };
+                let (_, base, localized) = self.cold[index];
+                (base, localized)
+            }
+        };
+        out.push(b'{');
+        let mut first = true;
+        self.write_span_json(base, id, atoms, out, &mut first)?;
+        if let Some(span) = localized {
+            self.write_span_json(span, id, atoms, out, &mut first)?;
+        }
+        out.push(b'}');
+        Ok(true)
+    }
+
     /// A copy of a row that nobody has asked for yet.
     pub(crate) fn unopened(&self, id: u64, pool: &Pool) -> Option<Map<String, Value>> {
         let (base, localized) = match self.rows.get(&id) {

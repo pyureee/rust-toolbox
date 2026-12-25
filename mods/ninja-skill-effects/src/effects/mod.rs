@@ -20,15 +20,17 @@
 //! The app does the parts that aren't only this mod's: the session folder and writing the maps.
 use crate::ID;
 use anyhow::{bail, ensure, Context, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
-    fs,
-    io::Write,
+    fs::{self, File},
+    io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::Mutex,
 };
-use toolbox_gpk::{decode, encode, install_anchor, install_package, read_anchor, sha256, MAGIC};
+use toolbox_gpk::{
+    decode, encode, install_anchor, install_package_file, read_anchor, sha256, sha256_file, MAGIC,
+};
 use toolbox_plugin::launch::{Effects, Game, Maps, Say, Staged};
 
 mod colors;
@@ -38,17 +40,20 @@ mod ui;
 
 /// The selected package, next to the base package in `data`.
 const SELECTED: &str = "selected.gpk";
+/// Build-stamp cache next to `launch.log` (outside `data/` so `data/` contents stay unchanged).
+const BUILD_CACHE: &str = "selected.cache.json";
+const BUILD_CACHE_VERSION: u32 = 1;
 const VERSION: &str = "17.0.0";
 
 // ---------------------------------------------------------------------------------------------
 // data/routes.json
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Checked {
     pub file: String,
     pub sha256: String,
 }
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Screen {
     pub logical: String,
     pub key: String,
@@ -57,7 +62,7 @@ pub struct Screen {
     pub size: usize,
     pub original: Checked,
 }
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Effect {
     pub logical: String,
     pub key: String,
@@ -72,12 +77,28 @@ pub struct Effect {
 }
 /// `data/routes.json`, or the session spec of a selected package (only the recolored effects, and the
 /// screen border only when Inner Harmony has a color).
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Spec {
     pub package: Checked,
     pub client: Checked,
     pub screen: Option<Screen>,
     pub effects: Vec<Effect>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct BuildCache {
+    version: u32,
+    config_sha256: String,
+    routes_sha256: String,
+    palette_sha256: String,
+    base_sha256: String,
+    extra_sha256: Option<String>,
+    cooked_pc: String,
+    /// (logical, Some(slice_sha256) or None if unreadable) for UI targets checked during build.
+    ui_slices: Vec<(String, Option<String>)>,
+    messages: Vec<String>,
+    interface_messages: Vec<String>,
+    spec: Spec,
 }
 
 fn check(ok: bool, message: impl Into<String>) -> Result<()> {
@@ -102,6 +123,7 @@ fn cpm_row(key: &str, name: &str, offset: usize, size: usize) -> String {
     format!("{key},{name},{offset},{size},|")
 }
 
+#[cfg(test)]
 fn is_package_at(pkg: &[u8], offset: usize, size: usize) -> bool {
     offset
         .checked_add(size)
@@ -110,18 +132,27 @@ fn is_package_at(pkg: &[u8], offset: usize, size: usize) -> bool {
         && u32::from_le_bytes(pkg[offset..offset + 4].try_into().unwrap()) == MAGIC
 }
 
-/// Returns the new (cpm, pm) file bytes. Fails, changing nothing, if the maps are not the ones this
-/// mod was built for, or if another mod already reroutes any of these effects. `folder` is the
-/// session folder the package sits in (the original always used `_Toolbox`).
-pub fn reroute(
+fn is_package_at_file(file: &mut File, len: usize, offset: usize, size: usize) -> bool {
+    if !offset.checked_add(size).is_some_and(|end| end <= len) || offset + 4 > len {
+        return false;
+    }
+    let mut head = [0u8; 4];
+    file.seek(SeekFrom::Start(offset as u64)).is_ok()
+        && file.read_exact(&mut head).is_ok()
+        && u32::from_le_bytes(head) == MAGIC
+}
+
+fn reroute_with(
     cpm_bytes: &[u8],
     pm_bytes: &[u8],
-    pkg: &[u8],
+    pkg_len: usize,
+    pkg_hash_ok: bool,
+    mut check_package_at: impl FnMut(usize, usize) -> bool,
     spec: &Spec,
     folder: &str,
     with_screen: bool,
 ) -> Result<(Vec<u8>, Vec<u8>)> {
-    check(sha256(pkg) == spec.package.sha256, "Unexpected effect package")?;
+    check(pkg_hash_ok, "Unexpected effect package")?;
     let group = group_name(spec, folder);
     let cpm = decode(cpm_bytes);
     let pm = decode(pm_bytes);
@@ -145,7 +176,7 @@ pub fn reroute(
             let old = format!("{},{}|", source.logical, source.key);
             let new = format!("{},{}|", effect.logical, effect.key);
             check(logical_map.matches(&old).count() == 1 && !cpm.contains(&effect.key)
-                && !logical_map.contains(&effect.key) && is_package_at(pkg, effect.offset, effect.size),
+                && !logical_map.contains(&effect.key) && check_package_at(effect.offset, effect.size),
                 "Unexpected private interface route")?;
             logical_map = logical_map.replacen(&old, &new, 1);
             added += &cpm_row(&effect.key, &effect.name, effect.offset, effect.size);
@@ -174,7 +205,7 @@ pub fn reroute(
             format!("Other override for {}", effect.key),
         )?;
         check(
-            is_package_at(pkg, effect.offset, effect.size),
+            check_package_at(effect.offset, effect.size),
             "Bad asset range",
         )?;
 
@@ -201,8 +232,8 @@ pub fn reroute(
             "Existing screen override",
         )?;
         check(
-            is_package_at(pkg, screen.offset, screen.size)
-                && screen.offset + screen.size == pkg.len(),
+            check_package_at(screen.offset, screen.size)
+                && screen.offset + screen.size == pkg_len,
             "Invalid overlay bounds",
         )?;
         added += &cpm_row(&screen.key, &screen.name, screen.offset, screen.size);
@@ -218,6 +249,53 @@ pub fn reroute(
     Ok((new_cpm, new_pm))
 }
 
+/// Returns the new (cpm, pm) file bytes. Fails, changing nothing, if the maps are not the ones this
+/// mod was built for, or if another mod already reroutes any of these effects. `folder` is the
+/// session folder the package sits in (the original always used `_Toolbox`).
+#[cfg(test)]
+pub fn reroute(
+    cpm_bytes: &[u8],
+    pm_bytes: &[u8],
+    pkg: &[u8],
+    spec: &Spec,
+    folder: &str,
+    with_screen: bool,
+) -> Result<(Vec<u8>, Vec<u8>)> {
+    reroute_with(
+        cpm_bytes,
+        pm_bytes,
+        pkg.len(),
+        sha256(pkg) == spec.package.sha256,
+        |offset, size| is_package_at(pkg, offset, size),
+        spec,
+        folder,
+        with_screen,
+    )
+}
+
+fn reroute_file(
+    cpm_bytes: &[u8],
+    pm_bytes: &[u8],
+    pkg_path: &Path,
+    spec: &Spec,
+    folder: &str,
+    with_screen: bool,
+) -> Result<(Vec<u8>, Vec<u8>)> {
+    let hash_ok = sha256_file(pkg_path)? == spec.package.sha256;
+    let mut file = File::open(pkg_path)?;
+    let len = usize::try_from(file.metadata()?.len()).unwrap_or(usize::MAX);
+    reroute_with(
+        cpm_bytes,
+        pm_bytes,
+        len,
+        hash_ok,
+        |offset, size| is_package_at_file(&mut file, len, offset, size),
+        spec,
+        folder,
+        with_screen,
+    )
+}
+
 fn relative(base: &Path, file: &str) -> PathBuf {
     file.split('/').fold(base.to_path_buf(), |path, part| path.join(part))
 }
@@ -230,13 +308,20 @@ fn route(spec: &Spec, maps: &mut Maps) -> Result<bool> {
         Some(screen) => {
             let screen_file = relative(maps.cooked_pc, &screen.original.file);
             screen_file.exists()
-                && sha256(&fs::read(&screen_file)?) == screen.original.sha256
+                && sha256_file(&screen_file)? == screen.original.sha256
                 && !decode(&maps.pm).contains(&format!("{},", screen.logical))
         }
         None => false,
     };
-    let package = fs::read(maps.cooked_pc.join(maps.folder).join(&spec.package.file))?;
-    (maps.cpm, maps.pm) = reroute(&maps.cpm, &maps.pm, &package, spec, maps.folder, with_screen)?;
+    let package_path = maps.cooked_pc.join(maps.folder).join(&spec.package.file);
+    (maps.cpm, maps.pm) = reroute_file(
+        &maps.cpm,
+        &maps.pm,
+        &package_path,
+        spec,
+        maps.folder,
+        with_screen,
+    )?;
     Ok(with_screen)
 }
 
@@ -259,10 +344,36 @@ fn replace_file(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 fn is_compatible_x64(bytes: &[u8]) -> bool {
     bytes.len() >= 6
         && u32::from_le_bytes(bytes[0..4].try_into().unwrap()) == MAGIC
         && u16::from_le_bytes(bytes[4..6].try_into().unwrap()) >= 897
+}
+
+fn is_compatible_x64_file(path: &Path) -> Result<bool> {
+    let mut file = File::open(path)?;
+    let mut head = [0u8; 6];
+    if file.read_exact(&mut head).is_err() {
+        return Ok(false);
+    }
+    Ok(u32::from_le_bytes(head[0..4].try_into().unwrap()) == MAGIC
+        && u16::from_le_bytes(head[4..6].try_into().unwrap()) >= 897)
+}
+
+fn ui_slice_hashes(cooked: &Path, targets: &[(&'static str, String)]) -> Result<Vec<(String, Option<String>)>> {
+    if targets.is_empty() {
+        return Ok(vec![]);
+    }
+    let manifest = ui::load()?;
+    let mut hashes = Vec::new();
+    for (name, _) in targets {
+        for pkg in manifest.packages.iter().filter(|p| p.part == *name) {
+            let digest = ui::stock(cooked, pkg).ok().map(|bytes| sha256(&bytes));
+            hashes.push((pkg.logical.clone(), digest));
+        }
+    }
+    Ok(hashes)
 }
 
 pub struct NinjaEffects {
@@ -305,7 +416,7 @@ impl NinjaEffects {
             return Ok("Skipped: this mod is built for the TERA Asura x64 client.".into());
         };
         let client_file = relative(cooked, &spec.client.file);
-        if !client_file.is_file() || sha256(&fs::read(&client_file)?) != spec.client.sha256 {
+        if !client_file.is_file() || sha256_file(&client_file)? != spec.client.sha256 {
             return Ok("Skipped: the game files differ from the ones these effects were built from (client patch?). The effects need rebuilding.".into());
         }
         let folder = cooked.join(game.folder);
@@ -313,31 +424,30 @@ impl NinjaEffects {
         let Some((selected_spec, selected)) = self.prepare(cooked, &target, say)? else {
             return Ok("Using original game effects. No overrides installed.".into());
         };
-        let package = fs::read(&selected)?;
 
         let anchor = read_anchor(&self.module)?;
 
         // GPKManager.install: a symbolic link to the selected package, or a copy when Windows
         // refuses the link (like the original's fallback).
         ensure!(
-            is_compatible_x64(&package),
+            is_compatible_x64_file(&selected)?,
             "Trying to install incompatible GPK file: {}",
             target.display()
         );
         if game.shared && target.is_file() {
             ensure!(
-                sha256(&fs::read(&target)?) == selected_spec.package.sha256,
+                sha256_file(&target)? == selected_spec.package.sha256,
                 "Trying to install two different GPK files with the same name: {}",
                 target.display()
             );
         } else {
             fs::create_dir_all(&folder)?;
-            install_package(&selected, &target, &package)?;
+            install_package_file(&selected, &target)?;
         }
         install_anchor(&folder, &anchor)?;
         staged.installed = true;
         ensure!(
-            sha256(&fs::read(&target)?) == selected_spec.package.sha256,
+            sha256_file(&target)? == selected_spec.package.sha256,
             "Installed effect package checksum mismatch."
         );
         let interface = selected_spec.effects.iter().filter(|row| row.interface).count();
@@ -354,34 +464,102 @@ impl NinjaEffects {
         Ok(message)
     }
 
+    fn try_cached_prepare(
+        &self,
+        data: &Path,
+        cooked: &Path,
+        raw: &str,
+        palette_bytes: &[u8],
+        palette: &colors::Palette,
+    ) -> Option<(Spec, PathBuf, Vec<String>, Vec<String>)> {
+        let cache_path = data.join(SELECTED);
+        if !cache_path.is_file() {
+            return None;
+        }
+        let stamp_bytes = fs::read(self.module.join(BUILD_CACHE)).ok()?;
+        let stamp: BuildCache = serde_json::from_slice(&stamp_bytes).ok()?;
+        if stamp.version != BUILD_CACHE_VERSION {
+            return None;
+        }
+        if stamp.config_sha256 != sha256(raw.as_bytes())
+            || stamp.palette_sha256 != sha256(palette_bytes)
+            || stamp.routes_sha256 != sha256_file(&data.join("routes.json")).ok()?
+            || stamp.cooked_pc != cooked.to_string_lossy()
+        {
+            return None;
+        }
+        let base_path = data.join(&self.spec.package.file);
+        if sha256_file(&base_path).ok()? != stamp.base_sha256 {
+            return None;
+        }
+        if let Some(expected_extra) = &stamp.extra_sha256 {
+            if sha256_file(&data.join("extra.bin")).ok()? != *expected_extra {
+                return None;
+            }
+        }
+        if !stamp.ui_slices.is_empty() {
+            let mut known = palette.skills();
+            known.extend(ui::NAMES);
+            let colors = colors::settings(raw, &known, &mut |_| {});
+            let targets = ui::targets(raw, &colors);
+            if ui_slice_hashes(cooked, &targets).ok()? != stamp.ui_slices {
+                return None;
+            }
+        }
+        if sha256_file(&cache_path).ok()? != stamp.spec.package.sha256 {
+            return None;
+        }
+        Some((stamp.spec, cache_path, stamp.messages, stamp.interface_messages))
+    }
+
     /// lib/colors.js `prepare`: builds the colors set in `config.json` into `data/selected.gpk`
     /// (rewritten only when the selection changed) and returns its session spec, or None when every
     /// skill keeps the game's colors. `target` is the package's place in the session folder. The
     /// interface colors (`ui`) are built from the client's own interface packages in `cooked`.
     fn prepare(&self, cooked: &Path, target: &Path, say: Say) -> Result<Option<(Spec, PathBuf)>> {
         let data = self.module.join("data");
-        let raw = match fs::read(self.module.join("config.json")) {
-            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        let (raw, has_config) = match fs::read(self.module.join("config.json")) {
+            Ok(bytes) => (String::from_utf8_lossy(&bytes).into_owned(), true),
             Err(error) => {
                 self.log(say, false, format!("Cannot read config.json. Using defaults. {error}"));
-                "{}".into()
+                ("{}".into(), false)
             }
         };
+        let palette_bytes =
+            fs::read(data.join("palette.json")).context("data/palette.json is missing")?;
+        let palette: colors::Palette =
+            serde_json::from_slice(&palette_bytes).context("data/palette.json is invalid")?;
+        if has_config {
+            if let Some((spec, cache, messages, interface_messages)) =
+                self.try_cached_prepare(&data, cooked, &raw, &palette_bytes, &palette)
+            {
+                for message in messages {
+                    self.log(say, false, message);
+                }
+                self.log(say, false, "Custom skill colors applied from config.json.".into());
+                for message in interface_messages {
+                    self.log(say, false, message);
+                }
+                return Ok(Some((spec, cache)));
+            }
+        }
         let base = fs::read(data.join(&self.spec.package.file))
             .with_context(|| format!("data/{} is missing", self.spec.package.file))?;
-        let palette: colors::Palette = serde_json::from_slice(
-            &fs::read(data.join("palette.json")).context("data/palette.json is missing")?,
-        )
-        .context("data/palette.json is invalid")?;
         let (mut messages, mut interface_messages) = (vec![], vec![]);
+        let mut used_extra = false;
+        let mut ui_targets_used: Vec<(&'static str, String)> = vec![];
         let built = colors::build(
             &self.spec,
             &base,
             &raw,
             &palette,
-            &mut || Ok(fs::read(data.join("extra.bin")).context("data/extra.bin is missing")?),
+            &mut || {
+                used_extra = true;
+                Ok(fs::read(data.join("extra.bin")).context("data/extra.bin is missing")?)
+            },
             &mut |colors| {
                 let targets = ui::targets(&raw, colors);
+                ui_targets_used = targets.clone();
                 let (parts, applied) =
                     ui::build(cooked, &targets, &mut |message| interface_messages.push(message))?;
                 let done: Vec<String> = targets
@@ -396,11 +574,14 @@ impl NinjaEffects {
             },
             &mut |message| messages.push(message),
         );
-        for message in messages {
-            self.log(say, false, message);
+        // Drop the 28 MB base GPK immediately so it does not overlap with writing/verifying selected.gpk.
+        drop(base);
+        for message in &messages {
+            self.log(say, false, message.clone());
         }
         let (bytes, spec) = built?;
         let Some(bytes) = bytes else {
+            let _ = fs::remove_file(self.module.join(BUILD_CACHE));
             for message in interface_messages {
                 self.log(say, false, message);
             }
@@ -408,9 +589,33 @@ impl NinjaEffects {
         };
         // Never change the bytes a running client's link points at.
         let cache = data.join(SELECTED);
-        if fs::read(&cache).map_or(true, |old| sha256(&old) != spec.package.sha256) {
+        if sha256_file(&cache).map_or(true, |old| old != spec.package.sha256) {
             ensure!(!target.exists(), "Close all TERA clients before switching colors.");
             replace_file(&cache, &bytes)?;
+        }
+        drop(bytes);
+        if has_config {
+            if let (Ok(routes_sha256), Ok(ui_slices)) = (
+                sha256_file(&data.join("routes.json")),
+                ui_slice_hashes(cooked, &ui_targets_used),
+            ) {
+                let stamp = BuildCache {
+                    version: BUILD_CACHE_VERSION,
+                    config_sha256: sha256(raw.as_bytes()),
+                    routes_sha256,
+                    palette_sha256: sha256(&palette_bytes),
+                    base_sha256: palette.sha256.clone(),
+                    extra_sha256: used_extra.then(|| palette.extra.package.sha256.clone()),
+                    cooked_pc: cooked.to_string_lossy().into_owned(),
+                    ui_slices,
+                    messages: messages.clone(),
+                    interface_messages: interface_messages.clone(),
+                    spec: spec.clone(),
+                };
+                if let Ok(json) = serde_json::to_vec(&stamp) {
+                    let _ = replace_file(&self.module.join(BUILD_CACHE), &json);
+                }
+            }
         }
         self.log(say, false, "Custom skill colors applied from config.json.".into());
         for message in interface_messages {

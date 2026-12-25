@@ -397,6 +397,49 @@ impl Cell {
             }
         }
     }
+    /// Streams this cell directly as compact JSON without building intermediate `serde_json::Value` trees.
+    pub(crate) fn write_json(&self, atoms: &Atoms, out: &mut Vec<u8>) -> std::io::Result<()> {
+        use std::io::Write;
+        match self.view(atoms) {
+            CellValue::Null => out.write_all(b"null"),
+            CellValue::Bool(true) => out.write_all(b"true"),
+            CellValue::Bool(false) => out.write_all(b"false"),
+            CellValue::Int(v) => serde_json::to_writer(&mut *out, &v).map_err(std::io::Error::other),
+            CellValue::UInt(v) => serde_json::to_writer(&mut *out, &v).map_err(std::io::Error::other),
+            CellValue::Float(v) => {
+                serde_json::to_writer(&mut *out, &Number::from_f64(v)).map_err(std::io::Error::other)
+            }
+            CellValue::Text(id) => {
+                serde_json::to_writer(&mut *out, atoms.texts.get(id)).map_err(std::io::Error::other)
+            }
+            CellValue::Array { start, len } => {
+                out.push(b'[');
+                for (i, value) in atoms.array_cells[start..start + len].iter().enumerate() {
+                    if i > 0 {
+                        out.push(b',');
+                    }
+                    value.write_json(atoms, out)?;
+                }
+                out.push(b']');
+                Ok(())
+            }
+            CellValue::Object { start, len } => {
+                let (keys, vals) = atoms.obj_slice(start, len);
+                out.push(b'{');
+                for (i, (&key, value)) in keys.iter().zip(vals.iter()).enumerate() {
+                    if i > 0 {
+                        out.push(b',');
+                    }
+                    serde_json::to_writer(&mut *out, atoms.names.get(key))
+                        .map_err(std::io::Error::other)?;
+                    out.push(b':');
+                    value.write_json(atoms, out)?;
+                }
+                out.push(b'}');
+                Ok(())
+            }
+        }
+    }
     #[cfg(feature = "memory-profile")]
     pub(crate) fn heap(&self, _seen: &mut HashSet<usize>) -> usize {
         0
@@ -1792,6 +1835,34 @@ impl RowData {
         expand_span(base, &atoms, &mut values);
         expand_span(extra, &atoms, &mut values);
         values
+    }
+    /// Streams a row that nobody has asked for yet directly as JSON bytes, without
+    /// allocating a `serde_json::Map<String, Value>`. Returns `false` if already opened.
+    pub(crate) fn write_unopened_json(
+        &self,
+        atoms: &Atoms,
+        out: &mut Vec<u8>,
+    ) -> std::io::Result<bool> {
+        let Self::Packed { base, extra } = self else {
+            return Ok(false);
+        };
+        out.push(b'{');
+        let mut first = true;
+        for span in [*base, *extra] {
+            let (keys, vals) = atoms.obj_slice(span.start as usize, span.len as usize);
+            for (&key, value) in keys.iter().zip(vals.iter()) {
+                if !first {
+                    out.push(b',');
+                }
+                first = false;
+                serde_json::to_writer(&mut *out, atoms.names.get(key))
+                    .map_err(std::io::Error::other)?;
+                out.push(b':');
+                value.write_json(atoms, out)?;
+            }
+        }
+        out.push(b'}');
+        Ok(true)
     }
     /// A copy of a row that nobody has asked for yet.
     pub(crate) fn unopened(&self, pool: &Pool) -> Option<Map<String, Value>> {

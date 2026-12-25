@@ -53,6 +53,19 @@ pub mod transfer;
 pub mod transport;
 pub mod updates;
 mod web;
+
+/// Hints the Windows process heap to coalesce and release unused committed segments
+/// after large transient work (game-data archiving, logout, engine stop, GPK staging).
+/// Never call on packet hot paths.
+pub fn compact_heap() {
+    #[cfg(windows)]
+    unsafe {
+        let heap = windows_sys::Win32::System::Memory::GetProcessHeap();
+        if !heap.is_null() {
+            windows_sys::Win32::System::Memory::HeapCompact(heap, 0);
+        }
+    }
+}
 /// What the app needs from downloaded mods: their settings, and what their pages and windows show.
 /// The mods themselves are not part of it.
 mod mods {

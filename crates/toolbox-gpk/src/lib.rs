@@ -2,7 +2,8 @@
 use anyhow::{ensure, Result};
 use sha2::{Digest, Sha256};
 use std::{
-    fs,
+    fs::{self, File},
+    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -71,6 +72,22 @@ pub fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+/// Streams `path` through SHA-256 using a fixed 64 KiB buffer so large GPKs
+/// never need to be loaded into memory just to verify their checksum.
+pub fn sha256_file(path: &Path) -> Result<String> {
+    let mut file = File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buf)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buf[..read]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
 /// The game interface writes the session maps (`cpm`, `pm`) only for a session package `X.gpk`
 /// whose top-level objects `Obj` match game map entries `X.Obj` (seen live: a package under a game
 /// name without those objects gets no maps). In the original Toolbox, Instant Everything's card
@@ -81,6 +98,19 @@ pub fn sha256(bytes: &[u8]) -> String {
 /// never loads the anchor.
 pub const ANCHOR: &str = "S1UI_CardComposeWindow";
 pub const ANCHOR_SHA256: &str = "812ce57e62351d84159bab36c44376bc3b78714f37f0dff8d03dfe2df5f21839";
+
+/// Links `target` to `source` like Toolbox does, so the interface sees the same folder as with the
+/// original; copies the file via the OS when the link cannot be made, without loading it into RAM.
+pub fn install_package_file(source: &Path, target: &Path) -> Result<()> {
+    #[cfg(windows)]
+    if let Ok(source) = std::path::absolute(source) {
+        if std::os::windows::fs::symlink_file(&source, target).is_ok() {
+            return Ok(());
+        }
+    }
+    fs::copy(source, target)?;
+    Ok(())
+}
 
 /// Links `target` to `source` like Toolbox does, so the interface sees the same folder as with the
 /// original; copies the file when the link cannot be made.

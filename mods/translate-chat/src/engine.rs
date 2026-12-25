@@ -76,6 +76,10 @@ impl Translator {
             text(settings.get("sourceLang"))
         };
         let skipped = sanitized.is_empty() || self.detector.same_language(&sanitized, &target);
+        // Incoming skipped messages produce no translated packet on poll(); skip cloning the event.
+        if !outgoing && skipped {
+            return Ok(());
+        }
         let mut state = self.state.lock().unwrap();
         if state.closed {
             return Ok(());

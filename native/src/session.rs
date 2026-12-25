@@ -32,6 +32,12 @@ pub struct ClientServices {
     pub settings: Arc<crate::settings::Bank>,
     pub random: crate::random::Random,
 }
+struct CompactOnDrop;
+impl Drop for CompactOnDrop {
+    fn drop(&mut self) {
+        crate::compact_heap();
+    }
+}
 pub struct ModSession {
     pub shared: Arc<crate::ports::Shared>,
     wake: crate::transport::WakeSlot,
@@ -44,6 +50,8 @@ pub struct ModSession {
     manager: Arc<Manager>,
     clock: Millis,
     pub model: Option<Arc<crate::game_model::Model>>,
+    // Dropped last so the Windows process heap compacts after all session state is freed.
+    _compact_on_drop: CompactOnDrop,
 }
 impl ModSession {
     pub fn new(
@@ -316,6 +324,7 @@ impl ModSession {
             manager,
             clock,
             model,
+            _compact_on_drop: CompactOnDrop,
         })
     }
     pub fn execute(&mut self, line: &str) -> Result<bool> {

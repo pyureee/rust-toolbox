@@ -212,7 +212,11 @@ pub(crate) fn install(
     }
     host::port(id, port, services)
 }
+/// Whether a downloaded mod is linked into this process (tests only).
+pub(crate) fn is_built_in(id: &str) -> bool {
+    BUILT_IN.lock().unwrap().contains_key(id)
+}
 /// Whether a downloaded mod's file is here.
 pub fn is_ready(root: &Path, id: &str) -> bool {
-    BUILT_IN.lock().unwrap().contains_key(id) || crate::updates::plugins::installed(root, id).is_some()
+    is_built_in(id) || crate::updates::plugins::installed(root, id).is_some()
 }

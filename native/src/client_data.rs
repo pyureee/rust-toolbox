@@ -7,8 +7,8 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use indexmap::IndexMap;
-use serde_json::{json, Map, Value};
-use std::sync::{Arc, Mutex, Weak};
+use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
 struct Cache {
     pool: Arc<Pool>,
     users: IndexMap<u64, RowData>,
@@ -30,13 +30,11 @@ pub struct ClientData {
     broker: Arc<Broker>,
     owner: Owner,
     cache: Mutex<Cache>,
-    this: Weak<Self>,
 }
 impl ClientData {
     pub fn start(client: u64, major: u32, broker: Arc<Broker>) -> Result<Arc<Self>> {
         let owner = Runtime::default().load("tera-game-state", Scope::Client(client))?;
-        let data = Arc::new_cyclic(|this| Self {
-            this: this.clone(),
+        let data = Arc::new(Self {
             client,
             major,
             broker,
@@ -108,6 +106,7 @@ impl ClientData {
     }
     pub fn poll(&self) -> Result<()> {
         let result = (|| -> Result<()> {
+            let mut should_compact = false;
             let mut cache = self.cache.lock().unwrap();
             if cache.ready || cache.error.is_some() || cache.closed {
                 return Ok(());
@@ -130,6 +129,11 @@ impl ClientData {
                                     .map_err(|_| anyhow::anyhow!("Unexpected strsheet payload"))?;
                                 let Cache { items, pool, .. } = &mut *cache;
                                 items.localize_batch(entries, pool);
+                                // Archive items and release their text pool before abnormalities load,
+                                // cutting peak working set and avoiding heap fragmentation.
+                                items.finish_loading();
+                                Self::archive_items_locked(&mut cache);
+                                should_compact = true;
                             }
                             "/Abnormality/Abnormal/" => {
                                 let rows = *payload
@@ -221,17 +225,16 @@ impl ClientData {
                 });
             } else {
                 cache.items.finish_loading();
-                cache.pool.finish_loading();
+                Self::archive_items_locked(&mut cache);
+                Self::archive_abnormalities_locked(&mut cache);
                 cache.users.shrink_to_fit();
                 cache.continents.shrink_to_fit();
-                cache.abnormalities.shrink_to_fit();
                 cache.ready = true;
-                if let Some(data) = self.this.upgrade() {
-                    // Without it everything just stays as it is.
-                    let _ = std::thread::Builder::new()
-                        .name("game-data".into())
-                        .spawn(move || data.archive());
-                }
+                should_compact = true;
+            }
+            drop(cache);
+            if should_compact {
+                crate::compact_heap();
             }
             Ok(())
         })();
@@ -240,50 +243,101 @@ impl ClientData {
         }
         result
     }
-    /// Compresses the rows that nobody has asked for: a game needs a few hundred of 100,000.
-    /// The lock is only held for one block at a time, so that nobody waits for this.
-    fn archive(&self) -> Option<()> {
-        let mut deflate = Archive::deflate();
-        let (item_ids, mut abnormality_ids) = {
-            let cache = self.cache.lock().unwrap();
-            (cache.items.cold_ids(), cache.abnormalities.keys().copied().collect::<Vec<_>>())
-        };
-        abnormality_ids.sort_unstable();
-        let mut pack = |ids: &[u64], row: fn(&Cache, u64) -> Option<Map<String, Value>>| {
-            let mut archive = Archive::new(ids)?;
-            for ids in ids.chunks(BLOCK) {
-                let rows: Vec<_> = {
-                    let cache = self.cache.lock().unwrap();
-                    if cache.closed {
-                        return None;
-                    }
-                    ids.iter().map(|&id| row(&cache, id)).collect()
-                };
-                archive.push(&rows, &mut deflate).ok()?;
-            }
-            archive.finish();
-            Some(archive)
-        };
-        let items = pack(&item_ids, |cache, id| cache.items.unopened(id, &cache.pool))?;
-        let abnormalities = pack(&abnormality_ids, |cache, id| {
-            cache.abnormalities.get(&id)?.unopened(&cache.pool)
-        })?;
-        let mut cache = self.cache.lock().unwrap();
-        cache.items.drop_cold();
-        cache.archived_items = items;
-        cache.abnormalities.retain(|_, row| matches!(row, RowData::Shared(_)));
-        cache.abnormalities.shrink_to_fit();
-        cache.archived_abnormalities = abnormalities;
-        // The few rows that stay get a pool without all the texts of the others.
+    /// Rebuilds the string pool keeping only `users` and `continents`, dropping archived text
+    /// atoms once no packed `abnormalities` reference the old pool.
+    fn compact_pool_locked(cache: &mut Cache, finish: bool) {
+        if !cache
+            .abnormalities
+            .values()
+            .all(|row| matches!(row, RowData::Shared(_)))
+        {
+            return;
+        }
         let pool = Pool::new();
-        let Cache { users, continents, pool: old, .. } = &mut *cache;
+        let Cache { users, continents, pool: old, .. } = cache;
         for row in users.values_mut().chain(continents.values_mut()) {
             if let Some(values) = row.unopened(old) {
                 *row = RowData::new(values, &pool);
             }
         }
-        pool.finish_loading();
+        if finish {
+            pool.finish_loading();
+        }
         cache.pool = pool;
+    }
+    /// Compresses unopened item rows directly from compact cells into `Archive`, then drops
+    /// the cold item arena before abnormalities are loaded.
+    fn archive_items_locked(cache: &mut Cache) -> Option<()> {
+        let item_ids = cache.items.cold_ids();
+        if item_ids.is_empty() {
+            return Some(());
+        }
+        let mut archive = Archive::new(&item_ids)?;
+        let mut deflate = Archive::deflate();
+        let mut text = Vec::with_capacity(16 * 1024);
+        {
+            let atoms = cache.pool.0.lock().unwrap();
+            for chunk in item_ids.chunks(BLOCK) {
+                text.clear();
+                for &id in chunk {
+                    if !cache.items.write_unopened_json(id, &atoms, &mut text).ok()? {
+                        text.extend_from_slice(b"null");
+                    }
+                    text.push(b'\n');
+                }
+                archive.push_block(&text, &mut deflate).ok()?;
+            }
+        }
+        archive.finish();
+        cache.items.drop_cold();
+        cache.archived_items = archive;
+        Self::compact_pool_locked(cache, false);
+        Some(())
+    }
+    /// Compresses unopened abnormality rows directly from compact cells into `Archive`, then
+    /// rebuilds the pool with only the small `users` and `continents` tables.
+    fn archive_abnormalities_locked(cache: &mut Cache) -> Option<()> {
+        let mut abnormality_ids: Vec<u64> = cache.abnormalities.keys().copied().collect();
+        if abnormality_ids.is_empty() {
+            cache.pool.finish_loading();
+            return Some(());
+        }
+        abnormality_ids.sort_unstable();
+        let mut archive = Archive::new(&abnormality_ids)?;
+        let mut deflate = Archive::deflate();
+        let mut text = Vec::with_capacity(16 * 1024);
+        {
+            let atoms = cache.pool.0.lock().unwrap();
+            for chunk in abnormality_ids.chunks(BLOCK) {
+                text.clear();
+                for &id in chunk {
+                    let wrote = match cache.abnormalities.get(&id) {
+                        Some(row) => row.write_unopened_json(&atoms, &mut text).ok()?,
+                        None => false,
+                    };
+                    if !wrote {
+                        text.extend_from_slice(b"null");
+                    }
+                    text.push(b'\n');
+                }
+                archive.push_block(&text, &mut deflate).ok()?;
+            }
+        }
+        archive.finish();
+        cache.abnormalities.retain(|_, row| matches!(row, RowData::Shared(_)));
+        cache.abnormalities.shrink_to_fit();
+        cache.archived_abnormalities = archive;
+        Self::compact_pool_locked(cache, true);
+        Some(())
+    }
+    #[cfg(test)]
+    fn archive(&self) -> Option<()> {
+        let mut cache = self.cache.lock().unwrap();
+        if cache.closed {
+            return None;
+        }
+        Self::archive_items_locked(&mut cache)?;
+        Self::archive_abnormalities_locked(&mut cache)?;
         Some(())
     }
     fn apply(&self, cache: &mut Cache, data: Value) -> Result<()> {

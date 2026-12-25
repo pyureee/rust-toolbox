@@ -6046,7 +6046,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-mod-ninja-skill-effects"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -6143,7 +6143,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-mod-priest-colors"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "serde",
@@ -6224,7 +6224,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-mod-translate-chat"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "icu_collator",

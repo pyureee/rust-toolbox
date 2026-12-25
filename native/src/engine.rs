@@ -580,6 +580,7 @@ impl Engine {
                         guard.snapshot.listeners = routes.len();
                         guard.changed();
                     }
+                    crate::compact_heap();
                 }
                 ClientEvent::Tick => {
                     if let Some(bridge) = &client_bridge {
@@ -756,12 +757,14 @@ impl Engine {
         if let Some(external) = self.external.take() {
             external.stop();
         }
+        self.clients.lock().unwrap().clear();
         let mut state = self.state.lock().unwrap();
         state.snapshot.status = "Stopped".into();
         state.snapshot.interface_address = None;
         state.snapshot.listeners = 0;
         state.changed();
         self.profile_lock.take();
+        crate::compact_heap();
     }
 }
 

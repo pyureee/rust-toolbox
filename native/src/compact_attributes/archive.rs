@@ -15,21 +15,28 @@ pub(crate) struct Archive {
 impl Archive {
     /// The IDs must be sorted. None if there are IDs that don't fit.
     pub(crate) fn new(ids: &[u64]) -> Option<Self> {
-        let ids = ids.iter().map(|&id| u32::try_from(id).ok()).collect::<Option<_>>()?;
-        Some(Self { ids, ..Self::default() })
+        let ids: Vec<u32> = ids.iter().map(|&id| u32::try_from(id).ok()).collect::<Option<_>>()?;
+        let blocks = Vec::with_capacity(ids.len().div_ceil(BLOCK));
+        Some(Self { ids, blocks, data: Vec::new() })
     }
-    /// Adds the next `BLOCK` rows, in the order of the IDs. A missing row stays empty.
-    pub(crate) fn push(&mut self, rows: &[Option<Map<String, Value>>], deflate: &mut Compress) -> anyhow::Result<()> {
-        let mut text = Vec::new();
-        for row in rows {
-            serde_json::to_writer(&mut text, row)?;
-            // JSON never has a line break of its own.
-            text.push(b'\n');
-        }
+    /// Compresses a pre-formatted newline-delimited block of `BLOCK` JSON rows directly
+    /// from a reusable scratch buffer, avoiding per-row `Map<String, Value>` allocations.
+    pub(crate) fn push_block(&mut self, text: &[u8], deflate: &mut Compress) -> anyhow::Result<()> {
         deflate.reset();
-        self.data.reserve(text.len() + 64);
-        let status = deflate.compress_vec(&text, &mut self.data, FlushCompress::Finish)?;
-        anyhow::ensure!(status == Status::StreamEnd, "Game data did not fit its block");
+        let mut consumed = 0usize;
+        let mut reserve = (text.len() / 2).max(256);
+        loop {
+            self.data.reserve(reserve);
+            let before_in = deflate.total_in();
+            let status = deflate.compress_vec(&text[consumed..], &mut self.data, FlushCompress::Finish)?;
+            consumed += (deflate.total_in() - before_in) as usize;
+            match status {
+                Status::StreamEnd => break,
+                Status::Ok | Status::BufError => {
+                    reserve = (text.len() - consumed).max(256) + 64;
+                }
+            }
+        }
         self.blocks.push((u32::try_from(self.data.len())?, u32::try_from(text.len())?));
         Ok(())
     }

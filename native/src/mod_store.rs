@@ -125,14 +125,91 @@ fn plugin_size(root: &Path, id: &str) -> u64 {
 fn lacks_plugin(root: &Path, id: &str) -> bool {
     crate::plugins::is_plugin(id) && !crate::plugins::is_ready(root, id)
 }
+fn lacks_plugin_in(snapshot: &plugins::Snapshot, id: &str) -> bool {
+    crate::plugins::is_plugin(id)
+        && !crate::plugins::is_built_in(id)
+        && !snapshot.is_installed(id)
+}
+fn plugin_size_in(snapshot: &plugins::Snapshot, id: &str) -> u64 {
+    snapshot.waiting(id).map_or(0, |entry| entry.size)
+}
+/// Combined view of installed files, offers and pending updates built from a single
+/// directory/signature scan instead of re-scanning `plugins/` and packs per mod.
+pub struct Status {
+    pub incomplete: BTreeMap<String, u64>,
+    pub offers: Vec<Offer>,
+    pub updates: BTreeMap<String, ModUpdate>,
+}
+pub fn status(root: &Path, profile: &Profile) -> Status {
+    let snapshot = plugins::Snapshot::scan(root);
+    let ready: HashMap<&str, bool> = packs::all()
+        .iter()
+        .map(|pack| (pack.id.as_str(), pack.is_ready(root)))
+        .collect();
+    let incomplete: BTreeMap<String, u64> = USES
+        .iter()
+        .filter(|(user, _, optional)| !optional && has(profile, user))
+        .filter_map(|(user, pack, _)| {
+            let pack = packs::find(pack)?;
+            let is_ready = ready.get(pack.id.as_str()).copied().unwrap_or(false);
+            (!is_ready).then(|| ((*user).to_owned(), pack.size))
+        })
+        .chain(
+            crate::plugins::IDS
+                .iter()
+                .filter(|id| has(profile, id) && lacks_plugin_in(&snapshot, id))
+                .map(|id| ((*id).to_owned(), plugin_size_in(&snapshot, id))),
+        )
+        .collect();
+    let mut offers: Vec<Offer> = SHIPPED
+        .modules
+        .iter()
+        .filter(|module| !is_core(&module.id) && module.is_ported())
+        .map(|module| {
+            let installed = has(profile, &module.id) && !incomplete.contains_key(&module.id);
+            let details = DETAILS.get(&module.id);
+            Offer {
+                id: module.id.clone(),
+                name: details.map_or_else(|| module.id.clone(), |details| details.name.clone()),
+                author: details.map_or_else(String::new, |details| details.author.clone()),
+                about: ABOUT.get(&module.id).cloned().unwrap_or_default(),
+                installed,
+                download: if installed {
+                    0
+                } else {
+                    pack_of(&module.id)
+                        .filter(|pack| !ready.get(pack.id.as_str()).copied().unwrap_or(false))
+                        .map_or(0, |pack| pack.size)
+                        + if lacks_plugin_in(&snapshot, &module.id) {
+                            plugin_size_in(&snapshot, &module.id)
+                        } else {
+                            0
+                        }
+                },
+                plugin: crate::plugins::is_plugin(&module.id),
+            }
+        })
+        .collect();
+    offers.sort_by_key(|offer| offer.name.to_lowercase());
+    let updates: BTreeMap<String, ModUpdate> = crate::plugins::IDS
+        .iter()
+        .filter(|id| has(profile, id) && !lacks_plugin_in(&snapshot, id))
+        .filter_map(|id| {
+            let entry = snapshot.waiting(id)?;
+            Some(((*id).to_owned(), ModUpdate { version: entry.version.clone(), download: entry.size }))
+        })
+        .collect();
+    Status { incomplete, offers, updates }
+}
 /// Newer versions of the mods in the profile, from the last check.
 pub fn updates(root: &Path, profile: &Profile) -> BTreeMap<String, ModUpdate> {
+    let snapshot = plugins::Snapshot::scan(root);
     crate::plugins::IDS
         .iter()
-        .filter(|id| has(profile, id) && !lacks_plugin(root, id))
+        .filter(|id| has(profile, id) && !lacks_plugin_in(&snapshot, id))
         .filter_map(|id| {
-            let entry = plugins::waiting(root, id)?;
-            Some(((*id).to_owned(), ModUpdate { version: entry.version, download: entry.size }))
+            let entry = snapshot.waiting(id)?;
+            Some(((*id).to_owned(), ModUpdate { version: entry.version.clone(), download: entry.size }))
         })
         .collect()
 }

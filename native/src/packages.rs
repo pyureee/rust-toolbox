@@ -113,21 +113,23 @@ pub fn apply(cooked_pc: &Path, folder: &str, change: &mut dyn FnMut(&mut Maps)) 
     // packages, and nothing else. TCC's redirects stay; only the anchor's is undone.
     let (game_cpm, game_pm) = game_maps(cooked_pc)?;
     let (game_cpm, game_pm) = with_windows(&session, &game_cpm, &game_pm, &old_cpm)?;
-    let game_pm_text = decode(&game_pm);
-    let (expected_pm, anchored) =
-        anchored_pm(&game_pm_text).context("The game maps no longer know the anchor package")?;
-    // The interface writes its maps sorted, so compare entries, not text.
-    check(
-        sorted_entries(&decode(&old_pm)) == sorted_entries(&expected_pm),
-        "Unexpected session package map",
-    )?;
-    let session_cpm = decode(&old_cpm);
-    check(
-        anchored
-            .iter()
-            .all(|name| session_cpm.contains(&format!("{name},"))),
-        "Unexpected session composite map",
-    )?;
+    {
+        let game_pm_text = decode(&game_pm);
+        let (expected_pm, anchored) =
+            anchored_pm(&game_pm_text).context("The game maps no longer know the anchor package")?;
+        // The interface writes its maps sorted, so compare entries, not text.
+        check(
+            sorted_entries(&decode(&old_pm)) == sorted_entries(&expected_pm),
+            "Unexpected session package map",
+        )?;
+        let session_cpm = decode(&old_cpm);
+        check(
+            anchored
+                .iter()
+                .all(|name| session_cpm.contains(&format!("{name},"))),
+            "Unexpected session composite map",
+        )?;
+    }
 
     let mut maps = Maps { cooked_pc, folder, cpm: game_cpm, pm: game_pm };
     change(&mut maps);
@@ -167,6 +169,8 @@ pub fn apply(cooked_pc: &Path, folder: &str, change: &mut dyn FnMut(&mut Maps)) 
     // cpm first, so the screen entry in pm never points at a row that does not exist yet. pm is
     // always written: that also undoes the anchor redirect.
     replace("cpm", &old_cpm, &cpm)?;
+    drop(old_cpm);
+    drop(cpm);
     replace("pm", &old_pm, &pm)?;
     Ok(())
 }
@@ -369,6 +373,7 @@ impl Packages {
                 self.sessions.lock().unwrap().pending.insert(client, cooked);
             }
         }
+        crate::compact_heap();
         lines
     }
 
@@ -443,6 +448,7 @@ impl Packages {
                 effects.restored(error.as_deref(), &mut say(&mut lines, from));
             }
         }
+        crate::compact_heap();
         lines
     }
 

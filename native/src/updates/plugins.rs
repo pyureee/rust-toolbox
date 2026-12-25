@@ -15,6 +15,7 @@ use crate::plugins::IDS;
 use anyhow::{anyhow, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -131,6 +132,91 @@ impl Installed {
             "Its file is damaged. Remove the mod and get it again"
         );
         Ok(file)
+    }
+}
+/// Single-pass view of `plugins/`: reads the folder once and verifies each unique
+/// signed manifest at most once instead of repeating Ed25519 checks per mod.
+pub(crate) struct Snapshot {
+    installed: HashMap<String, Installed>,
+    latest: Option<List>,
+    entries: Vec<(String, PathBuf)>,
+}
+impl Snapshot {
+    pub(crate) fn scan(root: &Path) -> Self {
+        Self::scan_with(root, UPDATE_PUBLIC_KEY)
+    }
+    fn scan_with(root: &Path, key: &str) -> Self {
+        let folder = root.join(FOLDER);
+        let mut entries = Vec::new();
+        let mut dll_sizes: HashMap<String, u64> = HashMap::new();
+        let mut json_files: Vec<(String, PathBuf)> = Vec::new();
+        for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path = entry.path();
+            if name.ends_with(".dll") {
+                if let Some(info) = entry.metadata().ok().filter(|info| info.is_file()) {
+                    dll_sizes.insert(name.clone(), info.len());
+                }
+            } else if name.ends_with(".json") && name != LIST {
+                json_files.push((name.clone(), path.clone()));
+            }
+            entries.push((name, path));
+        }
+        // Installed `.json` files are copies of `mods.json`, so most share identical bytes.
+        fn read_cached<'a>(
+            verified: &'a mut HashMap<Vec<u8>, Option<List>>,
+            path: &Path,
+            key: &str,
+        ) -> Option<&'a List> {
+            let bytes = fs::read(path).ok()?;
+            verified
+                .entry(bytes)
+                .or_insert_with_key(|bytes| read(bytes, key).ok())
+                .as_ref()
+        }
+        let mut verified: HashMap<Vec<u8>, Option<List>> = HashMap::new();
+        let mut installed: HashMap<String, Installed> = HashMap::new();
+        for (name, path) in &json_files {
+            let Some(stem) = name.strip_suffix(".json") else { continue };
+            let Some((id, version)) = IDS
+                .iter()
+                .find_map(|&id| split(stem, id).filter(|&(_, kit)| kit == KIT).map(|(ver, _)| (id, ver)))
+            else {
+                continue;
+            };
+            if installed.get(id).is_some_and(|best| !newer(version, &best.version)) {
+                continue;
+            }
+            let Some(list) = read_cached(&mut verified, path, key) else { continue };
+            let Some(entry) = list
+                .mods
+                .iter()
+                .find(|entry| entry.id == id && entry.version == version && entry.kit == KIT)
+            else {
+                continue;
+            };
+            let dll_name = entry.file();
+            if dll_sizes.get(&dll_name) == Some(&entry.size) {
+                installed.insert(
+                    id.to_owned(),
+                    Installed {
+                        version: version.to_owned(),
+                        path: folder.join(dll_name),
+                        file: entry.blob(),
+                    },
+                );
+            }
+        }
+        let latest = read_cached(&mut verified, &folder.join(LIST), key).cloned();
+        Self { installed, latest, entries }
+    }
+    pub(crate) fn is_installed(&self, id: &str) -> bool {
+        self.installed.contains_key(id)
+    }
+    pub(crate) fn waiting(&self, id: &str) -> Option<&Entry> {
+        let newest = self.latest.as_ref()?.newest(id)?;
+        let has = self.installed.get(id);
+        has.is_none_or(|has| newer(&newest.version, &has.version)).then_some(newest)
     }
 }
 /// The newest installed version that this app can run.
@@ -301,19 +387,21 @@ pub fn tidy(root: &Path, keep: &dyn Fn(&str) -> bool) {
     tidy_with(root, keep, UPDATE_PUBLIC_KEY);
 }
 fn tidy_with(root: &Path, keep: &dyn Fn(&str) -> bool, key: &str) {
-    let newest: Vec<(String, Option<String>)> =
-        IDS.iter().map(|id| ((*id).to_owned(), installed_with(root, id, key).map(|installed| installed.version))).collect();
-    for entry in fs::read_dir(root.join(FOLDER)).into_iter().flatten().flatten() {
-        let (name, path) = (entry.file_name().to_string_lossy().into_owned(), entry.path());
+    let snapshot = Snapshot::scan_with(root, key);
+    for (name, path) in &snapshot.entries {
         if name.starts_with("incoming-") || name.starts_with(REMOVED) {
             let _ = if path.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) };
             continue;
         }
         let Some(stem) = name.strip_suffix(".dll").or_else(|| name.strip_suffix(".json")) else { continue };
-        let old = newest.iter().any(|(id, version)| {
+        let old = IDS.iter().any(|id| {
             split(stem, id).is_some_and(|this| {
                 // Without a version that runs, the old file stays until there is one.
-                !keep(id) || version.as_deref().is_some_and(|version| (version, KIT) != this)
+                !keep(id)
+                    || snapshot
+                        .installed
+                        .get(*id)
+                        .is_some_and(|installed| (installed.version.as_str(), KIT) != this)
             })
         });
         if old {

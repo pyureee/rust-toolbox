@@ -85,12 +85,19 @@ impl Pack {
     }
     /// Lists folders instead of looking at each file: Shinra Meter alone has 2,000.
     fn all_there(&self, folder: &Path, same_size: bool) -> bool {
-        let mut listed: HashMap<PathBuf, HashMap<String, u64>> = HashMap::new();
+        let mut listed: HashMap<&str, HashMap<String, u64>> = HashMap::new();
         self.files.iter().all(|file| {
-            let path = under(folder, &file.path);
-            let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else { return false };
-            let names = listed.entry(parent.to_owned()).or_insert_with(|| {
-                fs::read_dir(parent)
+            let (rel_dir, name) = match file.path.rsplit_once('/') {
+                Some((dir, name)) => (dir, name),
+                None => ("", file.path.as_str()),
+            };
+            let names = listed.entry(rel_dir).or_insert_with(|| {
+                let dir = if rel_dir.is_empty() {
+                    folder.to_path_buf()
+                } else {
+                    under(folder, rel_dir)
+                };
+                fs::read_dir(dir)
                     .into_iter()
                     .flatten()
                     .flatten()
@@ -101,7 +108,7 @@ impl Pack {
                     .collect()
             });
             names
-                .get(&name.to_string_lossy().to_lowercase())
+                .get(&name.to_lowercase())
                 .is_some_and(|size| !same_size || *size == file.size)
         })
     }

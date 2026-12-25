@@ -716,11 +716,31 @@ impl Launcher {
                                 let route = |state: &ViewState| {
                                     state.engine.as_ref().map(|e| (e.active_connections, e.running_connections))
                                 };
+                                let connected_now = state.engine.as_ref().is_some_and(|e| e.running_connections > 0);
+                                let was_connected = view.state.engine.as_ref().is_some_and(|e| e.running_connections > 0);
                                 if route(&view.state) != route(&state) {
                                     view.mods_bell.ring();
                                 }
                                 view.adopt_state(state);
                                 view.sync_tcc();
+                                #[cfg(feature = "shinra-preview")]
+                                if !view.closing
+                                    && connected_now
+                                    && !was_connected
+                                    && view.shinra_enabled()
+                                    && !cx
+                                        .try_global::<crate::meter_presence::MeterRunning>()
+                                        .is_some_and(|meter| meter.0)
+                                {
+                                    if let Err(error) =
+                                        crate::meter::MeterWindow::open(view.controller.clone(), cx)
+                                    {
+                                        view.controller.lock().unwrap().note(
+                                            "ERROR",
+                                            format!("[Shinra] Opening meter: {error:#}"),
+                                        );
+                                    }
+                                }
                                 if !view.hidden {
                                     cx.notify();
                                 }
@@ -1019,12 +1039,25 @@ impl Launcher {
                 #[cfg(feature = "shinra-preview")]
                 if !was_running && view.state.engine.is_some() && view.shinra_enabled()
                 {
-                    if let Err(error) = crate::meter::MeterWindow::open(view.controller.clone(), cx)
-                    {
-                        view.controller
-                            .lock()
-                            .unwrap()
-                            .note("ERROR", format!("[Shinra] Opening meter: {error:#}"));
+                    // When "Hide when there's no fight" is enabled, wait until a game session
+                    // actually connects before creating a hidden second D3D11 overlay window.
+                    let open_now = view
+                        .controller
+                        .lock()
+                        .unwrap()
+                        .meter_preferences_shared()
+                        .map_or(true, |prefs| {
+                            prefs.advanced.always_visible
+                                || !prefs.advanced.invisible_when_no_stats
+                        });
+                    if open_now {
+                        if let Err(error) = crate::meter::MeterWindow::open(view.controller.clone(), cx)
+                        {
+                            view.controller
+                                .lock()
+                                .unwrap()
+                                .note("ERROR", format!("[Shinra] Opening meter: {error:#}"));
+                        }
                     }
                 } else if was_running && view.state.engine.is_none() {
                     crate::meter::MeterWindow::close(cx);
@@ -1221,12 +1254,25 @@ impl Launcher {
         // This window opening is what tells the launcher the new version works.
         updates::confirm_started(&install);
         // Only now: an older version that comes back after a failed update has no Get Mods.
-        {
-            let mut controller = self.controller.lock().unwrap();
-            if let Err(error) = controller.tidy_mod_files() {
-                controller.note("WARN", format!("[mods] Couldn't clean up unused mod files: {error:#}"));
-            }
-        }
+        // Run off the UI thread shortly after the first frame so startup rendering never stalls or contends on disk I/O.
+        let tidy_controller = self.controller.clone();
+        cx.spawn(async move |_, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(50))
+                .await;
+            cx.background_executor()
+                .spawn(async move {
+                    let mut controller = tidy_controller.lock().unwrap();
+                    if let Err(error) = controller.tidy_mod_files() {
+                        controller.note(
+                            "WARN",
+                            format!("[mods] Couldn't clean up unused mod files: {error:#}"),
+                        );
+                    }
+                })
+                .await;
+        })
+        .detach();
         let result = updates::take_result(&install);
         let updated = result.as_ref().is_some_and(|result| result.installed);
         if !verification && (updated || !self.state.auto_updates_off) {

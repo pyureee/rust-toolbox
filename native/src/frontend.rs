@@ -279,13 +279,13 @@ impl Controller {
             .ensure_startable()
             .err()
             .map(|error| format!("{error:#}"));
-        let incomplete = crate::mod_store::incomplete(root, &profile);
+        let status = crate::mod_store::status(root, &profile);
         let controller = Self {
             root: root.to_owned(),
             view_modules: Arc::from(profile.modules.as_slice()),
-            offers: crate::mod_store::offers(root, &profile, &incomplete).into(),
-            incomplete: Arc::new(incomplete),
-            mod_updates: Arc::new(crate::mod_store::updates(root, &profile)),
+            offers: status.offers.into(),
+            incomplete: Arc::new(status.incomplete),
+            mod_updates: Arc::new(status.updates),
             profile,
             engine: None,
             details: Arc::new(details),
@@ -362,10 +362,10 @@ impl Controller {
     }
     /// Which mods can be added and which lack files, for the window.
     fn look_at_files(&mut self) {
-        let incomplete = crate::mod_store::incomplete(&self.root, &self.profile);
-        self.offers = crate::mod_store::offers(&self.root, &self.profile, &incomplete).into();
-        self.incomplete = Arc::new(incomplete);
-        self.mod_updates = Arc::new(crate::mod_store::updates(&self.root, &self.profile));
+        let status = crate::mod_store::status(&self.root, &self.profile);
+        self.offers = status.offers.into();
+        self.incomplete = Arc::new(status.incomplete);
+        self.mod_updates = Arc::new(status.updates);
     }
     fn refresh_startup_blocker(&mut self) {
         self.startup_blocker = self
@@ -1079,6 +1079,9 @@ impl Controller {
     }
     /// Right after starting an installed copy: frees the space of files no mod uses.
     pub fn tidy_mod_files(&mut self) -> Result<()> {
+        if self.engine.is_some() {
+            return Ok(());
+        }
         crate::mod_store::tidy(&self.root)
     }
     pub fn install_module(&mut self, source: &Path) -> Result<()> {
