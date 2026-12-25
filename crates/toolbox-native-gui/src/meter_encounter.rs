@@ -12,17 +12,35 @@ use std::{
 };
 use toolbox_native::{
     frontend::Controller,
-    shinra::{presentation, report::EncounterReport, Preferences},
+    shinra::{
+        presentation,
+        report::{BuffRow, EncounterReport},
+        Preferences, SessionPollKey,
+    },
 };
 pub struct EncounterWindow {
     controller: Arc<Mutex<Controller>>,
     id: u64,
     report: EncounterReport,
-    preferences: Preferences,
+    /// What the report was made from.
+    seen: Option<SessionPollKey>,
+    preferences: Arc<Preferences>,
+    prefs_seq: u64,
     expanded: BTreeSet<u32>,
     height: f32,
     geometry_dirty: bool,
     _bounds: gpui::Subscription,
+}
+/// Whether the table shows both the same.
+fn looks_the_same(old: &[BuffRow], new: &[BuffRow]) -> bool {
+    old.len() == new.len()
+        && old.iter().zip(new).all(|(old, new)| {
+            let BuffRow { id, name, icon, tooltip, duration, interval, stacks, caster_class } = old;
+            (*id, *duration, *interval, *caster_class) == (new.id, new.duration, new.interval, new.caster_class)
+                && (name, icon, tooltip) == (&new.name, &new.icon, &new.tooltip)
+                && stacks.iter().map(|stack| (stack.stack, stack.duration))
+                    .eq(new.stacks.iter().map(|stack| (stack.stack, stack.duration)))
+        })
 }
 impl EncounterWindow {
     pub fn open(
@@ -30,10 +48,21 @@ impl EncounterWindow {
         id: u64,
         cx: &mut gpui::App,
     ) -> anyhow::Result<()> {
-        let (report, preferences) = {
+        let (report, (preferences, prefs_seq)) = {
             let c = controller.lock().unwrap();
-            (c.meter_encounter(id)?, c.meter_preferences()?)
+            (c.meter_encounter(id)?, c.meter_preferences_shared_with_seq()?)
         };
+        Self::open_with(controller, id, report, preferences, prefs_seq, cx)?;
+        Ok(())
+    }
+    fn open_with(
+        controller: Arc<Mutex<Controller>>,
+        id: u64,
+        report: EncounterReport,
+        preferences: Arc<Preferences>,
+        prefs_seq: u64,
+        cx: &mut gpui::App,
+    ) -> anyhow::Result<gpui::WindowHandle<Self>> {
         let status = &preferences.advanced.debuffs;
         let scale = preferences.scale * status.scale;
         let mut bounds = Bounds::centered(None, size(px(665. * scale), px(150. * scale)), cx);
@@ -68,8 +97,8 @@ impl EncounterWindow {
                             && (view.preferences.advanced.debuffs.x != x
                                 || view.preferences.advanced.debuffs.y != y)
                         {
-                            view.preferences.advanced.debuffs.x = x;
-                            view.preferences.advanced.debuffs.y = y;
+                            let place = &mut Arc::make_mut(&mut view.preferences).advanced.debuffs;
+                            (place.x, place.y) = (x, y);
                             view.geometry_dirty = true;
                         }
                     });
@@ -77,45 +106,66 @@ impl EncounterWindow {
                         cx.background_executor()
                             .timer(Duration::from_millis(250))
                             .await;
-                        let Ok((controller, id)) =
-                            view.read_with(cx, |view, _| (view.controller.clone(), view.id))
-                        else {
+                        let Ok((controller, id, seen, prefs_seq, moved)) = view.read_with(cx, |view, _| {
+                            (view.controller.clone(), view.id, view.seen, view.prefs_seq, view.geometry_dirty)
+                        }) else {
                             break;
                         };
-                        let (result, preferences) = cx
+                        let (report, preferences) = cx
                             .background_executor()
                             .spawn(async move {
                                 let c = controller.lock().unwrap();
-                                (c.meter_encounter(id), c.meter_preferences())
+                                let now = c.meter_session_poll_key(id).map(|mut key| {
+                                    // The table has no running clocks.
+                                    key.has_live_boss_timers = false;
+                                    key
+                                });
+                                let report = (now.is_none() || now != seen).then(|| (c.meter_encounter(id), now));
+                                let preferences = (moved || c.meter_prefs_seq() != prefs_seq)
+                                    .then(|| c.meter_preferences_shared_with_seq());
+                                (report, preferences)
                             })
                             .await;
+                        if report.is_none() && preferences.is_none() {
+                            continue;
+                        }
                         if view
                             .update(cx, |view, cx| {
-                                if let Ok(report) = result {
-                                    view.report = report;
+                                let mut changed = false;
+                                if let Some((result, seen)) = report {
+                                    view.seen = seen;
+                                    if let Ok(report) = result {
+                                        changed = !looks_the_same(&view.report.buffs, &report.buffs);
+                                        view.report = report;
+                                    }
                                 }
-                                let dirty = view.geometry_dirty;
+                                // Moved just now: saved next time, with the settings read then.
+                                let dirty = view.geometry_dirty && preferences.is_some();
                                 let (x, y) = (
                                     view.preferences.advanced.debuffs.x,
                                     view.preferences.advanced.debuffs.y,
                                 );
-                                if let Ok(p) = preferences {
-                                    view.preferences = p;
+                                if let Some(Ok((next, seq))) = preferences {
+                                    changed |= *view.preferences != *next;
+                                    view.preferences = next;
+                                    view.prefs_seq = seq;
                                 }
                                 if dirty {
-                                    view.preferences.advanced.debuffs.x = x;
-                                    view.preferences.advanced.debuffs.y = y;
+                                    let place = &mut Arc::make_mut(&mut view.preferences).advanced.debuffs;
+                                    (place.x, place.y) = (x, y);
                                     if view
                                         .controller
                                         .lock()
                                         .unwrap()
-                                        .set_meter_preferences(view.id, view.preferences.clone())
+                                        .set_meter_preferences(view.id, (*view.preferences).clone())
                                         .is_ok()
                                     {
                                         view.geometry_dirty = false;
                                     }
                                 }
-                                cx.notify();
+                                if changed {
+                                    cx.notify();
+                                }
                             })
                             .is_err()
                         {
@@ -127,7 +177,9 @@ impl EncounterWindow {
                         controller,
                         id,
                         report,
+                        seen: None,
                         preferences,
+                        prefs_seq,
                         expanded: BTreeSet::new(),
                         height: 0.,
                         geometry_dirty: false,
@@ -135,8 +187,7 @@ impl EncounterWindow {
                     }
                 })
             },
-        )?;
-        Ok(())
+        )
     }
     fn cell(text: impl Into<gpui::SharedString>, width: f32, s: f32) -> gpui::Div {
         div()
@@ -387,5 +438,76 @@ impl Render for EncounterWindow {
                     }
                 }),
             )
+    }
+}
+#[cfg(all(test, feature = "ui-verify"))]
+mod tests {
+    use super::*;
+    use toolbox_native::shinra::report::BuffStack;
+
+    #[test]
+    fn the_debuffs_are_drawn_again_only_when_they_change() {
+        let root = std::env::temp_dir().join(format!("toolbox-debuffs-{}", std::process::id()));
+        toolbox_native::profile::init_demo(&root).unwrap();
+        let controller = Arc::new(Mutex::new(Controller::open(&root).unwrap()));
+        let row = BuffRow {
+            id: 1, name: "Debilitate".into(), icon: "icon".into(), tooltip: "Endurance".into(), duration: 50, interval: 100,
+            stacks: vec![BuffStack { stack: 1, count: 1, duration: 50 }], caster_class: 2,
+        };
+        let changes: [fn(&mut BuffRow); 9] = [
+            |row| row.id = 2,
+            |row| row.name.clear(),
+            |row| row.icon.clear(),
+            |row| row.tooltip.clear(),
+            |row| row.duration += 1,
+            |row| row.interval += 1,
+            |row| row.caster_class = 1,
+            |row| row.stacks[0].duration += 1,
+            |row| row.stacks.clear(),
+        ];
+        let rows = std::slice::from_ref(&row);
+        assert!(looks_the_same(rows, rows) && !looks_the_same(rows, &[]));
+        for (index, change) in changes.into_iter().enumerate() {
+            let mut new = row.clone();
+            change(&mut new);
+            assert!(!looks_the_same(rows, &[new]), "{index}");
+        }
+
+        let app = gpui::TestAppContext::single();
+        let report = EncounterReport { target: 1, name: "Boss".into(), begin: 0, end: 100, buffs: vec![row] };
+        let (preferences, seq) = controller.lock().unwrap().meter_preferences_shared_with_seq().unwrap();
+        let window = app.update(|cx| {
+            let window = EncounterWindow::open_with(controller.clone(), 1, report, preferences, seq, cx).unwrap();
+            window.entity(cx).unwrap()
+        });
+        let drawn = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = drawn.clone();
+        app.update(|cx| cx.observe(&window, move |_, _| count.set(count.get() + 1)).detach());
+        let ten_seconds = || {
+            for _ in 0..40 {
+                app.executor().advance_clock(Duration::from_millis(250));
+                app.run_until_parked();
+            }
+            drawn.take()
+        };
+        ten_seconds(); // It saves where it opened.
+        assert_eq!(ten_seconds(), 0);
+        // A new setting is taken over, and a new place is saved over it.
+        let mut settings = controller.lock().unwrap().meter_preferences().unwrap();
+        settings.scale = 1.5;
+        controller.lock().unwrap().set_meter_preferences(0, settings).unwrap();
+        app.update(|cx| {
+            window.update(cx, |view, _| {
+                Arc::make_mut(&mut view.preferences).advanced.debuffs.x = 77.;
+                view.geometry_dirty = true;
+            })
+        });
+        assert_eq!(ten_seconds(), 1);
+        assert_eq!(app.read(|cx| (window.read(cx).preferences.scale, window.read(cx).geometry_dirty)), (1.5, false));
+        let saved = controller.lock().unwrap().meter_preferences().unwrap();
+        assert_eq!((saved.scale, saved.advanced.debuffs.x), (1.5, 77.));
+        drop(window);
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

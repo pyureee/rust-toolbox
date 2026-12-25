@@ -70,7 +70,68 @@ pub(super) fn is_current(identity: &Process) -> Result<bool> {
     )?;
     Ok(creation(process.0)? == identity.created)
 }
+#[link(name = "ntdll")]
+unsafe extern "system" {
+    fn NtQuerySystemInformation(class: i32, out: *mut u64, bytes: u32, needed: *mut u32) -> i32;
+}
+/// Windows' lists of running programs: their number, and where a program's ID and name are in it.
+/// The first one is short and quick, but older versions than Windows 11 24H2 don't have it.
+const LISTS: [(i32, usize, usize); 2] = [(252, 8, 32), (5, 80, 56)];
+/// Goes through one of the lists. `None` if it isn't what it should be: this program must be in it.
+fn programs((class, id_at, name_at): (i32, usize, usize), mut each: impl FnMut(u32, &[u16])) -> Option<()> {
+    let mut list = vec![0u64; 8 * 1024];
+    let mut needed = 0;
+    loop {
+        let bytes = (list.len() * 8) as u32;
+        match unsafe { NtQuerySystemInformation(class, list.as_mut_ptr(), bytes, &mut needed) } {
+            0 => break,
+            // Too short. More programs may start before the next try.
+            -0x3fff_fffc if needed > bytes && needed < 1 << 26 => list = vec![0; needed as usize / 8 + 8 * 1024],
+            _ => return None,
+        }
+    }
+    let start = list.as_ptr() as usize;
+    let number = |at: usize| (at % 8 == 0).then(|| list.get(at / 8).copied()).flatten();
+    let own = std::process::id();
+    let (mut at, mut complete) = (0, false);
+    loop {
+        let id = number(at + id_at)? as u32;
+        let length = usize::from(number(at + name_at)? as u16) / 2;
+        let mut name = Vec::with_capacity(length);
+        if length > 0 {
+            let from = (number(at + name_at + 8)? as usize).checked_sub(start).filter(|from| from % 2 == 0)?;
+            for unit in 0..length {
+                let byte = from + unit * 2;
+                name.push((list.get(byte / 8)? >> (byte % 8 * 8)) as u16);
+            }
+        }
+        complete |= id == own && length > 0;
+        each(id, &name);
+        match number(at)? as u32 as usize {
+            0 => return complete.then_some(()),
+            next => at += next,
+        }
+    }
+}
+fn is_game(name: &str) -> bool {
+    name.eq_ignore_ascii_case("TERA.exe") || name.eq_ignore_ascii_case("VTEQ.exe")
+}
+/// While Toolbox waits for the game it looks many times a second, and a whole snapshot takes
+/// milliseconds each time. `true` also if the lists can't tell.
+fn game_may_run() -> bool {
+    LISTS.into_iter().find_map(|list| {
+        let mut found = false;
+        programs(list, |_, name| found |= is_game(&String::from_utf16_lossy(name)))?;
+        Some(found)
+    }).unwrap_or(true)
+}
 pub(super) fn discover() -> Result<Discovery> {
+    if !game_may_run() {
+        return Ok(Discovery::default());
+    }
+    snapshot()
+}
+fn snapshot() -> Result<Discovery> {
     let snapshot = handle(
         unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) },
         "Enumerating game processes",
@@ -81,7 +142,7 @@ pub(super) fn discover() -> Result<Discovery> {
     let mut result = Discovery::default();
     while found != 0 {
         let name = string(&entry.szExeFile);
-        if name.eq_ignore_ascii_case("TERA.exe") || name.eq_ignore_ascii_case("VTEQ.exe") {
+        if is_game(&name) {
             let pid = entry.th32ProcessID;
             result.candidates.insert(pid);
             // A target may exit, be temporarily inaccessible during startup, or
@@ -344,4 +405,32 @@ pub(super) fn inject(identity: &Process, dll: &Path) -> Result<()> {
         "Game interface load timed out; restart TERA before retrying"
     );
     Ok(())
+}
+#[cfg(test)]
+mod discovery_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    #[test]
+    fn the_quick_lists_have_the_same_programs_as_a_snapshot() {
+        let quick = LISTS.map(|list| {
+            let mut found = BTreeMap::new();
+            programs(list, |id, name| drop(found.insert(id, String::from_utf16_lossy(name)))).map(|()| found)
+        });
+        assert!(quick[1].is_some());
+        let mut whole = BTreeMap::new();
+        let snapshot = handle(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }, "Snapshot").unwrap();
+        let mut entry: PROCESSENTRY32W = unsafe { zeroed() };
+        entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+        let mut more = unsafe { Process32FirstW(snapshot.0, &mut entry) };
+        while more != 0 {
+            whole.insert(entry.th32ProcessID, string(&entry.szExeFile));
+            more = unsafe { Process32NextW(snapshot.0, &mut entry) };
+        }
+        for list in quick.into_iter().flatten() {
+            // Programs start and stop between the two. Number 0 is no program and has no name.
+            let same = list.iter().filter(|(id, name)| **id != 0 && whole.get(id) == Some(*name)).count();
+            assert!(same > 10 && same + 10 > whole.len(), "{same} of {}", whole.len());
+            assert!(list.iter().all(|(id, name)| *id == 0 || whole.get(id).is_none_or(|known| known == name)));
+        }
+    }
 }

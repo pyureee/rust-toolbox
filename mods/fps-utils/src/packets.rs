@@ -46,10 +46,10 @@ fn skill_id(event: &Packet) -> u32 {
 }
 fn vec_update(event: &mut Packet, from: &Packet, dest: bool) {
     if let Some(loc) = from.get(if dest { "dest" } else { "loc" }) {
-        event.insert("loc".into(), loc.clone());
+        put(event, "loc", loc.clone());
     }
     if let Some(w) = from.get("w") {
-        event.insert("w".into(), w.clone());
+        put(event, "w", w.clone());
     }
 }
 /// Whether the settings hide this player.

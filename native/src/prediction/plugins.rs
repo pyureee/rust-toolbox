@@ -7,7 +7,7 @@ use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
 };
-use toolbox_core::{CowHookOutcome, Dispatch, FieldValue, Vec3};
+use toolbox_core::{CowHookOutcome, Dispatch, FieldValue, FlatField, FlatLayout, FlatReader, PacketView, Vec3};
 fn skill(event: &Value) -> u32 {
     id(&event["skill"])
 }
@@ -1135,20 +1135,25 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
         "C_PRESS_SKILL",
         "C_NOTIMELINE_SKILL",
     ] {
-        host.hook_ro(
+        let fields = PressFields::of(host.flat_layout(dispatch, name)?.as_deref());
+        host.hook_lazy_ro(
             dispatch,
             name,
             options(-110., Some(false), Some(false)),
-            |host, dispatch, event, _| {
-                let skill = skill(event);
-                let refuse = if is_impact_bomb(host, skill) {
-                    refuses_impact_bomb(host, skill, event["continue"] == true)
-                } else {
-                    event["continue"] != true && awaits_server_cooldown(host, skill)
+            move |host, dispatch, view, _| {
+                let (skill, continued, released) = match view.flat() {
+                    Some(reader) => fields.read(&reader),
+                    None => press_of(event_of(dispatch, view)?.as_ref()),
                 };
-                if event["press"] == false || !refuse || !host.enabled(Some(skill))? {
+                let refuse = if is_impact_bomb(host, skill) {
+                    refuses_impact_bomb(host, skill, continued)
+                } else {
+                    !continued && awaits_server_cooldown(host, skill)
+                };
+                if released || !refuse || !host.enabled(Some(skill))? {
                     return Ok(None);
                 }
+                let event = event_of(dispatch, view)?;
                 host.send(dispatch, "S_CANNOT_START_SKILL", json!({"skill": event["skill"]}))?;
                 Ok(Some(false))
             },
@@ -1497,6 +1502,35 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
         )?;
     }
     Ok(())
+}
+fn event_of(dispatch: &mut Dispatch, view: &mut PacketView<'_>) -> Result<Arc<Value>> {
+    let version = view.version();
+    let fields = view.parsed(dispatch)?;
+    Ok(crate::game_model::shared_packet(dispatch, version, fields))
+}
+/// The skill of a press, whether it continues a cast, and whether the key was let go.
+fn press_of(event: &Value) -> (u32, bool, bool) {
+    (skill(event), event["continue"] == true, event["press"] == false)
+}
+/// Reads the same as `press_of` without unpacking the packet, as almost no press is refused.
+#[derive(Clone, Copy)]
+struct PressFields {
+    skill: Option<FlatField>,
+    continued: Option<FlatField>,
+    press: Option<FlatField>,
+}
+impl PressFields {
+    fn of(layout: Option<&FlatLayout>) -> Self {
+        let field = |key| layout.and_then(|layout| layout.field(key));
+        Self { skill: field("skill"), continued: field("continue"), press: field("press") }
+    }
+    fn read(&self, reader: &FlatReader<'_>) -> (u32, bool, bool) {
+        let flag = |field: Option<FlatField>| field.and_then(|field| reader.read_bool(field));
+        let skill = self.skill.and_then(|field| {
+            reader.read_skill(field).map(|skill| skill.id).or_else(|| reader.read_u32(field))
+        });
+        (skill.unwrap_or(0), flag(self.continued) == Some(true), flag(self.press) == Some(false))
+    }
 }
 fn cooldown_buffs(host: &Host, skill: u32, server: bool) -> (Vec<u32>, f64) {
     let typed = host.kernel.tables.typed(skill);
@@ -2834,6 +2868,47 @@ mod tests {
                 );
             }
             rig.host.kernel.close(&mut rig.dispatch).unwrap();
+        }
+    }
+    #[test]
+    fn a_press_reads_the_same_without_unpacking_it() {
+        let Some(skills) = crate::test_env::reference_path("mods/ping-remover-legacy/skills/female/elin") else { return; };
+        let Some(mut rig) = Rig::new(0) else { return; };
+        let seen = Arc::new(Mutex::new(std::collections::BTreeSet::new()));
+        let names = [
+            "C_START_SKILL",
+            "C_START_TARGETED_SKILL",
+            "C_START_COMBO_INSTANT_SKILL",
+            "C_START_INSTANCE_SKILL",
+            "C_START_INSTANCE_SKILL_EX",
+            "C_PRESS_SKILL",
+            "C_NOTIMELINE_SKILL",
+        ];
+        for name in names {
+            let fields = PressFields::of(rig.host.flat_layout(&mut rig.dispatch, name).unwrap().as_deref());
+            let seen = seen.clone();
+            rig.host.hook_lazy_ro(&mut rig.dispatch, name, options(0., None, None), move |_, dispatch, view, _| {
+                let read = view.flat().map(|reader| fields.read(&reader));
+                let event = event_of(dispatch, view)?;
+                // Packets with lists in them always get unpacked.
+                if let Some(read) = read {
+                    assert_eq!(read, press_of(&event), "{name} {event}");
+                    seen.lock().unwrap().insert(name);
+                }
+                Ok(Some(false))
+            }).unwrap();
+        }
+        let mut ids = std::collections::BTreeSet::new();
+        for class in std::fs::read_dir(skills).unwrap() {
+            let table = crate::prediction::skills::table::parse(&std::fs::read(class.unwrap().path()).unwrap()).unwrap();
+            ids.extend(table.as_object().unwrap().keys().filter_map(|id| id.parse::<u32>().ok()));
+        }
+        for (at, skill) in ids.into_iter().enumerate() {
+            let flags = at / names.len();
+            rig.packet(names[at % names.len()], json!({"skill":skill,"continue":flags & 1 == 1,"press":flags & 2 == 2}), false);
+        }
+        for name in ["C_START_SKILL", "C_START_TARGETED_SKILL", "C_PRESS_SKILL"] {
+            assert!(seen.lock().unwrap().contains(name), "{name}");
         }
     }
 }

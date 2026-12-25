@@ -320,32 +320,44 @@ impl ItemRows {
         }
     }
 
-    fn take_span(
-        &mut self,
+    fn read_span(
+        &self,
         span: Span,
         id: u64,
         atoms: &super::Atoms,
         values: &mut Map<String, Value>,
     ) {
-        let mut cells = self.values[span.offset as usize..].iter_mut();
+        let mut cells = self.values[span.offset as usize..].iter();
         for key in self.layouts[span.layout as usize].iter() {
             let key = atoms.names.get(*key);
             let value = if key == "id" {
                 Value::from(id)
             } else {
-                std::mem::replace(
-                    cells.next().expect("Item layout matches its cells"),
-                    Cell::NULL,
-                )
-                .expand(atoms)
+                cells.next().expect("Item layout matches its cells").expand(atoms)
             };
             values.insert(key.to_string(), value);
         }
     }
 
     pub(crate) fn get(&mut self, id: u64, pool: &Pool) -> Option<Attributes> {
+        if let Some(Item::Shared(shared)) = self.rows.get(&id) {
+            return Some(shared.clone());
+        }
+        let values = self.unopened(id, pool)?;
+        Some(self.open(id, values))
+    }
+
+    /// From now on everyone who asks for this row gets the same one.
+    pub(crate) fn open(&mut self, id: u64, values: Map<String, Value>) -> Attributes {
+        let shared = Arc::new(Mutex::new(values));
+        self.rows.insert(id, Item::Shared(shared.clone()));
+        shared
+    }
+
+    /// A copy of a row that nobody has asked for yet.
+    pub(crate) fn unopened(&self, id: u64, pool: &Pool) -> Option<Map<String, Value>> {
         let (base, localized) = match self.rows.get(&id) {
-            Some(Item::Shared(shared)) => return Some(shared.clone()),
+            Some(Item::Shared(_)) => return None,
             Some(Item::Cold { base, localized }) => (*base, *localized),
             None => {
                 let index = self.cold.binary_search_by_key(&id, |row| row.0).ok()?;
@@ -355,13 +367,23 @@ impl ItemRows {
         };
         let atoms = pool.0.lock().unwrap();
         let mut values = Map::new();
-        self.take_span(base, id, &atoms, &mut values);
+        self.read_span(base, id, &atoms, &mut values);
         if let Some(span) = localized {
-            self.take_span(span, id, &atoms, &mut values);
+            self.read_span(span, id, &atoms, &mut values);
         }
-        let shared = Arc::new(Mutex::new(values));
-        self.rows.insert(id, Item::Shared(shared.clone()));
-        Some(shared)
+        Some(values)
+    }
+
+    /// The rows that nobody had asked for when loading finished, sorted.
+    pub(crate) fn cold_ids(&self) -> Vec<u64> {
+        self.cold.iter().map(|row| row.0).collect()
+    }
+
+    /// Keeps only the rows that someone has asked for.
+    pub(crate) fn drop_cold(&mut self) {
+        self.cold = Vec::new();
+        self.layouts = IndexSet::new();
+        self.values = Vec::new();
     }
 
     pub(crate) fn finish_loading(&mut self) {

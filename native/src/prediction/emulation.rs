@@ -2869,15 +2869,13 @@ impl Emulator {
         )?;
         for name in ["S_ABNORMALITY_BEGIN", "S_ABNORMALITY_REFRESH"] {
             let actor = self.clone();
-            self.host.hook_ro_for_job(
+            self.host.hook_ro_me_for_job(
                 dispatch,
                 11,
                 name,
+                "target",
                 options(110., Some(false), None),
                 move |host, dispatch, event, _| {
-                    if !host.me(event, "target") {
-                        return Ok(None);
-                    }
                     let abnorm_id = id(&event["id"]);
                     if abnorm_id == 10154480 {
                         if let Some(entry) =

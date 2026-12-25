@@ -430,8 +430,11 @@ impl Dispatch {
         } else {
             self.code_latest_version.remove(&code);
         }
-        self.code_to_name.insert(code, name.clone());
+        let renamed = self.code_to_name.insert(code, name.clone()).is_some_and(|old| old != name);
         self.name_to_code.insert(name, code);
+        if renamed && self.code_hooks.contains_key(&code) {
+            self.definitions_changed();
+        }
     }
 
     pub fn set_sysmsg_map(&mut self, map: BTreeMap<String, u16>) {
@@ -512,7 +515,38 @@ impl Dispatch {
         if existing&&!overwrite{return Ok(false);}
         let padding=self.check_integrity&&self.padding_table.has_padding(self.protocol_version,name);
         let compiled=Arc::new(compile_def_str(source,padding)?);
-        self.dynamic_defs.entry(name.into()).or_default().insert(version,compiled);self.dynamic_sources.insert((name.into(),version),source.into());if let Some(versions)=self.compiled_defs.get_mut(name){versions.retain(|(v,_)|*v!=version);}if let Some(&code)=self.name_to_code.get(name){if let Some(latest)=self.latest_version_for(name){self.code_latest_version.insert(code,latest);}}self.defs_generation = self.defs_generation.wrapping_add(1);Ok(true)
+        self.dynamic_defs.entry(name.into()).or_default().insert(version,compiled);self.dynamic_sources.insert((name.into(),version),source.into());if let Some(versions)=self.compiled_defs.get_mut(name){versions.retain(|(v,_)|*v!=version);}if let Some(&code)=self.name_to_code.get(name){if let Some(latest)=self.latest_version_for(name){self.code_latest_version.insert(code,latest);}}self.definitions_changed();Ok(true)
+    }
+    /// Hooks whose definition is still the one in use stay as quick as they were; the
+    /// others look theirs up for every packet from now on.
+    fn definitions_changed(&mut self) {
+        let old = self.defs_generation;
+        self.defs_generation = old.wrapping_add(1);
+        for (code, groups) in &mut self.code_hooks {
+            let Some(name) = self.code_to_name.get(code).map(Arc::as_ref) else { continue };
+            let changed = self.dynamic_defs.get(name);
+            let known = self.compiled_defs.get(name);
+            let in_use = |version: u32, compiled: &Arc<CompiledDefinition>| {
+                changed
+                    .and_then(|versions| versions.get(&version))
+                    .or_else(|| known?.iter().find(|(v, _)| *v == version).map(|(_, def)| def))
+                    .is_some_and(|def| Arc::ptr_eq(def, compiled))
+            };
+            for group in groups {
+                for hook in Arc::make_mut(&mut group.hooks) {
+                    if let HookKind::Parsed { version, compiled, defs_gen, .. }
+                    | HookKind::ParsedReadOnly { version, compiled, defs_gen, .. }
+                    | HookKind::ParsedCow { version, compiled, defs_gen, .. }
+                    | HookKind::LazyReadOnly { version, compiled, defs_gen, .. }
+                    | HookKind::LazyCow { version, compiled, defs_gen, .. } = &mut hook.kind
+                    {
+                        if *defs_gen == old && in_use(*version, compiled) {
+                            *defs_gen = self.defs_generation;
+                        }
+                    }
+                }
+            }
+        }
     }
 
     pub fn parse_packet(
@@ -1457,5 +1491,156 @@ mod definition_cache_tests {
         d.add_definition("DYNAMIC", 9, "byte only\n", false).unwrap();
         assert_eq!(d.get_compiled_definition("DYNAMIC", None).unwrap().0, 9);
         assert!(d.get_compiled_definition("UNKNOWN", None).is_err());
+    }
+
+    fn with_hooks_ready(names: &[&str]) -> Dispatch {
+        let mut catalog = ProtocolCatalog::default();
+        for name in names {
+            for version in [1, 2] {
+                catalog.messages.entry((*name).into()).or_default().insert(
+                    version,
+                    PacketDefinition {
+                        name: (*name).into(),
+                        version,
+                        platform: None,
+                        def_type: "def".into(),
+                        is_custom: false,
+                        readable: true,
+                        writeable: true,
+                        fields: vec![],
+                        raw_source: "byte first\nbyte second\n".into(),
+                    },
+                );
+            }
+        }
+        let mut d = Dispatch::new(Arc::new(catalog), Arc::new(PaddingTable::default()), 1, 100, 0, "pc", false);
+        for (at, name) in names.iter().enumerate() {
+            d.add_opcode(*name, at as u16 + 1);
+        }
+        d
+    }
+    type Seen = Arc<std::sync::Mutex<Vec<(bool, Vec<String>)>>>;
+    /// Notes whether each packet could be read the quick way, and its field names.
+    fn watch(d: &mut Dispatch, name: &str, version: Option<u32>) -> Seen {
+        let seen = Seen::default();
+        let notes = seen.clone();
+        d.hook_lazy_readonly("test", name, version, HookOptions::default(), move |d, view, _, _| {
+            let quick = view.flat().is_some();
+            assert_eq!(quick, view.compiled(d).is_some());
+            let names = view.parsed(d).unwrap().keys().map(|name| name.to_string()).collect();
+            notes.lock().unwrap().push((quick, names));
+            None
+        })
+        .unwrap();
+        seen
+    }
+    fn send(d: &mut Dispatch, code: u8) -> Vec<u8> {
+        let sent = d.handle(vec![6, 0, code, 0, 7, 8], true, false).unwrap().unwrap();
+        assert!(d.hook_errors.is_empty(), "{:?}", d.hook_errors);
+        sent
+    }
+    fn last(seen: &Seen) -> (bool, String) {
+        let (quick, names) = seen.lock().unwrap().last().unwrap().clone();
+        (quick, names.join(" "))
+    }
+
+    #[test]
+    fn a_new_definition_slows_down_only_the_hooks_that_need_it() {
+        let mut d = with_hooks_ready(&["CHANGED", "OTHER"]);
+        let latest = watch(&mut d, "CHANGED", None);
+        let older = watch(&mut d, "CHANGED", Some(1));
+        let other = watch(&mut d, "OTHER", None);
+        let check = |d: &mut Dispatch, expected: [(bool, &str); 3]| {
+            send(d, 1);
+            send(d, 2);
+            for (seen, (quick, names)) in [&latest, &older, &other].into_iter().zip(expected) {
+                assert_eq!(last(seen), (quick, names.to_owned()));
+            }
+        };
+        let same = (true, "first second");
+        check(&mut d, [same; 3]);
+        // A newer version isn't what the earlier hooks asked for or got.
+        d.add_definition("CHANGED", 3, "byte newest\n", false).unwrap();
+        check(&mut d, [same; 3]);
+        assert!(!d.add_definition("CHANGED", 2, "byte refused\n", false).unwrap());
+        d.add_definition("CHANGED", 2, "byte replaced\n", true).unwrap();
+        check(&mut d, [(false, "replaced"), same, same]);
+        d.add_definition("CHANGED", 1, "byte old\n", true).unwrap();
+        d.add_definition("UNKNOWN", 1, "byte any\n", true).unwrap();
+        check(&mut d, [(false, "replaced"), (false, "old"), same]);
+        // Hooks added now start with the new one, and stay quick as well.
+        let fresh = watch(&mut d, "CHANGED", Some(2));
+        d.add_definition("UNKNOWN", 2, "byte any\n", true).unwrap();
+        send(&mut d, 1);
+        assert_eq!(last(&fresh), (true, "replaced".into()));
+    }
+
+    #[test]
+    fn every_kind_of_hook_reads_and_writes_a_replaced_definition() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let mut d = with_hooks_ready(&["CHANGED"]);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let change = |event: &BTreeMap<Name, FieldValue>, calls: &AtomicUsize| {
+            calls.fetch_add(1, Ordering::Relaxed);
+            let mut event = event.clone();
+            let Some(FieldValue::Byte(value)) = event.get_mut("replaced") else { panic!("old definition") };
+            *value += 1;
+            event
+        };
+        let options = |order| HookOptions { order, ..HookOptions::default() };
+        let count = calls.clone();
+        d.hook_parsed("test", "CHANGED", None, options(1.0), move |_, event, _, _| {
+            *event = change(event, &count);
+            ParsedHookOutcome::Modified
+        }).unwrap();
+        let count = calls.clone();
+        d.hook_parsed_cow("test", "CHANGED", None, options(2.0), move |_, event, _, _| CowHookOutcome::Modified(change(event, &count))).unwrap();
+        let count = calls.clone();
+        d.hook_lazy_cow("test", "CHANGED", None, options(3.0), move |d, view, _, _| CowHookOutcome::Modified(change(view.parsed(d).unwrap(), &count))).unwrap();
+        let count = calls.clone();
+        d.hook_parsed_readonly("test", "CHANGED", None, options(4.0), move |_, event, _, _| {
+            change(event, &count);
+            None
+        }).unwrap();
+        d.add_definition("CHANGED", 2, "byte replaced\n", true).unwrap();
+        assert_eq!(send(&mut d, 1), [5, 0, 1, 0, 10]);
+        assert_eq!(calls.load(Ordering::Relaxed), 4);
+    }
+
+    #[test]
+    fn a_definition_replaced_during_its_packet_counts_for_the_hooks_after_it() {
+        let mut d = with_hooks_ready(&["CHANGED", "OTHER"]);
+        for name in ["CHANGED", "OTHER"] {
+            let first = HookOptions { order: -1.0, ..HookOptions::default() };
+            d.hook_raw("test", name, first, |d, _, _, _, _, _| {
+                d.add_definition("CHANGED", 2, "byte replaced\n", true).unwrap();
+                RawHookOutcome::Pass
+            })
+            .unwrap();
+        }
+        // In the same group as the hook after it, which is already being gone through.
+        d.hook_event("test", "OTHER", HookOptions::default(), |d, _| {
+            d.add_definition("CHANGED", 2, "byte again\n", true).unwrap();
+            None
+        })
+        .unwrap();
+        let (changed, other) = (watch(&mut d, "CHANGED", None), watch(&mut d, "OTHER", None));
+        send(&mut d, 1);
+        assert_eq!(last(&changed), (false, "replaced".into()));
+        send(&mut d, 2);
+        assert_eq!(last(&other).1, "first second");
+    }
+
+    #[test]
+    fn a_hook_follows_its_opcode_to_another_name() {
+        let mut d = with_hooks_ready(&["BEFORE", "AFTER"]);
+        d.add_definition("AFTER", 2, "byte after\n", true).unwrap();
+        let seen = watch(&mut d, "BEFORE", None);
+        d.add_opcode("AFTER", 1);
+        send(&mut d, 1);
+        assert_eq!(last(&seen), (false, "after".into()));
+        d.add_definition("UNKNOWN", 1, "byte any\n", true).unwrap();
+        send(&mut d, 1);
+        assert_eq!(last(&seen), (false, "after".into()));
     }
 }

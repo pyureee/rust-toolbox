@@ -3,7 +3,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{
     borrow::Cow,
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     fmt,
     ops::Deref,
     sync::{Arc, OnceLock},
@@ -297,11 +297,11 @@ impl HotDot {
     }
 }
 pub struct HotDots {
-    pub entries: HashMap<u32, HotDot>,
+    pub entries: crate::table::Table<u32, HotDot>,
 }
 impl Default for HotDots {
     fn default() -> Self {
-        let mut entries = HashMap::new();
+        let mut entries = crate::table::Table::default();
         entries.insert(
             8888888,
             HotDot::synthetic(8888888, 4, "Enrage", "", "enraged", 1, 36000),
@@ -442,8 +442,8 @@ impl HotDots {
             }
         }
         // The installed constructor always replaces these two records after TSV loading.
-        for (id, value) in Self::default().entries {
-            self.entries.insert(id, value);
+        for value in Self::default().entries.into_values() {
+            self.entries.insert(value.id, value);
         }
         Ok(())
     }

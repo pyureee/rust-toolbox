@@ -113,6 +113,51 @@ fn displayed_players<'a>(
     players.truncate(preferences.shown_players);
     players
 }
+/// Whether the meter draws both the same. Most packets change nothing that it shows.
+/// The settings and the graph are compared where they are taken over.
+fn looks_the_same(old: &View, new: &View) -> bool {
+    let View {
+        id,
+        game_pid,
+        server_name,
+        me_name,
+        me_class: _,
+        me_level: _,
+        party_size: _,
+        bosses,
+        paused,
+        awaiting_map,
+        overloaded,
+        enraged: _,
+        packets: _,
+        summary,
+        errors,
+        missing: _,
+        current_boss,
+        boss_name,
+        own_player,
+        preferences: _,
+        boss_area,
+        encounters,
+        is_raid: _,
+        reset_seq: _,
+        in_combat: _,
+    } = old;
+    *id == new.id
+        && *game_pid == new.game_pid
+        && *server_name == new.server_name
+        && *me_name == new.me_name
+        // For the time that is left.
+        && bosses.iter().map(|boss| (boss.id, boss.hp)).eq(new.bosses.iter().map(|boss| (boss.id, boss.hp)))
+        && (*paused, *awaiting_map, *overloaded) == (new.paused, new.awaiting_map, new.overloaded)
+        && *summary == new.summary
+        && *errors == new.errors
+        && *current_boss == new.current_boss
+        && *boss_name == new.boss_name
+        && *own_player == new.own_player
+        && *boss_area == new.boss_area
+        && *encounters == new.encounters
+}
 /// "Hide when there's no fight" hides the meter then.
 fn has_nothing_to_show(view: Option<&View>, preferences: &Preferences) -> bool {
     let advanced = &preferences.advanced;
@@ -345,11 +390,13 @@ impl MeterWindow {
                                 if view
                                     .update(cx, |view, cx| {
                                         let views_changed = match next_views {
-                                            Some(views) if view.views != views => {
+                                            Some(views) => {
+                                                let same = view.views.len() == views.len()
+                                                    && view.views.iter().zip(&views).all(|(old, new)| looks_the_same(old, new));
                                                 view.views = views;
-                                                true
+                                                !same
                                             }
-                                            _ => false,
+                                            None => false,
                                         };
                                         let mut prefs_changed = false;
                                         if view.geometry_dirty {
@@ -447,7 +494,7 @@ impl MeterWindow {
                                         };
                                         if let Some(active) = view.views.first() {
                                             crate::meter_notify::Popup::sync_preferences(
-                                                &active.preferences,
+                                                active.preferences.as_arc(),
                                                 cx,
                                             );
                                             if active.reset_seq != view.last_reset_seq
@@ -537,13 +584,22 @@ impl MeterWindow {
     }
     #[cfg(feature = "ui-verify")]
     pub fn render_fixture(&mut self, cx: &mut Context<Self>) {
+        self.views = vec![Self::sample_view(&mut self.preferences)];
+        self.hovered = true;
+        if std::env::var_os("SHINRA_RENDER_EMPTY").is_some() {
+            self.views.clear();
+        }
+        cx.notify();
+    }
+    #[cfg(feature = "ui-verify")]
+    pub fn sample_view(preferences: &mut Arc<Preferences>) -> View {
         use toolbox_native::shinra::{
             aggregate::{PlayerSummary, Selection, Summary, Totals},
             entity::PlayerKey,
             EncounterView,
         };
         {
-            let prefs = Arc::make_mut(&mut self.preferences);
+            let prefs = Arc::make_mut(preferences);
             prefs.appearance.hide_names = false;
             prefs.appearance.hide_general = false;
             prefs.appearance.dps_metrics = [
@@ -586,7 +642,7 @@ impl MeterWindow {
             endurance_ticks: 0,
         })
         .collect();
-        self.views = vec![View {
+        View {
             id: 1,
             game_pid: 0,
             server_name: "Asura".into(),
@@ -614,7 +670,7 @@ impl MeterWindow {
                 server: 1,
                 player: 1,
             }),
-            preferences: toolbox_native::shinra::SharedPreferences(self.preferences.clone()),
+            preferences: toolbox_native::shinra::SharedPreferences(preferences.clone()),
             summary: Arc::new(Summary {
                 selection: Selection::Target(10),
                 total_damage: 1_200_000_000,
@@ -626,12 +682,7 @@ impl MeterWindow {
             is_raid: false,
             reset_seq: 0,
             in_combat: true,
-        }];
-        self.hovered = true;
-        if std::env::var_os("SHINRA_RENDER_EMPTY").is_some() {
-            self.views.clear();
         }
-        cx.notify();
     }
     fn control(&mut self, action: &'static str, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.views.first().map_or(0, |view| view.id);
@@ -1736,6 +1787,44 @@ mod tests {
         assert_eq!(refresh_interval(4), Duration::from_millis(250));
         assert_eq!(refresh_interval(60), Duration::from_millis(16));
         assert_eq!(refresh_interval(120), Duration::from_millis(16));
+    }
+    #[cfg(feature = "ui-verify")]
+    #[test]
+    fn the_meter_is_drawn_again_only_for_what_it_shows() {
+        use super::{looks_the_same, MeterWindow, View};
+        use std::sync::Arc;
+        use toolbox_native::shinra::hud::Boss;
+        let mut old = MeterWindow::sample_view(&mut Arc::default());
+        old.bosses = vec![Boss { id: 10, name: "Clawrider".into(), hp: 5, max_hp: 9, enraged: false, remaining_enrage_ms: 0, runemarks: 0, buffs: vec![] }];
+        let after = |change: fn(&mut View)| {
+            let mut new = old.clone();
+            change(&mut new);
+            looks_the_same(&old, &new)
+        };
+        let hidden: [fn(&mut View); 4] = [
+            |view| view.packets += 1,
+            |view| view.summary = Arc::new((*view.summary).clone()),
+            |view| view.bosses[0].remaining_enrage_ms = 900,
+            |view| view.in_combat = false,
+        ];
+        assert!(hidden.into_iter().all(after));
+        let shown: [fn(&mut View); 12] = [
+            |view| view.game_pid = 7,
+            |view| view.server_name.clear(),
+            |view| view.me_name.clear(),
+            |view| view.bosses[0].hp -= 1,
+            |view| view.bosses.clear(),
+            |view| view.paused = true,
+            |view| view.overloaded = true,
+            |view| Arc::make_mut(&mut view.summary).players[0].deaths += 1,
+            |view| view.errors.push("error".into()),
+            |view| view.current_boss = None,
+            |view| view.own_player = None,
+            |view| view.encounters = Arc::from([]),
+        ];
+        for (index, change) in shown.into_iter().enumerate() {
+            assert!(!after(change), "{index}");
+        }
     }
     #[test]
     fn without_a_fight_the_meter_hides_only_if_its_switches_say_so() {

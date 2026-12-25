@@ -562,7 +562,7 @@ impl MeterSettings {
                 .err()
                 .map(|error| format!("{error:#}"));
             // One that is on screen changes along, also without a game.
-            crate::meter_notify::Popup::sync_preferences(&self.draft, cx);
+            crate::meter_notify::Popup::sync_preferences(&Arc::new(self.draft.clone()), cx);
         }
         cx.notify();
     }

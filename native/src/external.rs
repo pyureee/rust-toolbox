@@ -46,6 +46,8 @@ struct Endpoint {
     info: Info,
     active: AtomicBool,
     pending: Mutex<VecDeque<Task>>,
+    /// Whether `pending` may have something. Asked around every packet, so without the lock.
+    waiting: AtomicBool,
     wake: WakeSlot,
 }
 impl Endpoint {
@@ -66,6 +68,7 @@ impl Endpoint {
                 reply: tx,
                 live: live.clone(),
             });
+            self.waiting.store(true, Ordering::Release);
         }
         if let Some(wake) = self.wake.lock().unwrap().clone() {
             wake();
@@ -175,7 +178,6 @@ impl Host {
             "External Interface must use loopback"
         );
         let listener = TcpListener::bind(address).context("Binding External Interface")?;
-        listener.set_nonblocking(true)?;
         let address = listener.local_addr()?;
         let stopped = Arc::new(AtomicBool::new(false));
         let sockets: Arc<Mutex<HashMap<u64, TcpStream>>> = Arc::new(Mutex::new(HashMap::new()));
@@ -186,51 +188,49 @@ impl Host {
             .spawn(move || {
                 let mut next = 0;
                 let mut workers: Vec<JoinHandle<()>> = vec![];
-                while !stop.load(Ordering::Acquire) {
-                    match listener.accept() {
-                        Ok((stream, _)) => {
-                            if owned.lock().unwrap().len() >= 32 {
-                                let _ = stream.shutdown(Shutdown::Both);
-                                continue;
-                            }
-                            let Ok(control) = stream.try_clone() else {
-                                continue;
-                            };
-                            next += 1;
-                            let id = next;
-                            owned.lock().unwrap().insert(id, control);
-                            let handler = handler.clone();
-                            let connections = owned.clone();
-                            let stop = stop.clone();
-                            match thread::Builder::new()
-                                .name("external-interface-peer".into())
-                                .spawn(move || {
-                                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
-                                        || handler(id, stream, stop),
-                                    ));
-                                    if let Some(stream) = connections.lock().unwrap().remove(&id) {
-                                        let _ = stream.shutdown(Shutdown::Both);
-                                    }
-                                }) {
-                                Ok(worker) => workers.push(worker),
-                                Err(_) => {
-                                    if let Some(stream) = owned.lock().unwrap().remove(&id) {
-                                        let _ = stream.shutdown(Shutdown::Both);
-                                    }
-                                }
-                            }
-                        }
-                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                            thread::sleep(Duration::from_millis(5))
-                        }
-                        Err(_) => break,
+                for incoming in listener.incoming() {
+                    if stop.load(Ordering::Acquire) {
+                        break;
                     }
+                    let Ok(stream) = incoming else {
+                        break;
+                    };
                     let mut at = 0;
                     while at < workers.len() {
                         if workers[at].is_finished() {
                             let _ = workers.swap_remove(at).join();
                         } else {
                             at += 1;
+                        }
+                    }
+                    if owned.lock().unwrap().len() >= 32 {
+                        let _ = stream.shutdown(Shutdown::Both);
+                        continue;
+                    }
+                    let Ok(control) = stream.try_clone() else {
+                        continue;
+                    };
+                    next += 1;
+                    let id = next;
+                    owned.lock().unwrap().insert(id, control);
+                    let handler = handler.clone();
+                    let connections = owned.clone();
+                    let stop = stop.clone();
+                    match thread::Builder::new()
+                        .name("external-interface-peer".into())
+                        .spawn(move || {
+                            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+                                || handler(id, stream, stop),
+                            ));
+                            if let Some(stream) = connections.lock().unwrap().remove(&id) {
+                                let _ = stream.shutdown(Shutdown::Both);
+                            }
+                        }) {
+                        Ok(worker) => workers.push(worker),
+                        Err(_) => {
+                            if let Some(stream) = owned.lock().unwrap().remove(&id) {
+                                let _ = stream.shutdown(Shutdown::Both);
+                            }
                         }
                     }
                 }
@@ -254,7 +254,14 @@ impl Host {
             let _ = stream.shutdown(Shutdown::Both);
         }
         if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
+            // Connecting wakes the listener. If that never works, Stop must not wait for it forever.
+            let woken = (0..20).any(|_| {
+                worker.is_finished()
+                    || TcpStream::connect_timeout(&self.address, Duration::from_millis(100)).is_ok()
+            });
+            if woken {
+                let _ = worker.join();
+            }
         }
     }
 }
@@ -335,6 +342,7 @@ impl Hub {
             info,
             active: AtomicBool::new(true),
             pending: Mutex::new(VecDeque::new()),
+            waiting: AtomicBool::new(false),
             wake,
         });
         self.shared
@@ -716,6 +724,10 @@ impl Network {
         }
     }
     fn poll(&self, dispatch: &mut Dispatch) {
+        if !self.endpoint.waiting.load(Ordering::Acquire) {
+            return;
+        }
+        self.endpoint.waiting.store(false, Ordering::Release);
         let tasks: Vec<_> = self.endpoint.pending.lock().unwrap().drain(..).collect();
         for task in tasks {
             if !task.live.load(Ordering::Acquire) {
@@ -803,4 +815,31 @@ pub(crate) fn install(
         save_state: None,
         restore_state: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_quiet_peer_waits_for_data_instead_of_asking_all_the_time() {
+        let (tx, rx) = bounded(1);
+        let mut host = Host::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            Arc::new(move |_, mut stream, _| {
+                stream.set_read_timeout(Some(Duration::from_millis(100)))?;
+                let started = Instant::now();
+                let quiet = stream.read(&mut [0u8; 8]).is_err();
+                tx.send((quiet, started.elapsed()))?;
+                Ok(())
+            }),
+        )
+        .unwrap();
+        let _peer = TcpStream::connect(host.address).unwrap();
+        let (quiet, waited) = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(quiet && waited >= Duration::from_millis(50), "{waited:?}");
+        let started = Instant::now();
+        host.stop();
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(TcpListener::bind(host.address).is_ok());
+    }
 }

@@ -566,13 +566,47 @@ impl Host {
             + Sync
             + 'static,
     {
+        self.hook_ro_filtered(dispatch, None, name, Some(me_key), options, callback)
+    }
+    pub fn hook_ro_me_for_job<F>(
+        &self,
+        dispatch: &mut Dispatch,
+        job: u32,
+        name: &str,
+        me_key: &'static str,
+        options: HookOptions,
+        callback: F,
+    ) -> Result<()>
+    where
+        F: Fn(&Host, &mut Dispatch, &Value, bool) -> Result<Option<bool>>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.hook_ro_filtered(dispatch, Some(job), name, Some(me_key), options, callback)
+    }
+    /// Only reads the packet if it is for this class and about the own character.
+    fn hook_ro_filtered<F>(
+        &self,
+        dispatch: &mut Dispatch,
+        job: Option<u32>,
+        name: &str,
+        me_key: Option<&'static str>,
+        options: HookOptions,
+        callback: F,
+    ) -> Result<()>
+    where
+        F: Fn(&Host, &mut Dispatch, &Value, bool) -> Result<Option<bool>>
+            + Send
+            + Sync
+            + 'static,
+    {
         let name = name.to_owned();
         let packet_name = name.clone();
         let host = self.clone();
         let version = self.kernel.library.packet.get(&name, None)?;
-        let me_field = dispatch
-            .flat_layout(&name, Some(version))?
-            .and_then(|l| l.field(me_key));
+        let layout = dispatch.flat_layout(&name, Some(version))?;
+        let me_field = me_key.and_then(|key| layout?.field(key));
         self.runtime.clone().hook_lazy_readonly(
             &self.owner,
             dispatch,
@@ -580,6 +614,9 @@ impl Host {
             version,
             options,
             move |dispatch, view, fake, _| {
+                if job.is_some_and(|job| host.kernel.library.job() != job) {
+                    return None;
+                }
                 if let (Some(f), Some(r)) = (me_field, view.flat()) {
                     if !r.read_u64(f).is_some_and(|id| host.kernel.library.is_me(id)) {
                         return None;
@@ -593,11 +630,12 @@ impl Host {
                         return None;
                     }
                 };
-                if !fields
-                    .get(me_key)
-                    .and_then(toolbox_core::FieldValue::as_u64)
-                    .is_some_and(|id| host.kernel.library.is_me(id))
-                {
+                if me_key.is_some_and(|key| {
+                    !fields
+                        .get(key)
+                        .and_then(toolbox_core::FieldValue::as_u64)
+                        .is_some_and(|id| host.kernel.library.is_me(id))
+                }) {
                     return None;
                 }
                 let shared = crate::game_model::shared_packet(dispatch, version, fields);
@@ -745,41 +783,7 @@ impl Host {
             + Sync
             + 'static,
     {
-        let name = name.to_owned();
-        let packet_name = name.clone();
-        let host = self.clone();
-        let version = self.kernel.library.packet.get(&name, None)?;
-        self.runtime.clone().hook_lazy_readonly(
-            &self.owner,
-            dispatch,
-            &name,
-            version,
-            options,
-            move |dispatch, view, fake, _| {
-                if host.kernel.library.job() != job {
-                    return None;
-                }
-                let fields = match view.parsed(dispatch) {
-                    Ok(fields) => fields,
-                    Err(error) => {
-                        host.runtime
-                            .record_error(format!("PR {packet_name}: {error:#}"));
-                        return None;
-                    }
-                };
-                let shared = crate::game_model::shared_packet(dispatch, version, fields);
-                match callback(&host, dispatch, &shared, fake) {
-                    Ok(Some(false)) => Some(false),
-                    Ok(_) => None,
-                    Err(error) => {
-                        host.runtime
-                            .record_error(format!("PR {packet_name}: {error:#}"));
-                        None
-                    }
-                }
-            },
-        )?;
-        Ok(())
+        self.hook_ro_filtered(dispatch, Some(job), name, None, options, callback)
     }
     pub fn reset_hooks<F>(&self, dispatch: &mut Dispatch, callback: F) -> Result<()>
     where

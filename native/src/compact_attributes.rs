@@ -4,6 +4,11 @@
 mod items {
     include!("compact_attributes/items.rs");
 }
+mod archive {
+    include!("compact_attributes/archive.rs");
+}
+#[allow(unused_imports)]
+pub(crate) use archive::{Archive, BLOCK};
 #[allow(unused_imports)]
 pub(crate) use items::ItemRows;
 use serde_json::{Map, Number, Value};
@@ -1773,16 +1778,26 @@ impl RowData {
     }
     pub fn shared(&mut self,pool:&Pool) -> Attributes {
         if let Self::Packed { base, extra } = self {
-            let atoms = pool.0.lock().unwrap();
-            let mut values = Map::new();
-            expand_span(*base, &atoms, &mut values);
-            expand_span(*extra, &atoms, &mut values);
-            drop(atoms);
+            let values = Self::expand(*base, *extra, pool);
             *self = Self::Shared(Arc::new(Mutex::new(values)));
         }
         match self {
             Self::Shared(value) => value.clone(),
             Self::Packed { .. } => unreachable!(),
+        }
+    }
+    fn expand(base: SliceSpan, extra: SliceSpan, pool: &Pool) -> Map<String, Value> {
+        let atoms = pool.0.lock().unwrap();
+        let mut values = Map::new();
+        expand_span(base, &atoms, &mut values);
+        expand_span(extra, &atoms, &mut values);
+        values
+    }
+    /// A copy of a row that nobody has asked for yet.
+    pub(crate) fn unopened(&self, pool: &Pool) -> Option<Map<String, Value>> {
+        match self {
+            Self::Packed { base, extra } => Some(Self::expand(*base, *extra, pool)),
+            Self::Shared(_) => None,
         }
     }
     #[cfg(feature = "memory-profile")]

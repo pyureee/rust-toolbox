@@ -280,6 +280,14 @@ fn both_update_checks_stop_at_the_offer() {
     }
 }
 
+/// The RAM in use, as the Log page shows it.
+fn memory_label(mib: f64) -> String {
+    #[cfg(feature = "memory-profile")]
+    return crate::memory_profile::label(mib);
+    #[cfg(not(feature = "memory-profile"))]
+    format!("{mib:.1} MiB")
+}
+
 struct ModSettingsTab {
     id: String,
     title: String,
@@ -651,7 +659,7 @@ impl Launcher {
                                 }
                             }
                         }
-                        let memory_changed = !view.hidden
+                        let mut memory_changed = !view.hidden
                             && view.tab == Tab::Logs
                             && view.last_memory_update.elapsed() >= Duration::from_secs(1);
                         #[cfg(feature = "memory-profile")]
@@ -665,9 +673,11 @@ impl Launcher {
                                 .is_some_and(|engine| engine.running_connections > 0),
                         );
                         if memory_changed {
+                            let shown = memory_label(view.memory_mib);
                             view.memory_mib =
                                 tray::current_process_memory().private_working_set_bytes as f64 / 1048576.;
                             view.last_memory_update = Instant::now();
+                            memory_changed = shown != memory_label(view.memory_mib);
                         }
                         if let Some(state) = state {
                             if view.state != state {

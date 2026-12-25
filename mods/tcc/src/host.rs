@@ -8,7 +8,7 @@ use anyhow::Result;
 use serde_json::{json, Value};
 use std::{
     path::{Path, PathBuf},
-    sync::{atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering}, mpsc, Arc, Mutex, OnceLock},
+    sync::{atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering}, mpsc, Arc, Mutex, OnceLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use toolbox_core::{compile_def_str, CompiledDefinition};
@@ -16,8 +16,9 @@ use toolbox_plugin::{
     chat::Chat, game_model, packet, ports::{Millis, Port, Services}, query::{Broker, Request, Ticket, WakeRegistration},
     runtime::{Owner, Runtime}, transport::WakeSlot, CowHookOutcome, Dispatch, FieldValue, HookFilter, HookOptions, RawHookOutcome,
 };
-use toolbox_tcc::{game, Action, Event, GameAction, HttpRequest, NotificationType, Packet, Shared, Tcc, UiAction, WindowId};
+use toolbox_tcc::{chat, game, Action, Event, GameAction, HttpRequest, NotificationType, Packet, Shared, Tcc, UiAction, WindowId};
 
+/// What may wait at most.
 const QUEUE: usize = 16_384;
 
 pub(crate) enum Work {
@@ -73,7 +74,7 @@ pub struct Host {
     ended: AtomicBool,
 }
 struct Queries { broker: Arc<Broker>, client: u64, owner: Owner, asked: Vec<(u64, String, Ticket)>, _wake: WakeRegistration }
-struct Running { tcc: Shared, work: mpsc::SyncSender<Work> }
+struct Running { tcc: Shared, work: mpsc::Sender<Work>, /** How much waits in the queue. */ waiting: Arc<AtomicUsize> }
 
 pub fn clock() -> i64 { SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_millis() as i64) }
 
@@ -85,10 +86,11 @@ impl Host {
             let tcc = Shared::new(Tcc::open(folder, clock()));
             self.settings_changed(&tcc.lock());
             self.load_tables(&tcc.lock(), &tcc);
-            let (work, queue) = mpsc::sync_channel(QUEUE);
-            let (host, state) = (Arc::downgrade(self), tcc.clone());
-            let _ = std::thread::Builder::new().name("tcc".into()).spawn(move || worker(&host, &state, &queue));
-            Running { tcc, work }
+            let (work, queue) = mpsc::channel();
+            let waiting = Arc::<AtomicUsize>::default();
+            let (host, state, left) = (Arc::downgrade(self), tcc.clone(), waiting.clone());
+            let _ = std::thread::Builder::new().name("tcc".into()).spawn(move || worker(&host, &state, &queue, &left));
+            Running { tcc, work, waiting }
         }).tcc.clone()
     }
     /// Allow downloads from now on: call before [`Host::start`].
@@ -107,7 +109,8 @@ impl Host {
     pub fn game(&self) -> u32 { self.game.load(Ordering::Acquire) }
     pub(crate) fn push(&self, work: Work) {
         // A full queue means the worker is far behind; dropping beats stopping the game.
-        if let Some(running) = self.running.get() { let _ = running.work.try_send(work); }
+        let Some(running) = self.running.get() else { return };
+        if running.waiting.fetch_add(1, Ordering::AcqRel) < QUEUE { let _ = running.work.send(work); } else { running.waiting.fetch_sub(1, Ordering::AcqRel); }
     }
     pub fn event(&self, event: Event) { self.push(Work::Event(event)); }
     fn call(&self, change: impl FnOnce(&mut Tcc) + Send + 'static) { self.push(Work::Call(Box::new(change))); }
@@ -203,7 +206,7 @@ async fn fetch(client: &reqwest::Client, request: HttpRequest) -> Result<String>
     }
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
-fn worker(host: &std::sync::Weak<Host>, tcc: &Shared, queue: &mpsc::Receiver<Work>) {
+fn worker(host: &std::sync::Weak<Host>, tcc: &Shared, queue: &mpsc::Receiver<Work>, waiting: &AtomicUsize) {
     let (mut last_tick, mut last_game) = (0, 0);
     loop {
         let first = match queue.recv_timeout(Duration::from_millis(100)) {
@@ -211,7 +214,7 @@ fn worker(host: &std::sync::Weak<Host>, tcc: &Shared, queue: &mpsc::Receiver<Wor
         };
         let Some(host) = host.upgrade().filter(|host| !host.ended.load(Ordering::Acquire)) else { return };
         // Taken apart before locking: the windows draw from the same state.
-        let ready: Vec<_> = first.into_iter().chain(queue.try_iter().take(255)).filter_map(read).collect();
+        let ready: Vec<_> = first.into_iter().chain(queue.try_iter().take(255)).inspect(|_| { waiting.fetch_sub(1, Ordering::AcqRel); }).filter_map(read).collect();
         let (actions, changed) = {
             let mut t = tcc.lock();
             for work in ready {
@@ -262,9 +265,10 @@ fn layout(dispatch: &mut Dispatch, name: &str) -> Result<Arc<CompiledDefinition>
     let source = dispatch.definition_source(name, version)?;
     Ok(Arc::new(compile_def_str(&source, dispatch.has_packet_padding(name))?))
 }
-/// The names of the game's system messages. The toolbox only tells them one number at a time.
-fn message_names(dispatch: &Dispatch) -> std::collections::BTreeMap<u16, String> {
-    (0..=u16::MAX).filter_map(|code| Some((code, dispatch.parse_system_message(&format!("@{code}")).ok()?.id))).collect()
+/// The number and the name of the system message in a packet, for the rules. Only the network thread can ask for the name.
+fn message_name(dispatch: &Dispatch, message: &str) -> Option<(u16, String)> {
+    let number = chat::system::number(message)?;
+    Some((number, dispatch.parse_system_message(&format!("@{number}")).ok()?.id))
 }
 
 pub(crate) fn install(root: &Path, runtime: &mut Runtime, owner: &Owner, dispatch: &mut Dispatch, chat: Arc<Chat>, _: Millis, services: &Services) -> Result<Port> {
@@ -291,9 +295,12 @@ pub(crate) fn install(root: &Path, runtime: &mut Runtime, owner: &Owner, dispatc
         if dispatch.opcode_for_name(name).is_none() { missing.push(name); continue; }
         let Ok(layout) = layout(dispatch, name) else { missing.push(name); continue };
         let host = host.clone();
+        let message = match name { "S_SYSTEM_MESSAGE" => Some("message"), "S_SYSTEM_MESSAGE_LOOT_ITEM" => Some("sysmsg"), _ => None };
         let options = HookOptions { order: -1_000_000., filter: HookFilter { fake: Some(false), incoming: None, modified: None, silenced: None }, once: false };
-        runtime.hook_raw(owner, dispatch, name, options, move |_, _, bytes, _, _, _| {
+        runtime.hook_raw(owner, dispatch, name, options, move |dispatch, _, bytes, _, _, _| {
             if host.session.load(Ordering::Relaxed) == session {
+                let named = message.and_then(|field| message_name(dispatch, text(&layout.parse(bytes).ok()?, field)));
+                if let Some((number, name)) = named { host.call(move |t| { Arc::make_mut(&mut t.game.message_names).insert(number, name); }); }
                 host.push(Work::Packet { name, layout: layout.clone(), bytes: bytes.into(), time: clock() });
             }
             RawHookOutcome::Pass
@@ -395,13 +402,12 @@ pub(crate) fn install(root: &Path, runtime: &mut Runtime, owner: &Owner, dispatc
     // The game's chat window calls these; they need no answer.
     runtime.register_command(owner, &[":tcc-proxyon:", ":tcc-chaton:", ":tcc-chatoff:"], |_, _, _| Ok(Value::Null))?;
     let (id, name) = services.client.as_ref().map_or((0, String::new()), |client| (integer(&client.server_id), client.server_name.clone()));
-    let message_names = Arc::new(message_names(dispatch));
     let language = services.client.as_ref().map_or(String::new(), |client| client.language.clone());
     // TCC used to start with the game: its first game of the day gets the start picture.
     let (greet, first) = (!host.greeted.swap(true, Ordering::AcqRel), host.first_start.swap(false, Ordering::AcqRel));
     host.call(move |t| {
         // Private servers are not in TCC's list; the toolbox knows their name.
-        (t.game.message_names, t.game.client_language) = (message_names, language);
+        (t.game.message_names, t.game.client_language) = (Default::default(), language);
         let known = t.db.server(id).filter(|server| name.is_empty() || server.name.eq_ignore_ascii_case(&name)).cloned();
         let server = known.unwrap_or_else(|| game::Server { id, name: if name.is_empty() { format!("Unknown [{id}]") } else { name }, region: "EU".into() });
         game::connect(t, server);

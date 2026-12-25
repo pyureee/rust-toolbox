@@ -298,7 +298,7 @@ fn session_input_settings(
         ("SMT_ITEM_USED".into(), 123),
         ("SMT_OTHER".into(), 124),
     ]));
-    let needs_model = (matches!(id, "fps-utils" | "broker-watcher" | "pinger.js") && bank.is_some()) || matches!(
+    let needs_model = (matches!(id, "fps-utils" | "broker-watcher" | "ping" | "pinger.js") && bank.is_some()) || matches!(
         id,
         "translate-chat"
             | "battle-notify"
@@ -5686,4 +5686,29 @@ fn battle_notify_uses_changed_alerts_right_away_without_repeating_old_news() {
     step(&mut s, &time);
     gain(&mut s);
     assert_eq!(step(&mut s, &time), [""; 0]);
+}
+
+#[test]
+fn ping_takes_new_settings_whenever_they_change() {
+    let temp = tempfile::tempdir().unwrap();
+    let time = Arc::new(AtomicU64::new(1_000_000));
+    let bank = toolbox_native::settings::Bank::new(temp.path());
+    let Some(mut game) = session_input_settings(temp.path(), "ping", time, None, Some(bank.clone())) else { return; };
+    let file = temp.path().join("modules/ping/config.json");
+    let ping = game.ping.lock().unwrap().clone().unwrap();
+    for size in [12, 5, 9, 3] {
+        let mut settings: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        settings["maxPingCacheSize"] = json!(size);
+        fs::write(&file, settings.to_string()).unwrap();
+        let before = ping.samples();
+        bank.bump_mod_config("another-mod");
+        game.tick().unwrap();
+        assert_eq!(ping.samples(), before, "Another mod's settings changed");
+        bank.bump_mod_config("ping");
+        game.tick().unwrap();
+        for sample in 0..20 {
+            ping.add_result(f64::from(sample));
+        }
+        assert_eq!(ping.samples().len(), size - 1);
+    }
 }

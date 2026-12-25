@@ -102,13 +102,12 @@ impl Guard {
             "S_DECREASE_COOLTIME_SKILL",
         ] {
             let state = actor.clone();
-            host.hook_ro_for_job(
+            host.hook_lazy_ro(
                 dispatch,
-                11,
                 name,
                 options(110., Some(false), None),
                 move |host, dispatch, _, _| {
-                    if state.current().is_some() {
+                    if host.kernel.library.job() == 11 && state.state.lock().unwrap().current.is_some() {
                         state.check(host, dispatch)?;
                     }
                     Ok(None)
@@ -152,13 +151,12 @@ impl Guard {
             "S_DECREASE_COOLTIME_SKILL",
         ] {
             let state = actor.clone();
-            host.hook_ro_for_job(
+            host.hook_lazy_ro(
                 dispatch,
-                11,
                 name,
                 options(110., Some(true), Some(false)),
                 move |host, dispatch, _, _| {
-                    if state.current().is_some() {
+                    if host.kernel.library.job() == 11 && state.state.lock().unwrap().current.is_some() {
                         state.check(host, dispatch)?;
                     }
                     Ok(None)
@@ -199,14 +197,14 @@ impl Guard {
             },
         )?;
         let state = actor.clone();
-        host.hook_ro_for_job(
+        host.hook_ro_me_for_job(
             dispatch,
             11,
             "S_EACH_SKILL_RESULT",
+            "target",
             options(0., Some(false), Some(false)),
             move |host, dispatch, event, _| {
                 if crate::settings::truthy(&event["reaction"]["enable"])
-                    && host.me(event, "target")
                     && !host.me(event, "source")
                 {
                     state.reset(host, dispatch, false)?;

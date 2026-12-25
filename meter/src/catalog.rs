@@ -54,7 +54,7 @@ pub struct SkillKey {
 
 #[derive(Default)]
 pub struct Catalog {
-    pub npcs: HashMap<(u32, u32), Npc>,
+    pub npcs: crate::table::Table<(u32, u32), Npc>,
     pub zones: HashMap<u32, String>,
     pub skills: HashMap<SkillKey, Skill>,
     skill_atoms: Vec<String>,

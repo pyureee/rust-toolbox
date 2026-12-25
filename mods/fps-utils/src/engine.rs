@@ -392,7 +392,14 @@ pub(super) fn set(event: &mut Packet, key: &str, val: Value) {
             }
         }
     };
-    event.insert(key.into(), replacement);
+    put(event, key, replacement);
+}
+/// Like `insert`, but without a new copy of the name if the field is there already.
+pub(super) fn put(event: &mut Packet, key: &str, value: F) {
+    match event.get_mut(key) {
+        Some(field) => *field = value,
+        None => drop(event.insert(key.into(), value)),
+    }
 }
 pub(super) fn position(event: &Packet, key: &str) -> Value {
     value(event, key)

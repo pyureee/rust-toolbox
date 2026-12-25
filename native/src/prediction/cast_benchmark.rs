@@ -289,3 +289,139 @@ fn run(rampage: bool, rounds: usize, measure: bool) -> Option<Value> {
         "mean_allocation_calls":allocations.iter().sum::<u64>() as f64/allocations.len() as f64,"samples":results});
     Some(report)
 }
+/// What every class does in the same made-up fight, written packet by packet so that two builds
+/// can be compared, and what each kind of packet costs.
+#[test]
+#[ignore = "Manual offline performance probe; run alone with --test-threads=1"]
+fn every_class_in_a_fight() {
+    use std::io::Write;
+    let output =
+        std::env::var_os("RUST_TOOLBOX_BENCH_OUTPUT").expect("Explicit output path required");
+    let Some(source) = crate::test_env::reference_path("mods/ping-remover-legacy") else { return; };
+    let read = |name: &str| std::fs::read(source.join(name)).unwrap();
+    let config: Value = serde_json::from_slice(&read("config.json")).unwrap();
+    let skill_config: Value = serde_json::from_slice(&read("skills.json")).unwrap();
+    let mut out = std::io::BufWriter::new(std::fs::File::create(output).unwrap());
+    for (job, class) in [
+        "Warrior", "Lancer", "Slayer", "Berserker", "Sorcerer", "Archer", "Priest", "Mystic",
+        "Reaper", "Gunner", "Brawler", "Ninja", "Valkyrie",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let table =
+            super::skills::table::parse(&read(&format!("skills/female/elin/{class}.json"))).unwrap();
+        let skills: Vec<u32> = table.as_object().unwrap().keys().filter_map(|id| id.parse().ok()).collect();
+        let mut buffs = vec![];
+        for skill in table.as_object().unwrap().values() {
+            for list in [&skill["abnormalityApply"], &skill["abnormalityRedirect"], &skill["abnormalityConsume"]["stage"], &skill["abnormalityConsume"]["end"]] {
+                buffs.extend(list.as_array().into_iter().flatten().filter_map(|item| item["id"].as_u64()));
+            }
+        }
+        buffs.push(999);
+        let records: serde_json::Map<_, _> = buffs.iter().map(|id| {
+            let effect = json!([{"type":([24, 5, 239, 334, 36, 261][*id as usize % 6]),"method":2 + id % 2,"value":1.2}]);
+            (id.to_string(), json!({"id":id,"time":5000,"bySkillCategory":[],"AbnormalityEffect":effect}))
+        }).collect();
+        let policies = Arc::new(ClassPolicies::default());
+        let Some(mut rig) = Rig::with_policies(job as u32, Some(policies.contracts(false))) else { return; };
+        rig.host.kernel.settings.mutate(|settings| {
+            *settings = config.clone();
+            settings["lancer_entry_precast"]["keyboard"] = json!({"enabled":false});
+            settings["debug"] = json!(false);
+        });
+        *rig.records.lock().unwrap() = json!({"abnormality":records});
+        let keys = super::keyboard::Parameters { factory: Arc::new(NoInput), pid: 0, wake: Default::default() };
+        let graph = Graph::install(&rig.root(), rig.host.clone(), &mut rig.dispatch, policies, keys).unwrap();
+        rig.host.kernel.tables.replace(table, skill_config[&class.to_lowercase()].clone()).unwrap();
+        rig.host.runtime.clone().emit(&mut rig.dispatch, "prediction.skills.loaded", &Value::Null);
+        rig.packet("S_ITEMLIST", json!({"gameId":111,"container":14,"items":[{"id":200,"dbid":2001,"slot":1,"amount":1}]}), false);
+        rig.packet("S_PLAYER_STAT_UPDATE", json!({"hp":100,"maxHp":100,"mp":5000,"maxMp":5000,"stamina":5000,"attackSpeed":100,"attackSpeedBonus":25}), false);
+        let learned: Vec<_> = skills.iter().filter(|id| *id % 100 == 0).map(|id| json!({"id":id,"active":true})).collect();
+        rig.packet("S_SKILL_LIST", json!({"skills":learned}), false);
+        let mut seed = job as u64 + 1;
+        let mut random = move |below: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % below
+        };
+        let mut costs = std::collections::BTreeMap::<String, Vec<(f64, u64)>>::new();
+        let (mut now, mut skill, mut action) = (0u64, skills[0], 50000);
+        for step in 0..4000 {
+            let loc = json!({"x":random(300),"y":random(300),"z":3});
+            let (mut who, mut gid) = ("own", 111);
+            if random(3) == 0 {
+                (who, gid) = ("others", 222);
+            }
+            let stage = json!({"gameId":gid,"loc":loc,"w":1.5,"templateId":10101 + job,"skill":skill,"stage":0,"speed":1.25,"projectileSpeed":1.25,"id":action,"effectScale":1,"animSeq":[{"duration":500,"xyRate":1,"zRate":1,"distance":50}]});
+            let (name, event) = match random(16) {
+                0..=3 => {
+                    who = "own";
+                    let base = random(4) != 0;
+                    let picked = skills[random(skills.len())];
+                    skill = if base { picked - picked % 100 } else { picked };
+                    ("C_START_SKILL", json!({"skill":skill,"w":1.5,"loc":loc,"dest":loc,"moving":random(2) == 0,"continue":random(8) == 0}))
+                }
+                4..=5 => {
+                    who = "own";
+                    ("C_PRESS_SKILL", json!({"skill":skill,"press":random(2) == 0,"loc":loc,"w":1.5}))
+                }
+                6..=7 => ("S_ACTION_STAGE", stage),
+                8 => ("S_ACTION_END", json!({"gameId":gid,"loc":loc,"w":1.5,"templateId":10101 + job,"skill":skill,"type":([0, 4, 9, 39][random(4)]),"id":action})),
+                9 => {
+                    let hit = random(6) == 0;
+                    let reaction = json!({"enable":hit,"push":false,"loc":loc,"w":1.5,"skill":{"id":1,"type":2},"stage":0,"id":action,"animSeq":[{"duration":300}]});
+                    ("S_EACH_SKILL_RESULT", json!({"source":if hit { 900 } else { gid },"target":if hit { 111 } else { 900 },"templateId":10101 + job,"skill":skill,"id":action,"value":5,"type":1,"reaction":reaction}))
+                }
+                10 => ("S_ABNORMALITY_BEGIN", json!({"target":gid,"source":gid,"id":buffs[random(buffs.len())],"duration":3000,"stacks":1})),
+                11 => ("S_ABNORMALITY_REFRESH", json!({"target":gid,"id":buffs[random(buffs.len())],"duration":3000,"stacks":2})),
+                12 => ("S_ABNORMALITY_END", json!({"target":gid,"id":buffs[random(buffs.len())]})),
+                13 => {
+                    who = "own";
+                    ("S_START_COOLTIME_SKILL", json!({"skill":skill,"cooldown":random(9000)}))
+                }
+                14 => {
+                    who = "own";
+                    if random(2) == 0 {
+                        ("S_CANNOT_START_SKILL", json!({"skill":skill}))
+                    } else {
+                        ("C_CANCEL_SKILL", json!({"skill":skill,"type":([2, 6][random(2)])}))
+                    }
+                }
+                _ => {
+                    who = "own";
+                    ("C_NOTIFY_LOCATION_IN_ACTION", json!({"skill":skill,"stage":0,"loc":loc,"w":1.5}))
+                }
+            };
+            action += u32::from(random(3) == 0);
+            let version = rig.host.kernel.library.packet.get(name, None).unwrap();
+            let fields = crate::packet::event(&mut rig.dispatch, name, version, &event).unwrap();
+            let bytes = rig.dispatch.write_packet_bytes(name, Some(version), &fields).unwrap();
+            ALLOCS.store(0, Ordering::Relaxed);
+            TRACK.store(true, Ordering::Relaxed);
+            let start = Instant::now();
+            let kept = rig.dispatch.handle(bytes, name.starts_with('S'), false).unwrap();
+            let elapsed = start.elapsed().as_secs_f64() * 1e6;
+            TRACK.store(false, Ordering::Relaxed);
+            costs.entry(format!("{name} {who}")).or_default().push((elapsed, ALLOCS.load(Ordering::Relaxed)));
+            writeln!(out, "{class} {step} {now} {name} {event} -> {kept:02x?}").unwrap();
+            for wait in 0..=[5, 30, 120, 400][random(4)] {
+                now += u64::from(wait > 0);
+                rig.time.store(1700000001000 + now, Ordering::Release);
+                rig.host.runtime.clone().advance(&mut rig.dispatch, 1700000001000 + now).unwrap();
+                for packet in std::mem::take(&mut rig.dispatch.emitted_packets) {
+                    writeln!(out, "  {now} {} {} {:02x?}", packet.outgoing, packet.fake, packet.data).unwrap();
+                }
+            }
+            if step % 50 == 0 {
+                writeln!(out, "  {}", rig.host.kernel.core.action_info()).unwrap();
+            }
+        }
+        writeln!(out, "{class} errors {:?} {:?}", rig.dispatch.hook_errors, rig.host.runtime.errors()).unwrap();
+        for (name, mut costs) in costs {
+            costs.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let allocs = costs.iter().map(|cost| cost.1).sum::<u64>() as f64 / costs.len() as f64;
+            eprintln!("{class:<10} {name:<34} {:>6.2} us typical {allocs:>7.1} allocations", costs[costs.len() / 2].0);
+        }
+        graph.close(&mut rig.dispatch).unwrap();
+    }
+}

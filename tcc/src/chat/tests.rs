@@ -270,6 +270,11 @@ fn damage_and_experience() {
     assert_eq!(t.chat.messages.len(), 2);
 }
 #[test]
+fn the_number_is_read_like_from_the_whole_list_of_names() {
+    for (raw, number) in [("@123\u{b}a\u{b}b", Some(123)), ("@ 7 ", Some(7)), ("@+7", Some(7)), ("@65535", Some(65535)), ("@65536", None), ("@-1", None),
+        ("@7?SMT_X\u{b}a", None), ("@", None), ("", None), ("7", None), ("@SMT_X", None)] { assert_eq!(system::number(raw), number, "{raw}"); }
+}
+#[test]
 fn system_messages_find_their_name_and_channel() {
     let mut t = tcc();
     t.game.message_names = Arc::new([(123, "SMT_ACCEPT_QUEST".to_owned()), (124, "SMT_FIELD_EVENT_REWARD_AVAILABLE".into())].into());

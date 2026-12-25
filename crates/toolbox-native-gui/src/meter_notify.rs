@@ -22,6 +22,8 @@ pub struct Popup {
     controller: Arc<Mutex<Controller>>,
     meter_id: u64,
     preferences: Preferences,
+    /// The settings it took over from the meter last.
+    synced: Option<Arc<Preferences>>,
     items: Vec<(u64, Notify, Instant)>,
     next_id: u64,
     rendered_size: (f32, f32),
@@ -91,17 +93,20 @@ impl Popup {
         }
         cx.set_global(ActivePopup(None));
     }
-    pub fn sync_preferences(preferences: &Preferences, cx: &mut gpui::App) {
+    pub fn sync_preferences(preferences: &Arc<Preferences>, cx: &mut gpui::App) {
         let Some(handle) = cx.try_global::<ActivePopup>().and_then(|g| g.0.clone()) else {
             return;
         };
-        let next = preferences.clone();
         if handle
             .update(cx, |popup, _, cx| {
+                if popup.synced.as_ref().is_some_and(|synced| Arc::ptr_eq(synced, preferences)) {
+                    return;
+                }
+                popup.synced = Some(preferences.clone());
                 let saved_x = popup.preferences.advanced.popup_notification.x;
                 let saved_y = popup.preferences.advanced.popup_notification.y;
                 let dirty = popup.geometry_dirty;
-                popup.preferences = next;
+                popup.preferences = (**preferences).clone();
                 if dirty || saved_x != 0. || saved_y != 0. {
                     popup.preferences.advanced.popup_notification.x = saved_x;
                     popup.preferences.advanced.popup_notification.y = saved_y;
@@ -158,6 +163,7 @@ impl Popup {
                     let saved_y = popup.preferences.advanced.popup_notification.y;
                     if !popup.geometry_dirty {
                         popup.preferences = next;
+                        popup.synced = None;
                         if saved_x != 0. || saved_y != 0. {
                             popup.preferences.advanced.popup_notification.x = saved_x;
                             popup.preferences.advanced.popup_notification.y = saved_y;
@@ -330,6 +336,7 @@ impl Popup {
                         controller,
                         meter_id,
                         preferences: prefs_init,
+                        synced: None,
                         items: Vec::new(),
                         next_id: 1,
                         rendered_size: (popup_width(scale), init_height),
@@ -766,6 +773,35 @@ pub(super) async fn exercise_places(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "ui-verify")]
+    #[test]
+    fn an_alert_is_drawn_again_only_when_the_settings_change() {
+        let root = std::env::temp_dir().join(format!("toolbox-alert-sync-{}", std::process::id()));
+        toolbox_native::profile::init_demo(&root).unwrap();
+        let controller = Arc::new(Mutex::new(Controller::open(&root).unwrap()));
+        let app = gpui::TestAppContext::single();
+        let mut preferences = Arc::new(Preferences::default());
+        let popup = app.update(|cx| {
+            Popup::open_visible(controller, 0, &preferences, vec![test_alert()], false, cx).unwrap().entity(cx).unwrap()
+        });
+        let drawn = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = drawn.clone();
+        app.update(|cx| cx.observe(&popup, move |_, _| count.set(count.get() + 1)).detach());
+        let polls = |preferences: &Arc<Preferences>| {
+            for _ in 0..60 {
+                app.update(|cx| Popup::sync_preferences(preferences, cx));
+            }
+            drawn.take()
+        };
+        assert_eq!(polls(&preferences), 1);
+        assert_eq!(polls(&preferences), 0);
+        Arc::make_mut(&mut preferences).advanced.popup_notification.scale = 1.5;
+        assert_eq!(polls(&preferences), 1);
+        assert_eq!(app.read(|cx| popup.read(cx).preferences.advanced.popup_notification.scale), 1.5);
+        drop(popup);
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
+    }
     /// Silent: speech at no volume. The machine needs a sound device to run it.
     #[test]
     #[ignore = "opens the sound device"]

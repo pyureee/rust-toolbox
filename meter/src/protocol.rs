@@ -13,7 +13,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
     sync::{
         atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering},
-        mpsc::{self, SyncSender, TrySendError},
+        mpsc::{self, Sender},
         Arc, Mutex,
     },
     thread::{self, JoinHandle},
@@ -173,8 +173,10 @@ enum Event {
 }
 #[derive(Clone)]
 pub struct Observer(Arc<Worker>);
+/// So many events may wait; more are dropped.
+const QUEUE: usize = 8192;
 struct Worker {
-    sender: Option<SyncSender<Event>>,
+    sender: Option<Sender<Event>>,
     thread: Option<JoinHandle<()>>,
     state: Arc<Mutex<State>>,
     pending: Arc<AtomicUsize>,
@@ -184,7 +186,7 @@ struct Worker {
 }
 impl Observer {
     fn new(state: Arc<Mutex<State>>) -> Result<Self> {
-        let (sender, receiver) = mpsc::sync_channel(8192);
+        let (sender, receiver) = mpsc::channel();
         let pending = Arc::new(AtomicUsize::new(0));
         let overloaded = Arc::new(AtomicBool::new(false));
         let cancel = Arc::new(AtomicBool::new(false));
@@ -259,17 +261,13 @@ impl Observer {
         if self.0.cancel.load(Ordering::Acquire) {
             return;
         }
-        if self.0.pending.fetch_add(1, Ordering::AcqRel) >= 5000 {
+        // The limit is counted here: a channel with a limit takes the memory for all of it at once.
+        let waiting = self.0.pending.fetch_add(1, Ordering::AcqRel);
+        if waiting >= 5000 {
             self.0.overloaded.store(true, Ordering::Release);
         }
-        match self.0.sender.as_ref().unwrap().try_send(event) {
-            Ok(()) => {}
-            Err(error) => {
-                self.0.pending.fetch_sub(1, Ordering::AcqRel);
-                if matches!(error, TrySendError::Full(_)) {
-                    self.0.overloaded.store(true, Ordering::Release);
-                }
-            }
+        if waiting >= QUEUE || self.0.sender.as_ref().unwrap().send(event).is_err() {
+            self.0.pending.fetch_sub(1, Ordering::AcqRel);
         }
     }
     pub fn tick(&self, time: i64) {

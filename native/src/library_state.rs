@@ -15,7 +15,7 @@ use std::{
         Arc, Mutex,
     },
 };
-use toolbox_core::{Dispatch, FieldValue, HookFilter, HookOptions, Name};
+use toolbox_core::{codec::CompiledDefinition, Dispatch, FieldValue, HookFilter, HookOptions, Name};
 fn minimum(a: f64, b: f64) -> f64 {
     if a.is_nan() || b.is_nan() {
         f64::NAN
@@ -64,6 +64,11 @@ fn position(loc: &Value, w: &Value) -> Value {
     }
     loc
 }
+/// Everything `entity_event` reads when a player appears. That packet has more than 60 fields.
+const SPAWN_FIELDS: &[&str] = &[
+    "gameId", "name", "templateId", "huntingZoneId", "loc", "w", "relation", "visible",
+    "runSpeed", "walkSpeed", "serverId", "playerId",
+];
 fn options(order: f64) -> HookOptions {
     HookOptions {
         order,
@@ -179,6 +184,123 @@ impl Action {
         }
     }
 }
+/// A place and a direction whose JSON has the keys x, y, z and w, in this order.
+#[derive(Clone, Copy)]
+struct Place {
+    x: f64,
+    y: f64,
+    z: f64,
+    w: f64,
+}
+impl Place {
+    fn json(self) -> Value {
+        json!({"x": self.x, "y": self.y, "z": self.z, "w": self.w})
+    }
+    /// Without new keys, as this happens for every step of everyone in sight.
+    fn write(self, to: &mut Value) {
+        if let Some(place) = to.as_object_mut() {
+            if place.keys().eq(["x", "y", "z", "w"]) {
+                for (value, new) in place.values_mut().zip([self.x, self.y, self.z, self.w]) {
+                    *value = json!(new);
+                }
+                return;
+            }
+        }
+        *to = self.json();
+    }
+}
+/// The start or end of a skill, read without making JSON of the packet.
+struct Step {
+    game_id: u64,
+    action: Action,
+    place: Place,
+    end: bool,
+}
+impl Step {
+    fn read(fields: &BTreeMap<Name, FieldValue>, end: bool, time: u64) -> Option<Self> {
+        // JSON has no other numbers.
+        let number = |fields: &BTreeMap<Name, FieldValue>, key: &str| {
+            Some(field_f64(fields, key)).filter(|v| v.is_finite()).unwrap_or(f64::NAN)
+        };
+        let parts = |key: &str| match fields.get(key) {
+            Some(FieldValue::Array(parts)) => parts.as_slice(),
+            _ => &[],
+        };
+        let part = |part: &FieldValue, key: &str| part.as_object().map_or(f64::NAN, |part| number(part, key));
+        let (loc, true) = field_pos(fields, "loc") else {
+            return None;
+        };
+        if !matches!(fields.get("w"), Some(FieldValue::Angle(_))) {
+            return None;
+        }
+        let w = number(fields, "w");
+        let anim_seq = if end {
+            Box::default()
+        } else {
+            parts("animSeq").iter().map(|seq| (part(seq, "duration"), part(seq, "distance"))).collect()
+        };
+        let amount = parts("movement").iter().map(|seq| part(seq, "distance")).sum::<f64>();
+        let moved = apply_distance(loc, w, amount);
+        Some(Self {
+            game_id: fields.get("gameId").and_then(FieldValue::as_u64)?,
+            action: Action {
+                loc,
+                dest: field_pos(fields, "dest").0,
+                has_loc: true,
+                w,
+                speed: number(fields, "speed"),
+                turn_time: f64::NAN,
+                anim_seq,
+                time,
+                kind: if end { 2 } else { 1 },
+                start: 0.0,
+            },
+            place: Place { x: moved.x, y: moved.y, z: loc.z, w },
+            end,
+        })
+    }
+}
+/// The last skill of a player or monster, still as a packet.
+struct LastSkill {
+    bytes: Arc<[u8]>,
+    definition: Arc<CompiledDefinition>,
+    loc: Place,
+    active: bool,
+}
+impl LastSkill {
+    fn json(&self) -> Value {
+        let Ok(fields) = self.definition.parse(&self.bytes) else {
+            return Value::Null;
+        };
+        let mut action = Value::Object(crate::game_model::packet(&fields));
+        action["loc"] = self.loc.json();
+        action["_active"] = json!(self.active);
+        action
+    }
+}
+/// What the original Library knows about a player or monster. Few ask for the last skill, but
+/// everyone in sight uses one all the time: it only becomes JSON for those who ask.
+struct Legacy {
+    data: Value,
+    skill: Option<LastSkill>,
+}
+impl Legacy {
+    fn full(&mut self) -> &mut Value {
+        if let Some(skill) = self.skill.take() {
+            self.data["action"] = skill.json();
+        }
+        &mut self.data
+    }
+    fn set_skill(&mut self, skill: LastSkill) {
+        self.data["action"] = Value::Null;
+        self.skill = Some(skill);
+    }
+}
+impl From<Value> for Legacy {
+    fn from(data: Value) -> Self {
+        Self { data, skill: None }
+    }
+}
 struct Entity {
     data: Value,
     loc: Value,
@@ -275,7 +397,7 @@ struct State {
     loc: PlayerLoc,
     effects: Value,
     entities: IndexMap<u64, Entity>,
-    legacy: IndexMap<u64, Value>,
+    legacy: IndexMap<u64, Legacy>,
     groups: HashMap<String, IndexSet<u64>>,
     action_positions: std::collections::HashSet<u64>,
     spawn_positions: std::collections::HashSet<u64>,
@@ -324,7 +446,7 @@ impl Library {
             valid: true,
         }).unwrap_or_default();
         let mut state=self.state.lock().unwrap();state.player=player.into();state.loc=loc;state.legacy.clear();state.groups.clear();
-        let game_id=id(&entity["gameId"]);state.legacy.insert(game_id,entity);state.groups.insert("mobs".into(),IndexSet::from([game_id]));
+        let game_id=id(&entity["gameId"]);state.legacy.insert(game_id,entity.into());state.groups.insert("mobs".into(),IndexSet::from([game_id]));
     }
     pub fn install(
         runtime: &mut Runtime,
@@ -410,6 +532,7 @@ impl Library {
                     | "S_DESPAWN_NPC"
                     | "S_DESPAWN_USER"
             );
+            let skill_step = matches!(name, "S_ACTION_STAGE" | "S_ACTION_END");
             let layout = dispatch.flat_layout(name, Some(version))?;
             let skip_me_field = skip_me_key.and_then(|k| layout.as_ref().and_then(|l| l.field(k)));
             let react_enable_field = (name == "S_EACH_SKILL_RESULT")
@@ -434,6 +557,14 @@ impl Library {
                             }
                         }
                     }
+                    let definition = skill_step
+                        .then(|| {
+                            // Once mods have added definitions of their own, the view has none to give.
+                            view.compiled(dispatch).or_else(|| {
+                                Some(dispatch.get_compiled_definition(name, Some(version)).ok()?.1)
+                            })
+                        })
+                        .flatten();
                     let Ok(fields) = view.parsed(dispatch) else {
                         return None;
                     };
@@ -448,6 +579,25 @@ impl Library {
                     }
                     if direct_fields {
                         state.entity_event_fields(name, fields);
+                        return None;
+                    }
+                    if name == "S_EACH_SKILL_RESULT" {
+                        // Only a push or knockdown moves anyone.
+                        let reaction = fields.get("reaction").and_then(FieldValue::as_object);
+                        let enabled = reaction.and_then(|reaction| reaction.get("enable"));
+                        if !enabled.is_some_and(|enabled| flag(&crate::game_model::value(enabled))) {
+                            return None;
+                        }
+                    }
+                    if let Some(definition) = definition {
+                        let end = name == "S_ACTION_END";
+                        if let Some(step) = Step::read(fields, end, (state.clock)()) {
+                            state.skill_step(step, || (view.shared_bytes(), definition));
+                            return None;
+                        }
+                    }
+                    if name == "S_SPAWN_USER" {
+                        state.entity_event(name, &crate::game_model::fields(fields, SPAWN_FIELDS));
                         return None;
                     }
                     let shared = crate::game_model::shared_packet(dispatch, version, fields);
@@ -611,6 +761,22 @@ impl Library {
                         }
                         let shared = crate::game_model::shared_packet(dispatch, version, fields);
                         state.player_event(name, &shared);
+                        None
+                    },
+                )?;
+            } else if name == "S_SPAWN_USER" {
+                let version = library.packet.get(name, None)?;
+                runtime.hook_parsed_readonly(
+                    owner,
+                    dispatch,
+                    name,
+                    version,
+                    HookOptions::default(),
+                    move |dispatch, fields, _, _| {
+                        if state.in_party(fields) {
+                            let shared = crate::game_model::shared_packet(dispatch, version, fields);
+                            state.player_event(name, &shared);
+                        }
                         None
                     },
                 )?;
@@ -924,7 +1090,7 @@ impl Library {
         self.state.lock().unwrap().effects.clone()
     }
     pub fn entity_data(&self, game_id: u64) -> Option<Value> {
-        self.state.lock().unwrap().legacy.get(&game_id).cloned()
+        self.state.lock().unwrap().legacy.get_mut(&game_id).map(|entity| entity.full().clone())
     }
     /// Everyone else in the party by game ID.
     pub(crate) fn party(&self) -> Value {
@@ -956,11 +1122,12 @@ impl Library {
             .is_some_and(|ids| ids.contains(&game_id))
     }
     pub fn group(&self, kind: &str) -> Value {
-        let state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
+        let State { groups, legacy, .. } = &mut *state;
         let mut out = serde_json::Map::new();
-        for id in state.groups.get(kind).into_iter().flatten() {
-            if let Some(data) = state.legacy.get(id) {
-                out.insert(id.to_string(), data.clone());
+        for id in groups.get(kind).into_iter().flatten() {
+            if let Some(entity) = legacy.get_mut(id) {
+                out.insert(id.to_string(), entity.full().clone());
             }
         }
         Value::Object(out)
@@ -979,7 +1146,7 @@ impl Library {
             .filter_map(|id| state.legacy.get(id))
             .any(|entity| {
                 crate::library::positions_intersect(
-                    point(&entity["pos"]),
+                    point(&entity.data["pos"]),
                     pos,
                     player_radius,
                     entity_radius,
@@ -1075,8 +1242,13 @@ impl Library {
                         start: 0.0,
                     });
                 }
-                if let Some(data) = state.legacy.get_mut(&game_id) {
-                    data["pos"] = pos_json(dest, has_dest, Some(w));
+                if let Some(entity) = state.legacy.get_mut(&game_id) {
+                    let pos = &mut entity.data["pos"];
+                    if has_dest {
+                        Place { x: dest.x, y: dest.y, z: dest.z, w }.write(pos);
+                    } else {
+                        *pos = Value::Null;
+                    }
                 }
             }
             "S_CREATURE_ROTATE" => {
@@ -1108,7 +1280,8 @@ impl Library {
                         start,
                     });
                 }
-                if let Some(data) = state.legacy.get_mut(&game_id) {
+                if let Some(entity) = state.legacy.get_mut(&game_id) {
+                    let data = if action { entity.full() } else { &mut entity.data };
                     let w_val = fields
                         .get("w")
                         .map(crate::game_model::value)
@@ -1123,7 +1296,7 @@ impl Library {
                 }
             }
             "S_CREATURE_CHANGE_HP" => {
-                if let Some(data) = state.legacy.get_mut(&game_id) {
+                if let Some(Legacy { data, .. }) = state.legacy.get_mut(&game_id) {
                     if let Some(v) = fields.get("curHp") {
                         data["curHp"] = crate::game_model::value(v);
                     }
@@ -1141,7 +1314,7 @@ impl Library {
                     if let Some(entity) = state.entities.get_mut(&game_id) {
                         entity.data["relation"] = rel.clone();
                     }
-                    if let Some(data) = state.legacy.get_mut(&game_id) {
+                    if let Some(Legacy { data, .. }) = state.legacy.get_mut(&game_id) {
                         data["relation"] = rel;
                     }
                 }
@@ -1149,15 +1322,26 @@ impl Library {
             _ => {}
         }
     }
+    /// Someone else starts or ends a skill.
+    fn skill_step(&self, step: Step, packet: impl FnOnce() -> (Arc<[u8]>, Arc<CompiledDefinition>)) {
+        let game_id = step.game_id;
+        let mut state = self.state.lock().unwrap();
+        if game_id == id(&state.player["gameId"]) {
+            return;
+        }
+        state.spawn_positions.remove(&game_id);
+        state.action_positions.insert(game_id);
+        if let Some(entity) = state.entities.get_mut(&game_id) {
+            entity.action = Some(step.action);
+        }
+        if let Some(entity) = state.legacy.get_mut(&game_id) {
+            step.place.write(&mut entity.data["pos"]);
+            let (bytes, definition) = packet();
+            entity.set_skill(LastSkill { bytes, definition, loc: step.place, active: !step.end });
+        }
+    }
     fn entity_event(&self, name: &str, event: &Value) {
-        let game_id = id(&event[if matches!(
-            name,
-            "S_EACH_SKILL_RESULT" | "S_CREATURE_CHANGE_HP" | "S_CHANGE_RELATION"
-        ) {
-            "target"
-        } else {
-            "gameId"
-        }]);
+        let game_id = id(&event[if name == "S_EACH_SKILL_RESULT" { "target" } else { "gameId" }]);
         if matches!(name, "S_ACTION_STAGE" | "S_ACTION_END" | "S_EACH_SKILL_RESULT")
             && self.is_me(game_id)
         {
@@ -1237,44 +1421,7 @@ impl Library {
                         .or_default()
                         .insert(game_id);
                 }
-                state.legacy.insert(game_id, legacy);
-            }
-            "S_DESPAWN_NPC" | "S_DESPAWN_USER" => {
-                state.spawn_positions.remove(&game_id);
-                state.action_positions.remove(&game_id);
-                state.entities.shift_remove(&game_id);
-                state.legacy.shift_remove(&game_id);
-                for ids in state.groups.values_mut() {
-                    ids.shift_remove(&game_id);
-                }
-            }
-            "S_NPC_LOCATION" | "S_USER_LOCATION" => {
-                state.spawn_positions.remove(&game_id);
-                state.action_positions.remove(&game_id);
-                if let Some(entity) = state.entities.get_mut(&game_id) {
-                    entity.action = Some(Action::from_value(event, now, 4, 0.0));
-                }
-                if let Some(data) = state.legacy.get_mut(&game_id) {
-                    data["pos"] = position(&event["dest"], &event["w"]);
-                }
-            }
-            "S_CREATURE_ROTATE" => {
-                let spawn = state.spawn_positions.contains(&game_id);
-                let action = state.action_positions.contains(&game_id);
-                if let Some(entity) = state.entities.get_mut(&game_id) {
-                    let start = entity.direction(now);
-                    entity.loc = entity.location(now);
-                    entity.action = Some(Action::from_value(event, now, 5, start));
-                }
-                if let Some(data) = state.legacy.get_mut(&game_id) {
-                    data["pos"]["w"] = event["w"].clone();
-                    if spawn {
-                        data["loc"]["w"] = event["w"].clone();
-                    }
-                    if action {
-                        data["action"]["loc"]["w"] = event["w"].clone();
-                    }
-                }
+                state.legacy.insert(game_id, legacy.into());
             }
             "S_ACTION_STAGE" | "S_ACTION_END" | "S_EACH_SKILL_RESULT" => {
                 if game_id == id(&state.player["gameId"]) {
@@ -1301,7 +1448,8 @@ impl Library {
                         entity.action = Some(Action::from_value(src, now, kind, 0.0));
                     }
                 }
-                if let Some(data) = state.legacy.get_mut(&game_id) {
+                if let Some(entity) = state.legacy.get_mut(&game_id) {
+                    let data = entity.full();
                     if reaction {
                         if flag(&event["reaction"]["enable"]) {
                             let amount = event["reaction"]["animSeq"]
@@ -1336,21 +1484,19 @@ impl Library {
                     }
                 }
             }
-            "S_CREATURE_CHANGE_HP" => {
-                if let Some(data) = state.legacy.get_mut(&game_id) {
-                    copy(data, &event, &["curHp", "maxHp"]);
-                }
-            }
-            "S_CHANGE_RELATION" => {
-                if let Some(entity) = state.entities.get_mut(&game_id) {
-                    entity.data["relation"] = event["relation"].clone();
-                }
-                if let Some(data) = state.legacy.get_mut(&game_id) {
-                    data["relation"] = event["relation"].clone();
-                }
-            }
             _ => {}
         }
+    }
+    /// Whether someone who appears is in the party, so that `player_event` has something to do.
+    fn in_party(&self, fields: &BTreeMap<Name, FieldValue>) -> bool {
+        let state = self.state.lock().unwrap();
+        if state.unset.is_empty() {
+            let who = fields.get("gameId").and_then(FieldValue::as_u64).unwrap_or(0);
+            return state.party.contains_key(&who);
+        }
+        let [server, player] =
+            ["serverId", "playerId"].map(|key| fields.get(key).map_or(Value::Null, crate::game_model::value));
+        state.unset.iter().any(|member| member["serverId"] == server && member["playerId"] == player)
     }
     fn player_event(&self, name: &str, event: &Value) {
         match name {
@@ -1531,7 +1677,7 @@ impl Library {
                             .into_iter()
                             .flatten()
                             .find(|id| {
-                                state.legacy.get(*id).is_some_and(|data| {
+                                state.legacy.get(*id).is_some_and(|Legacy { data, .. }| {
                                     data["serverId"] == member["serverId"]
                                         && data["playerId"] == member["playerId"]
                                 })
@@ -1649,7 +1795,7 @@ impl Library {
         }
     }
     pub(crate) fn export_state(&self) -> Value {
-        let state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
         let entities: serde_json::Map<String, Value> = state
             .entities
             .iter()
@@ -1657,8 +1803,8 @@ impl Library {
             .collect();
         let legacy: serde_json::Map<String, Value> = state
             .legacy
-            .iter()
-            .map(|(k, v)| (k.to_string(), v.clone()))
+            .iter_mut()
+            .map(|(k, v)| (k.to_string(), v.full().clone()))
             .collect();
         let groups: serde_json::Map<String, Value> = state
             .groups
@@ -1749,7 +1895,7 @@ impl Library {
         if let Some(map) = value["legacy"].as_object() {
             state.legacy = map
                 .iter()
-                .filter_map(|(k, v)| Some((k.parse::<u64>().ok()?, v.clone())))
+                .filter_map(|(k, v)| Some((k.parse::<u64>().ok()?, v.clone().into())))
                 .collect();
         }
         if let Some(map) = value["groups"].as_object() {
@@ -1796,9 +1942,10 @@ impl crate::memory_profile::Source for Library {
     fn memory_stats(&self)->Value{
         use crate::memory_profile::{ByteEstimate,json_heap,index_storage,hash_storage};
         let state=self.state.lock().unwrap();let mut size=json_heap(&state.player);size.add(json_heap(&state.effects));
-        size.add(ByteEstimate::exact(index_storage::<u64,Entity>(state.entities.capacity())+index_storage::<u64,Value>(state.legacy.capacity())+index_storage::<u64,Value>(state.party.capacity())));
+        size.add(ByteEstimate::exact(index_storage::<u64,Entity>(state.entities.capacity())+index_storage::<u64,Legacy>(state.legacy.capacity())+index_storage::<u64,Value>(state.party.capacity())));
         for entity in state.entities.values(){size.add(json_heap(&entity.data));size.add(json_heap(&entity.loc));if let Some(action)=&entity.action{size.add(ByteEstimate::exact(action.anim_seq.len()*std::mem::size_of::<(f64,f64)>()));}}
-        for value in state.legacy.values().chain(state.party.values()).chain(state.sizes.values()).chain(state.unset.iter()){size.add(json_heap(value));}
+        for entity in state.legacy.values(){size.add(json_heap(&entity.data));if let Some(skill)=&entity.skill{size.add(ByteEstimate::exact(skill.bytes.len()+16));}}
+        for value in state.party.values().chain(state.sizes.values()).chain(state.unset.iter()){size.add(json_heap(value));}
         size.add(ByteEstimate::exact(state.unset.capacity()*std::mem::size_of::<Value>()+hash_storage::<String,IndexSet<u64>>(state.groups.capacity())+index_storage::<u32,Vec<Value>>(state.buffer.capacity())));
         for(key,values)in&state.groups{size.add(ByteEstimate::exact(key.capacity()+index_storage::<u64,()>(values.capacity())));}
         for values in state.buffer.values(){size.add(ByteEstimate::exact(values.capacity()*std::mem::size_of::<Value>()));for value in values{size.add(json_heap(value));}}

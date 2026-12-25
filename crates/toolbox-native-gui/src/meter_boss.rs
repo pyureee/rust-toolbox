@@ -10,7 +10,7 @@ use std::{
 };
 use toolbox_native::{
     frontend::Controller,
-    shinra::{presentation, Preferences, SessionPollKey, View},
+    shinra::{hud, presentation, Preferences, SessionPollKey, View},
 };
 pub struct BossWindow {
     controller: Arc<Mutex<Controller>>,
@@ -22,6 +22,43 @@ pub struct BossWindow {
     last_poll_key: Option<SessionPollKey>,
     last_prefs_seq: u64,
     _bounds: gpui::Subscription,
+}
+/// Whether the window draws both the same. The time a buff has left is only in its
+/// tooltip, which reads it when it opens.
+fn looks_the_same(old: &View, new: &View) -> bool {
+    fn seconds(boss: &hud::Boss) -> i64 {
+        boss.remaining_enrage_ms.max(0) / 1000
+    }
+    let same_buff = |(old, new): (&hud::Buff, &hud::Buff)| {
+        (old.id, old.stacks) == (new.id, new.stacks) && old.icon == new.icon
+    };
+    let same_boss = |(old, new): (&hud::Boss, &hud::Boss)| {
+        (old.id, old.hp, old.max_hp, old.enraged, old.runemarks) == (new.id, new.hp, new.max_hp, new.enraged, new.runemarks)
+            && old.name == new.name
+            && seconds(old) == seconds(new)
+            && old.buffs.len() == new.buffs.len()
+            && old.buffs.iter().zip(&new.buffs).all(same_buff)
+    };
+    let left = |view: &View| (view.preferences.advanced.show_time_left && !view.bosses.is_empty())
+        .then(|| (view.summary.total_damage, view.summary.interval()));
+    old.me_class == new.me_class
+        && old.preferences == new.preferences
+        && left(old) == left(new)
+        && old.bosses.len() == new.bosses.len()
+        && old.bosses.iter().zip(&new.bosses).all(same_boss)
+}
+/// What the tooltip of a buff says now.
+fn about_buff(view: &View, boss: u64, buff: u32) -> String {
+    let boss = view.bosses.iter().find(|other| other.id == boss);
+    let buff = boss.and_then(|boss| boss.buffs.iter().find(|other| other.id == buff));
+    buff.map_or_else(String::new, |buff| {
+        format!(
+            "{} · {} stacks · {}s",
+            buff.name,
+            buff.stacks,
+            buff.remaining_ms.unwrap_or(0).max(0) / 1000
+        )
+    })
 }
 struct Handle(gpui::WindowHandle<BossWindow>);
 impl gpui::Global for Handle {}
@@ -137,11 +174,11 @@ impl BossWindow {
                                     ) => {
                                         view.last_poll_key = Some(snap_key);
                                         view.last_prefs_seq = snap_prefs_seq;
+                                        changed |= !looks_the_same(&view.view, &snapshot);
                                         if view.view != snapshot {
                                             view.preferences =
                                                 snapshot.preferences.as_arc().clone();
                                             view.view = snapshot;
-                                            changed = true;
                                         }
                                     }
                                     BossPollResult::Closed(prefs) => {
@@ -398,7 +435,9 @@ impl Render for BossWindow {
             }
             if show_buffs && !boss.buffs.is_empty() {
                 let mut buffs = div().flex().flex_wrap().gap(px(4. * scale));
+                let boss_id = boss.id;
                 for buff in &boss.buffs {
+                    let (view, buff_id) = (cx.weak_entity(), buff.id);
                     buffs = buffs.child(
                         div()
                             .id(("hud-buff", buff.id as usize))
@@ -426,12 +465,10 @@ impl Render for BossWindow {
                                         .child(buff.stacks.to_string()),
                                 )
                             })
-                            .tooltip(crate::meter_tooltip::text(format!(
-                                "{} · {} stacks · {}s",
-                                buff.name,
-                                buff.stacks,
-                                buff.remaining_ms.unwrap_or(0).max(0) / 1000
-                            ))),
+                            .tooltip(move |window, cx| {
+                                let about = view.read_with(cx, |view, _| about_buff(&view.view, boss_id, buff_id));
+                                crate::meter_tooltip::text(about.unwrap_or_default())(window, cx)
+                            }),
                     );
                 }
                 boss_card = boss_card.child(buffs);
@@ -492,3 +529,55 @@ const BUFF_GAP: f32 = 7.;
 const BUFF_ROW: f32 = 30.;
 const BUFFS_PER_ROW: usize = 12;
 const CARD_GAP: f32 = 4.;
+#[cfg(all(test, feature = "ui-verify"))]
+mod tests {
+    use super::*;
+    use crate::meter::MeterWindow;
+
+    #[test]
+    fn the_boss_bar_is_drawn_again_only_for_what_it_shows() {
+        let buff = |id| hud::Buff { id, name: format!("Buff {id}"), icon: "icon".into(), stacks: 2, remaining_ms: Some(9500) };
+        let mut old = MeterWindow::sample_view(&mut Arc::default());
+        old.bosses = vec![hud::Boss {
+            id: 10, name: "Clawrider".into(), hp: 5, max_hp: 9, enraged: true, remaining_enrage_ms: 36_900, runemarks: 0, buffs: vec![buff(1), buff(2)],
+        }];
+        let after = |change: fn(&mut View)| {
+            let mut new = old.clone();
+            change(&mut new);
+            looks_the_same(&old, &new)
+        };
+        let hidden: [fn(&mut View); 4] = [
+            |view| view.packets += 1,
+            |view| Arc::make_mut(&mut view.summary).total_damage += 1,
+            |view| view.bosses[0].remaining_enrage_ms -= 250,
+            |view| view.bosses[0].buffs[1].remaining_ms = Some(400),
+        ];
+        assert!(hidden.into_iter().all(after));
+        let shown: [fn(&mut View); 11] = [
+            |view| view.me_class = 13,
+            |view| view.bosses[0].hp -= 1,
+            |view| view.bosses[0].max_hp += 1,
+            |view| view.bosses[0].enraged = false,
+            |view| view.bosses[0].remaining_enrage_ms -= 1000,
+            |view| view.bosses[0].runemarks = 3,
+            |view| view.bosses[0].buffs[1].stacks = 3,
+            |view| view.bosses[0].buffs[0].icon.clear(),
+            |view| view.bosses[0].buffs.truncate(1),
+            |view| view.bosses.clear(),
+            |view| Arc::make_mut(&mut view.preferences.0).scale = 2.,
+        ];
+        for (index, change) in shown.into_iter().enumerate() {
+            assert!(!after(change), "{index}");
+        }
+        // The time that is left needs the damage.
+        Arc::make_mut(&mut old.preferences.0).advanced.show_time_left = true;
+        let mut new = old.clone();
+        Arc::make_mut(&mut new.summary).total_damage += 1;
+        assert!(!looks_the_same(&old, &new));
+
+        assert_eq!(about_buff(&old, 10, 2), "Buff 2 · 2 stacks · 9s");
+        new.bosses[0].buffs[1].remaining_ms = Some(400);
+        assert_eq!(about_buff(&new, 10, 2), "Buff 2 · 2 stacks · 0s");
+        assert_eq!(about_buff(&new, 10, 3), "");
+    }
+}

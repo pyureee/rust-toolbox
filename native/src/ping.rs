@@ -518,6 +518,7 @@ pub(crate) fn install(
     let shared = services.ping.clone();
     let polled = ping.clone();
     let bank = services.settings.clone();
+    let last_seq = AtomicU64::new(bank.mod_config_seq());
     let last_rev = AtomicU64::new(bank.mod_config_revision("ping"));
     let saved = ping.clone();
     let restored = ping;
@@ -531,6 +532,12 @@ pub(crate) fn install(
             *shared.lock().unwrap() = None;
         })),
         poll: Some(Arc::new(move |_| {
+            // The number for all mods is quicker to ask for than the one for this mod.
+            let seq = bank.mod_config_seq();
+            if last_seq.load(Ordering::Acquire) == seq {
+                return Ok(());
+            }
+            last_seq.store(seq, Ordering::Release);
             let rev = bank.mod_config_revision("ping");
             if last_rev.swap(rev, Ordering::AcqRel) != rev {
                 let bytes = std::fs::read(&polled.config_path)?;

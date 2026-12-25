@@ -162,6 +162,9 @@ impl ByteEstimate {
         "method":"Requested-heap estimate; strings/vectors use capacity; opaque map nodes/spare capacity are modeled, not allocator/native memory"})
     }
 }
+pub fn table_storage<K, V>((keys, rows): (usize, usize)) -> usize {
+    hash_storage::<K, u32>(keys) + rows * std::mem::size_of::<V>()
+}
 pub fn hash_storage<K, V>(capacity: usize) -> usize {
     if capacity == 0 {
         return 0;
@@ -275,13 +278,13 @@ impl Source for toolbox_meter::catalog::Catalog {
         let (atom_cap, atom_text, atom_map_cap, by_class_cap) = self.skill_index_capacities();
         let mut bytes = std::mem::size_of::<Self>()
             + 16
-            + hash_storage::<(u32, u32), Npc>(self.npcs.capacity())
+            + table_storage::<(u32, u32), Npc>(self.npcs.capacities())
             + hash_storage::<SkillKey, Skill>(self.skills.capacity())
             + atom_cap * std::mem::size_of::<String>()
             + atom_text
             + hash_storage::<String, u16>(atom_map_cap)
             + hash_storage::<(u16, u32), SkillKey>(by_class_cap)
-            + hash_storage::<u32, HotDot>(self.hotdots.entries.capacity());
+            + table_storage::<u32, HotDot>(self.hotdots.entries.capacities());
         let mut seen_shared: HashSet<usize> = HashSet::new();
         let mut count_shared = |value: &toolbox_meter::abnormality::SharedStr| -> usize {
             if value.is_empty() || !seen_shared.insert(value.ptr_id()) {

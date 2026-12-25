@@ -1057,17 +1057,22 @@ impl Party {
             },
         )?;
         let party = self.clone();
-        register(
-            runtime,
+        let version = if dispatch.major_patch_version >= 101 {
+            17
+        } else {
+            15
+        };
+        runtime.hook_parsed_readonly(
             owner,
             dispatch,
             "S_SPAWN_USER",
-            if dispatch.major_patch_version >= 101 {
-                17
-            } else {
-                15
-            },
-            move |dispatch, packet| {
+            version,
+            options(),
+            move |dispatch, packet, _, _| {
+                if !party.in_party() {
+                    return None;
+                }
+                let packet = fields(packet, &["serverId", "playerId", "gameId"]);
                 let fixed = {
                     let mut members = party.members.lock().unwrap();
                     let mut fixed = false;
@@ -1085,7 +1090,7 @@ impl Party {
                 if fixed {
                     party.emit_list(dispatch);
                 }
-                Ok(())
+                None
             },
         )?;
         Ok(())

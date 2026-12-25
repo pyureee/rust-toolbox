@@ -1,20 +1,23 @@
 //! Client-wide game-state data cache, populated through the real dcquery wire.
 pub use crate::compact_attributes::Attributes;
-use crate::compact_attributes::{ItemRows, Pool, RowData};
+use crate::compact_attributes::{Archive, ItemRows, Pool, RowData, BLOCK};
 use crate::{
     query::{Broker, Request, Ticket},
     runtime::{Owner, Runtime, Scope},
 };
 use anyhow::{Context, Result};
 use indexmap::IndexMap;
-use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
+use serde_json::{json, Map, Value};
+use std::sync::{Arc, Mutex, Weak};
 struct Cache {
     pool: Arc<Pool>,
     users: IndexMap<u64, RowData>,
     items: ItemRows,
     continents: IndexMap<u64, RowData>,
     abnormalities: IndexMap<u64, RowData>,
+    /// Where items and abnormalities go shortly after loading, except those someone asked for.
+    archived_items: Archive,
+    archived_abnormalities: Archive,
     stage: usize,
     ticket: Option<Ticket>,
     ready: bool,
@@ -27,11 +30,13 @@ pub struct ClientData {
     broker: Arc<Broker>,
     owner: Owner,
     cache: Mutex<Cache>,
+    this: Weak<Self>,
 }
 impl ClientData {
     pub fn start(client: u64, major: u32, broker: Arc<Broker>) -> Result<Arc<Self>> {
         let owner = Runtime::default().load("tera-game-state", Scope::Client(client))?;
-        let data = Arc::new(Self {
+        let data = Arc::new_cyclic(|this| Self {
+            this: this.clone(),
             client,
             major,
             broker,
@@ -42,6 +47,8 @@ impl ClientData {
                 items: ItemRows::default(),
                 continents: IndexMap::new(),
                 abnormalities: IndexMap::new(),
+                archived_items: Archive::default(),
+                archived_abnormalities: Archive::default(),
                 stage: 0,
                 ticket: None,
                 ready: false,
@@ -219,6 +226,12 @@ impl ClientData {
                 cache.continents.shrink_to_fit();
                 cache.abnormalities.shrink_to_fit();
                 cache.ready = true;
+                if let Some(data) = self.this.upgrade() {
+                    // Without it everything just stays as it is.
+                    let _ = std::thread::Builder::new()
+                        .name("game-data".into())
+                        .spawn(move || data.archive());
+                }
             }
             Ok(())
         })();
@@ -226,6 +239,52 @@ impl ClientData {
             self.cache.lock().unwrap().error = Some(format!("{error:#}"));
         }
         result
+    }
+    /// Compresses the rows that nobody has asked for: a game needs a few hundred of 100,000.
+    /// The lock is only held for one block at a time, so that nobody waits for this.
+    fn archive(&self) -> Option<()> {
+        let mut deflate = Archive::deflate();
+        let (item_ids, mut abnormality_ids) = {
+            let cache = self.cache.lock().unwrap();
+            (cache.items.cold_ids(), cache.abnormalities.keys().copied().collect::<Vec<_>>())
+        };
+        abnormality_ids.sort_unstable();
+        let mut pack = |ids: &[u64], row: fn(&Cache, u64) -> Option<Map<String, Value>>| {
+            let mut archive = Archive::new(ids)?;
+            for ids in ids.chunks(BLOCK) {
+                let rows: Vec<_> = {
+                    let cache = self.cache.lock().unwrap();
+                    if cache.closed {
+                        return None;
+                    }
+                    ids.iter().map(|&id| row(&cache, id)).collect()
+                };
+                archive.push(&rows, &mut deflate).ok()?;
+            }
+            archive.finish();
+            Some(archive)
+        };
+        let items = pack(&item_ids, |cache, id| cache.items.unopened(id, &cache.pool))?;
+        let abnormalities = pack(&abnormality_ids, |cache, id| {
+            cache.abnormalities.get(&id)?.unopened(&cache.pool)
+        })?;
+        let mut cache = self.cache.lock().unwrap();
+        cache.items.drop_cold();
+        cache.archived_items = items;
+        cache.abnormalities.retain(|_, row| matches!(row, RowData::Shared(_)));
+        cache.abnormalities.shrink_to_fit();
+        cache.archived_abnormalities = abnormalities;
+        // The few rows that stay get a pool without all the texts of the others.
+        let pool = Pool::new();
+        let Cache { users, continents, pool: old, .. } = &mut *cache;
+        for row in users.values_mut().chain(continents.values_mut()) {
+            if let Some(values) = row.unopened(old) {
+                *row = RowData::new(values, &pool);
+            }
+        }
+        pool.finish_loading();
+        cache.pool = pool;
+        Some(())
     }
     fn apply(&self, cache: &mut Cache, data: Value) -> Result<()> {
         let Value::Array(nodes) = data else {
@@ -293,10 +352,16 @@ impl ClientData {
     pub fn get(&self, table: &str, id: u64) -> Option<Attributes> {
         let mut cache = self.cache.lock().unwrap();
         if table == "items" {
-            let Cache { items, pool, .. } = &mut *cache;
-            return items.get(id, pool);
+            let Cache { items, pool, archived_items, .. } = &mut *cache;
+            return items
+                .get(id, pool)
+                .or_else(|| Some(items.open(id, archived_items.get(id)?)));
         }
-        let Cache {users,continents,abnormalities,pool,..} = &mut *cache;
+        let Cache {users,continents,abnormalities,archived_abnormalities,pool,..} = &mut *cache;
+        if table == "abnormalities" && !abnormalities.contains_key(&id) {
+            let values = archived_abnormalities.get(id)?;
+            abnormalities.insert(id, RowData::Shared(Arc::new(Mutex::new(values))));
+        }
         match table {
             "users" => users.get_mut(&id),
             "continents" => continents.get_mut(&id),
@@ -309,7 +374,8 @@ impl ClientData {
         self.cache.lock().unwrap().ready
     }
     pub fn has_abnormalities(&self) -> bool {
-        !self.cache.lock().unwrap().abnormalities.is_empty()
+        let cache = self.cache.lock().unwrap();
+        !cache.abnormalities.is_empty() || !cache.archived_abnormalities.is_empty()
     }
     pub fn error(&self) -> Option<String> {
         self.cache.lock().unwrap().error.clone()
@@ -326,7 +392,11 @@ impl crate::memory_profile::Source for ClientData {
     fn numeric_keys(&self, table: &str) -> Option<Vec<u64>> {
         let cache = self.cache.lock().unwrap();
         match table {
-            "abnormalities" => Some(cache.abnormalities.keys().copied().collect()),
+            "abnormalities" => Some(
+                cache.abnormalities.keys().copied()
+                    .chain(cache.archived_abnormalities.ids().filter(|id| !cache.abnormalities.contains_key(id)))
+                    .collect(),
+            ),
             "users" => Some(cache.users.keys().copied().collect()),
             _ => None,
         }
@@ -335,7 +405,8 @@ impl crate::memory_profile::Source for ClientData {
         let cache = self.cache.lock().unwrap();
         let mut all = crate::memory_profile::JsonStats::default();
         let mut seen=std::collections::HashSet::new();
-        let mut bytes=crate::memory_profile::ByteEstimate::exact(16+std::mem::size_of::<Self>()+cache.pool.memory_heap(&mut seen));
+        let mut bytes=crate::memory_profile::ByteEstimate::exact(16+std::mem::size_of::<Self>()+cache.pool.memory_heap(&mut seen)
+            +cache.archived_items.heap()+cache.archived_abnormalities.heap());
         let mut tables = serde_json::Map::new();
         for (name, rows) in [
             ("users", &cache.users),
@@ -423,5 +494,72 @@ mod tests {
             json!(["id", "class", "race", "gender"])
         );
         assert_eq!(broker.pending(), 0);
+    }
+    #[test]
+    fn archived_rows_read_like_packed_ones_and_keep_shared_edits() {
+        let broker = Broker::new(Arc::new(|_, _, _| Ok(())), Arc::new(|| 0));
+        let data = ClientData::start(1, 100, broker).unwrap();
+        let row = |id: u64| {
+            let Value::Object(row) = json!({
+                "rareGrade": id % 6, "id": id, "value": id as f64 / 7., "zero": -0.0, "whole": 3.0, "big": u64::MAX - id,
+                "small": i64::MIN + id as i64, "tiny": 1e-300, "text": format!("Größe\n\u{0}\"\\ 雪 {id}"), "none": null, "": "",
+                "effects": [{"type": id, "value": 0.1}, null, [], {}, [true, "x"]],
+            }) else {
+                unreachable!()
+            };
+            row
+        };
+        // Neither sorted nor a multiple of the block size.
+        let ids: Vec<u64> = (0..1003).map(|n| (n * 7919) % 100_003 + 5).collect();
+        {
+            let mut cache = data.cache.lock().unwrap();
+            let Cache { items, abnormalities, users, continents, pool, .. } = &mut *cache;
+            for &id in &ids {
+                items.insert_node(json!({"attributes": row(id)}), pool).unwrap();
+                items.localize(id, json!({"string": format!("Item {id}"), "toolTip": "Tip"}).as_object().unwrap().clone(), pool);
+                let mut effect = RowData::new(row(id), pool);
+                effect.insert("name", json!(format!("Effect {id}")), pool);
+                abnormalities.insert(id, effect);
+            }
+            for rows in [users, continents] {
+                rows.insert(1, RowData::new(row(1), pool));
+                rows.insert(2, RowData::new(row(2), pool));
+            }
+            items.finish_loading();
+            pool.finish_loading();
+        }
+        let open = [("items", ids[3]), ("abnormalities", ids[4]), ("users", 2)].map(|(table, id)| {
+            let row = data.get(table, id).unwrap();
+            row.lock().unwrap().insert("edit".into(), json!(table));
+            (table, id, row)
+        });
+        data.archive().unwrap();
+        for (table, id, row) in &open {
+            assert!(Arc::ptr_eq(row, &data.get(table, *id).unwrap()));
+        }
+        assert!(data.has_abnormalities());
+        for &id in &ids {
+            for (table, extra) in [
+                ("items", vec![("name", format!("Item {id}")), ("tooltip", "Tip".into())]),
+                ("abnormalities", vec![("name", format!("Effect {id}"))]),
+            ] {
+                let mut expected = row(id);
+                expected.extend(extra.into_iter().map(|(key, value)| (key.to_owned(), json!(value))));
+                if open.iter().any(|(edited, edited_id, _)| *edited == table && *edited_id == id) {
+                    expected.insert("edit".into(), json!(table));
+                }
+                let first = data.get(table, id).unwrap();
+                assert_eq!(serde_json::to_string(&*first.lock().unwrap()).unwrap(), serde_json::to_string(&expected).unwrap());
+                assert_eq!(*first.lock().unwrap(), expected);
+                assert!(Arc::ptr_eq(&first, &data.get(table, id).unwrap()));
+            }
+        }
+        for table in ["users", "continents"] {
+            assert_eq!(*data.get(table, 1).unwrap().lock().unwrap(), row(1));
+        }
+        for id in [0, 4, 100_020, u64::MAX, u64::from(u32::MAX) + 1 + ids[0]] {
+            assert!(data.get("items", id).is_none() && data.get("abnormalities", id).is_none());
+        }
+        assert!(data.get("other", ids[0]).is_none());
     }
 }

@@ -256,14 +256,12 @@ pub fn snapshot(
         }
     }
     let mut mobs = Vec::new();
+    let involved: std::collections::HashSet<_> = hits.iter().flat_map(|hit| [hit.source, hit.target]).collect();
     for actor in meter.entities.all() {
         let Kind::Npc { zone, template, .. } = actor.kind else {
             continue;
         };
-        if !hits
-            .iter()
-            .any(|hit| hit.source == actor.id || hit.target == actor.id)
-        {
+        if !involved.contains(&actor.id) {
             continue;
         }
         let abnormal: Vec<_> = meter

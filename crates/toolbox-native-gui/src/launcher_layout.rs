@@ -876,10 +876,7 @@ impl Launcher {
         .h(px(34.))
         .px(px(13.))
         .text_size(px(13.));
-        #[cfg(feature = "memory-profile")]
-        let memory_label = crate::memory_profile::label(self.memory_mib);
-        #[cfg(not(feature = "memory-profile"))]
-        let memory_label = format!("{:.1} MiB", self.memory_mib);
+        let memory_label = memory_label(self.memory_mib);
         let memory = div()
             .id("launcher-memory")
             .h(px(34.))

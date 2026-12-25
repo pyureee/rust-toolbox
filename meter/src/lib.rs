@@ -25,6 +25,7 @@ pub mod replay;
 pub mod report;
 mod same_buff;
 pub mod settings;
+pub mod table;
 
 pub const TICKS_PER_SECOND: i64 = 10_000_000;
 pub const TICKS_PER_MILLISECOND: i64 = 10_000;

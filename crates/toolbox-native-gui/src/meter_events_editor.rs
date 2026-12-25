@@ -1605,7 +1605,7 @@ impl Render for Editor {
             editor = editor.child(hint("Pick an alert on the left, or make a new one."));
         }
         let on = self.rules.rules.iter().filter(|rule| rule.active).count();
-        div()
+        let window = div()
             .size_full()
             .flex()
             .flex_col()
@@ -1672,7 +1672,9 @@ impl Render for Editor {
                             .child(editor)
                             .child(self.bottom_bar(cx)),
                     ),
-            )
+            );
+        // Every search shows other icons. They go with the window.
+        gpui::image_cache(gpui::retain_all("pictures")).size_full().child(window)
     }
 }
 #[cfg(all(test, feature = "ui-verify"))]
@@ -1787,6 +1789,20 @@ mod tests {
         page.view.run_until_parked();
         assert_eq!(page.state(|view| view.status.clone()), None);
         assert!(before == read());
+    }
+    #[test]
+    fn the_icons_do_not_outlive_the_window() {
+        let mut page = Page::open("icons");
+        page.has("active");
+        let icons = page.state(|view| {
+            let rules = view.rules.rules.iter();
+            rules.map(|rule| names::summary(rule, &view.names, view.class_name()).icon).filter(|icon| !icon.is_empty()).collect::<BTreeSet<_>>()
+        });
+        assert!(!icons.is_empty());
+        for icon in icons {
+            let icon = gpui::Resource::Embedded(format!("shinra/icons/{icon}.png").into());
+            assert!(!page.app.update(|cx| cx.has_asset::<gpui::ImgResourceLoader>(&icon)), "Kept by the app");
+        }
     }
     #[test]
     fn every_control_in_the_alerts_window_does_its_job() {

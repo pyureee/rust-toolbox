@@ -3,11 +3,30 @@ use anyhow::{Context, Result};
 use flate2::read::DeflateDecoder;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
-use serde_json::{value::RawValue, Value};
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 
 const ASSET_LIMIT: u64 = 16 * 1024 * 1024;
+/// The skills of every template, each packed on its own, as only one character's are needed at a time.
+/// First how many there are, then the template and the packed size of each (all u32, little endian),
+/// then the packed ones in that order.
+const SKILLS: &[u8] = include_bytes!("../../assets/skills.res");
+
+fn number(bytes: &[u8], at: usize) -> Option<usize> {
+    Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as usize)
+}
+/// Where each template is in `SKILLS`.
+fn templates() -> Option<HashMap<u32, &'static [u8]>> {
+    let count = number(SKILLS, 0)?;
+    let mut from = 4 + count * 8;
+    (0..count).map(|index| {
+        let (template, size) = (number(SKILLS, 4 + index * 8)?, number(SKILLS, 8 + index * 8)?);
+        let packed = SKILLS.get(from..from + size)?;
+        from += size;
+        Some((template as u32, packed))
+    }).collect()
+}
 
 fn unpack<T: DeserializeOwned>(bytes: &[u8], name: &str) -> Result<T> {
     let mut json = Vec::new();
@@ -51,8 +70,8 @@ struct BaseData {
 }
 
 pub(super) struct Rules {
-    // Decode just the active character's template into skill records at login.
-    templates: HashMap<u32, Box<RawValue>>,
+    // Only the active character's template is unpacked, at login.
+    templates: HashMap<u32, &'static [u8]>,
     overrides: Value,
     preset: Value,
     denylist: Denylist,
@@ -82,7 +101,7 @@ impl Rules {
         let mut effects = resource!("effects.res");
         merge_effects(&mut effects, resource!("effects-override.res"));
         Ok(Self {
-            templates: resource!("skills.res"),
+            templates: templates().context("Reading NGSP skills.res")?,
             overrides: resource!("skills-override.res"),
             preset,
             denylist: resource!("denylistData.res"),
@@ -114,7 +133,7 @@ impl Rules {
             template,
             job,
             race: (offset / 100).to_string(),
-            skills: serde_json::from_str(data.get())
+            skills: unpack(data, "skills.res")
                 .with_context(|| format!("Reading NGSP skill template {template}"))?,
         }))
     }
@@ -188,5 +207,18 @@ mod tests {
         assert!(rules.skill(&human_warrior, 190039).is_none());
         assert!(rules.skill(&human_warrior, u32::MAX).is_none());
         assert!(rules.for_template(42).unwrap().is_none());
+    }
+
+    /// The same 99 templates and as many bytes as when they were packed all together.
+    #[test]
+    fn every_template_unpacks() {
+        let templates = templates().unwrap();
+        let sizes = templates.values().map(|packed| {
+            let mut text = String::new();
+            DeflateDecoder::new(*packed).read_to_string(&mut text).unwrap()
+        });
+        assert_eq!((templates.len(), sizes.sum::<usize>()), (99, 6_911_435));
+        let rules = Rules::load().unwrap();
+        for template in templates.keys() { rules.for_template(*template).unwrap(); }
     }
 }

@@ -375,3 +375,38 @@ fn reconnect_selects_a_live_session_and_pending_mutations_wake_the_actor() {
     drop(session2);
     hub.stop();
 }
+#[test]
+fn a_connected_program_gets_every_chosen_packet_unchanged_and_in_order() {
+    let hub = Hub::bind(
+        "127.0.0.1:0".parse().unwrap(),
+        "127.0.0.1:0".parse().unwrap(),
+    )
+    .unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let Some(mut session) = session(temp.path(), hub.clone(), json!({"id":1})) else {
+        hub.stop();
+        return;
+    };
+    let mut code = |name| session.connection().dispatch.opcode_for_name(name).unwrap().to_le_bytes();
+    let (select, pong) = (code("C_SELECT_USER"), code("S_RESPONSE_GAMESTAT_PONG"));
+    dispatch(&mut session, vec![6, 0, select[0], select[1], 3, 0], false);
+    let mut program = TcpStream::connect(hub.data_address().unwrap()).unwrap();
+    program.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+    wait_peers(&hub, 1);
+    session.execute("ext add S_RESPONSE_GAMESTAT_PONG").unwrap();
+    // Longer than the connection waits for data at a time.
+    thread::sleep(Duration::from_millis(250));
+    let mut sent = vec![];
+    for number in 0..50u8 {
+        let raw = vec![6, 0, pong[0], pong[1], number, 0];
+        sent.extend_from_slice(&raw);
+        dispatch(&mut session, raw, true);
+    }
+    let mut received = vec![0; sent.len()];
+    program.read_exact(&mut received).unwrap();
+    assert_eq!(received, sent);
+    drop(program);
+    wait_peers(&hub, 0);
+    drop(session);
+    hub.stop();
+}

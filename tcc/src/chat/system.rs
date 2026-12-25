@@ -2,12 +2,14 @@
 use super::{add_message, channel_from, create_system, markup, pieces, ChatMessage};
 use crate::{db::{self, SystemMessageData}, enums::*, game::{daily, GuardianInfo}, interop::discord, notifications, text::font, Tcc, WindowId};
 
+/// The number a system message starts with, if it does not say its name itself.
+pub fn number(raw: &str) -> Option<u16> { raw.split('\u{b}').next()?.strip_prefix('@')?.trim().parse().ok() }
 /// Handle a system message as it comes from the game: `"@123\vName\vValue"` or `"@123?SMT_NAME\v.."`.
 pub fn analyze_raw(t: &mut Tcc, raw: &str) {
     let Some(head) = raw.split('\u{b}').next().and_then(|head| head.strip_prefix('@')) else { return };
     let name = match head.split_once('?') {
         Some((_, name)) => name.to_owned(),
-        None => match head.trim().parse().ok().and_then(|number: u16| t.game.message_names.get(&number)) { Some(name) => name.clone(), None => return },
+        None => match number(raw).and_then(|number| t.game.message_names.get(&number)) { Some(name) => name.clone(), None => return },
     };
     if !db::handled_internally(&name) { analyze(t, raw, &name); }
 }
