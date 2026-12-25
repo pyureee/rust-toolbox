@@ -267,6 +267,12 @@ impl Manager {
         })();
         stack.pop();
         dependencies?;
+        // Turning one emulator on turns the other one off.
+        let other = crate::plugins::emulators::other(&id);
+        let swapped = match other {
+            Some(other) => self.unload(other, dispatch)?,
+            None => false,
+        };
         let mut runtime = self.runtime.clone();
         let owner = runtime.load(&id, Scope::Network(1))?;
         match install(
@@ -286,6 +292,10 @@ impl Manager {
             }
             Err(error) => {
                 runtime.unload(&owner, dispatch);
+                if let Some(other) = other.filter(|_| swapped) {
+                    // Rather the wrong emulator than none.
+                    self.load(other, dispatch)?;
+                }
                 Err(error)
             }
         }

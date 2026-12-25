@@ -206,11 +206,26 @@ pub(crate) fn install(
     let offered = host::services(id, services);
     let swaps = id == crate::emulator_swapper::ID;
     let chat: Arc<toolbox_plugin::chat::Chat> = if swaps { Arc::new(emulators::Swapper::new(root, chat, services)) } else { chat };
+    // NGSP times skills by the ping. This is its own, measured only while NGSP is on.
+    let ping = (id == crate::emulator_swapper::NGSP)
+        .then(|| crate::ping::start(runtime, owner, dispatch, clock.clone(), services, Default::default()))
+        .transpose()?;
     let port = (plugin.install)(root, &mut host::runtime(runtime), owner, dispatch, chat, clock, &offered)?;
     if swaps {
         emulators::show_logins(runtime, owner, dispatch)?;
     }
-    host::port(id, port, services)
+    let mut port = host::port(id, port, services)?;
+    if let Some(ping) = ping {
+        let cleanup = port.cleanup.take();
+        port.cleanup = Some(Arc::new(move || {
+            // Dropped with this port, which ends the measuring.
+            let _ = &ping;
+            if let Some(cleanup) = &cleanup {
+                cleanup();
+            }
+        }));
+    }
+    Ok(port)
 }
 /// Whether a downloaded mod is linked into this process (tests only).
 pub(crate) fn is_built_in(id: &str) -> bool {

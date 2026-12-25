@@ -1005,20 +1005,6 @@ fn reload_and_unload_load_while_logged_in_hydrates_tables_and_preserves_state() 
         serde_json::to_vec_pretty(&table_json).unwrap(),
     )
     .unwrap();
-    let ping_dir = root.join("modules/ping");
-    std::fs::create_dir_all(&ping_dir).unwrap();
-    std::fs::write(
-        ping_dir.join("config.json"),
-        serde_json::to_vec_pretty(&json!({
-            "maxPingCacheSize": 10,
-            "maxAcceptedJitter": 350,
-            "fakePing": false,
-            "usingVPN": false, // Legacy opt-out must no longer select the TCP sampler.
-            "pingRenewTimer": 100
-        }))
-        .unwrap(),
-    )
-    .unwrap();
     std::fs::write(
         pr_dir.join("config.json"),
         serde_json::to_vec_pretty(&json!({
@@ -1027,7 +1013,12 @@ fn reload_and_unload_load_while_logged_in_hydrates_tables_and_preserves_state() 
             "jaunt": true,
             "debug": false,
             "dash": 25,
-            "delay": 0
+            "delay": 0,
+            "maxPingCacheSize": 10,
+            "maxAcceptedJitter": 350,
+            "fakePing": false,
+            "usingVPN": false, // Legacy opt-out must no longer select the TCP sampler.
+            "pingRenewTimer": 100
         }))
         .unwrap(),
     )
@@ -1158,27 +1149,24 @@ fn reload_and_unload_load_while_logged_in_hydrates_tables_and_preserves_state() 
         labels: HashMap::new(),
         reloadable: HashSet::from([
             "library".into(),
-            "ping".into(),
             "ping-remover-legacy".into(),
         ]),
         lancer_blocks_predicted: Default::default(),
         pr_cache: pr_cache.clone(),
     };
     let deps: HashMap<String, Vec<String>> = [
-        ("ping", vec!["library"]),
-        ("ping-remover-legacy", vec!["library", "ping", "tera-game-state"]),
+        ("ping-remover-legacy", vec!["library", "tera-game-state"]),
     ]
     .into_iter()
     .map(|(k, v)| (k.into(), v.into_iter().map(str::to_owned).collect()))
     .collect();
-    let available: HashSet<String> = ["library", "ping", "ping-remover-legacy"]
+    let available: HashSet<String> = ["library", "ping-remover-legacy"]
         .into_iter()
         .map(str::to_owned)
         .collect();
     let ping_service = services.ping.clone();
     let manager = Manager::new(root, available, deps, runtime.clone(), chat, wall, services);
     manager.load("library", &mut dispatch).unwrap();
-    manager.load("ping", &mut dispatch).unwrap();
     manager.load("ping-remover-legacy", &mut dispatch).unwrap();
 
     let send_pkt = |dispatch: &mut Dispatch, name: &str, data: Value| -> Option<Vec<u8>> {
@@ -1282,7 +1270,7 @@ fn reload_and_unload_load_while_logged_in_hydrates_tables_and_preserves_state() 
     assert!(manager.load("ping-remover-legacy", &mut dispatch).unwrap());
     assert_predicts(&runtime, &mut dispatch, &time, 650, "after unload+load");
 
-    // 4. Transitive reload of library -> ping -> ping-remover-legacy while logged in.
+    // 4. Transitive reload of library -> ping-remover-legacy while logged in.
     assert!(manager.control("reload", "library", &mut dispatch).unwrap());
     assert_predicts(&runtime, &mut dispatch, &time, 675, "after transitive library reload");
 
@@ -1309,7 +1297,10 @@ fn reload_and_unload_load_while_logged_in_hydrates_tables_and_preserves_state() 
     assert!(effects_alt["skillPolishing"].get("4001").is_none());
     assert!(effects_alt["abnormality"].get("100201").is_none());
 
-    // With no Pinger module, a lost first probe must not stop sampling.
+    // Without Ping Remover nothing measures. With no Pinger module, a lost first probe must
+    // not stop sampling.
+    assert!(ping_service.lock().unwrap().is_none());
+    assert!(manager.load("ping-remover-legacy", &mut dispatch).unwrap());
     send_pkt(&mut dispatch, "S_SPAWN_ME", json!({"gameId":222}));
     dispatch.emitted_packets.clear();
     for ms in [1200, 7200] {

@@ -15,6 +15,7 @@ Use these commands in game. `<ms>` and `<value>` are required inputs; `[name]` i
 | `pr debug` | Toggle debug output. |
 | `pr save [name]` | Save the recent log, optionally using the given name. |
 | `pr tracker` | Show average jitter, delay, and chain delay. |
+| `ping` | Show your ping and jitter. |
 | `pr dc` | Toggle Priest Divine Charge emulation. |
 | `pr priest entry` | Toggle Priest skill re-entry. |
 

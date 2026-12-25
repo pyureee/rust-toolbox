@@ -3,11 +3,13 @@
 //! ([`plugins`]) and its big files ([`packs`]) come from GitHub.
 use crate::{
     desktop::{removals, write_bytes, write_json, ModDetails},
+    emulator_swapper::PING_REMOVER,
     profile::{is_core, Module, Profile},
     updates::{packs::{self, Pack}, plugins},
 };
 use anyhow::{Context, Result};
 use serde::Serialize;
+use serde_json::json;
 use std::{
     collections::{BTreeMap, HashMap},
     fs,
@@ -19,10 +21,11 @@ mod files {
     include!(concat!(env!("OUT_DIR"), "/mod_files.rs"));
 }
 /// Mods that were only there for another one and are part of it now, and what they needed.
-const MERGED: [(&str, &str); 1] = [("tera-guide-core", "library")];
+const MERGED: [(&str, &str); 2] = [("tera-guide-core", "library"), (PING, "library")];
+const PING: &str = "ping";
 /// Mods a new install comes with, switched on, next to the core ones. People can turn them
 /// off or remove them, and get them back in Get Mods.
-const STARTERS: [&str; 2] = ["ping", "ping-remover-legacy"];
+const STARTERS: [&str; 1] = [PING_REMOVER];
 /// (mod, whose files it uses, whether it works without them)
 const USES: [(&str, &str, bool); 6] = [
     ("shinra-meter-asura", "shinra-meter-asura", false),
@@ -366,6 +369,9 @@ pub(crate) fn keep_core(root: &Path, profile: &mut Profile) -> Result<bool> {
     if !has(profile, "command") {
         return Ok(false);
     }
+    if has(profile, PING) && has(profile, PING_REMOVER) {
+        take_ping_settings(root)?;
+    }
     let mut next = profile.clone();
     for (old, need) in MERGED {
         next.modules.retain(|module| module.id != old);
@@ -394,6 +400,25 @@ pub(crate) fn keep_core(root: &Path, profile: &mut Profile) -> Result<bool> {
     write_json(&root.join("profile.json"), &next)?;
     *profile = next;
     Ok(true)
+}
+/// Ping Remover had its own copy of these settings, but only those of the Ping mod counted.
+/// From now on its own do, so they get the values that were in use.
+fn take_ping_settings(root: &Path) -> Result<()> {
+    let read = |id: &str| {
+        let path = crate::desktop::settings_path(root, id).ok()?;
+        crate::frontend::Controller::read_separate_mod_config(&path).ok().map(|settings| (path, settings))
+    };
+    // Damaged settings stay as they are, to be repaired by hand.
+    let Some((path, mut settings)) = read(PING_REMOVER) else { return Ok(()) };
+    let used = read(PING).map(|(_, settings)| settings).unwrap_or_default();
+    let before = settings.clone();
+    for (key, usual) in [("maxPingCacheSize", json!(25)), ("maxAcceptedJitter", json!(300)), ("fakePing", json!(false))] {
+        settings[key] = used.get(key).filter(|value| !value.is_null()).cloned().unwrap_or(usual);
+    }
+    if settings != before {
+        write_json(&path, &settings)?;
+    }
+    Ok(())
 }
 /// Puts a mod in the list, switched on, in the same place as in the release: mods that handle
 /// the same thing run in this order.
@@ -435,7 +460,7 @@ pub(crate) fn add(root: &Path, profile: &mut Profile, id: &str) -> Result<Option
     });
     let mut why = clash.map(|other| {
         let name = DETAILS.get(&other.id).map_or(&other.id, |details| &details.name);
-        format!("it can't be on together with {name}. Turn that one off first.")
+        format!("it can't be on together with {name}. Turn it on in My Mods to use it instead.")
     });
     let mut off = next.clone();
     off.modules.iter_mut().filter(|module| module.id == own.id).for_each(|module| module.enabled = false);
@@ -525,6 +550,7 @@ fn delete_packs(root: &Path, profile: &Profile) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::emulator_swapper::NGSP;
     use crate::frontend::Controller;
     const METER: &str = "shinra-meter-asura";
     const RELEASE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../release");
@@ -614,7 +640,7 @@ mod tests {
         for id in crate::profile::CORE {
             assert!(ui.remove_module(id).is_err() && ui.set_module_enabled(id, false).is_err(), "{id} stays");
         }
-        for id in ["ping-remover-legacy", "ping"] {
+        for id in STARTERS {
             ui.set_module_enabled(id, false).unwrap();
             ui.remove_module(id).unwrap_or_else(|error| panic!("{id}: {error:#}"));
             assert!(to_install(&ui).iter().any(|offer| offer == id), "{id}");
@@ -622,9 +648,8 @@ mod tests {
         assert_eq!(ids(root), core());
         assert_eq!(ui.mod_downloads("ping-remover-legacy"), ["ping-remover-legacy"]);
         fake_files(root, "ping-remover-legacy");
+        // On again, although it was off when it was removed.
         ui.add_mod("ping-remover-legacy").unwrap();
-        // On again, with the mods it needs, although it was off when it was removed.
-        ui.add_mod("ping").unwrap();
         assert_eq!(Profile::load(root).unwrap(), profile);
     }
 
@@ -776,6 +801,115 @@ mod tests {
         }
     }
 
+    /// The mods of a version in which Ping was its own mod, which these three needed.
+    fn with_ping(on: &[&str]) -> Profile {
+        let mut old = SHIPPED.clone();
+        let at = old.modules.iter().position(|module| module.id == PING_REMOVER).unwrap();
+        let ping = Module { id: PING.into(), dependencies: vec!["library".into()], conflicts: vec![], ..old.modules[at].clone() };
+        old.modules.insert(at, ping);
+        for module in &mut old.modules {
+            if [PING_REMOVER, NGSP, crate::emulator_swapper::ID].contains(&module.id.as_str()) {
+                module.dependencies = ["library", PING, "tera-game-state"].map(str::to_owned).into();
+            }
+            module.enabled = is_core(&module.id) || on.contains(&module.id.as_str());
+        }
+        old
+    }
+    fn is_on(root: &Path) -> Vec<String> {
+        let modules = Profile::load(root).unwrap().modules;
+        modules.into_iter().filter(|module| module.enabled && !is_core(&module.id)).map(|module| module.id).collect()
+    }
+
+    #[test]
+    fn ping_becomes_part_of_ping_remover() {
+        for on in [&[PING, PING_REMOVER][..], &[PING, NGSP], &[PING, NGSP, crate::emulator_swapper::ID], &[PING], &[]] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            new_install(root);
+            let file = |id: &str| root.join("modules").join(id).join("config.json");
+            write_json(&root.join("profile.json"), &with_ping(on)).unwrap();
+            // Only the settings of Ping counted, so they are what stays.
+            write_json(&file(PING), &json!({"maxPingCacheSize":40,"maxAcceptedJitter":120,"fakePing":true,"usingVPN":true})).unwrap();
+            let mine = json!({"enabled":false,"dash":31,"maxPingCacheSize":10,"maxAcceptedJitter":350,"fakePing":false});
+            write_json(&file(PING_REMOVER), &mine).unwrap();
+            drop(Controller::open(root).unwrap());
+            let kept: Vec<_> = on.iter().filter(|id| **id != PING).copied().collect();
+            assert_eq!(is_on(root), kept, "Everything else stays as it was");
+            let now = Profile::load(root).unwrap();
+            now.ensure_startable().unwrap();
+            assert!(!has(&now, PING) && now.modules.iter().all(|module| !module.dependencies.iter().any(|need| need == PING)));
+            assert_eq!(ids(root), SHIPPED.modules.iter().map(|module| module.id.clone()).collect::<Vec<_>>());
+            let saved = || Controller::read_separate_mod_config(&file(PING_REMOVER)).unwrap();
+            let wanted = json!({"enabled":false,"dash":31,"maxPingCacheSize":40,"maxAcceptedJitter":120,"fakePing":true});
+            assert_eq!(saved(), wanted);
+            // It happens once: what someone picks later stays.
+            let later = json!({"enabled":true,"maxPingCacheSize":7});
+            write_json(&file(PING_REMOVER), &later).unwrap();
+            drop(Controller::open(root).unwrap());
+            assert_eq!(saved(), later);
+        }
+    }
+
+    #[test]
+    fn damaged_or_missing_ping_settings_do_not_stop_an_update() {
+        // (Ping's file, Ping Remover's file, what Ping Remover has afterwards)
+        let usual = r#"{"maxPingCacheSize":25,"maxAcceptedJitter":300,"fakePing":false}"#;
+        for (ping, own, expected) in [
+            (None, Some(r#"{"maxPingCacheSize":10,"maxAcceptedJitter":350}"#), Some(usual)),
+            (Some("damaged"), Some("{}"), Some(usual)),
+            (Some(r#"{"maxPingCacheSize":null}"#), Some("{}"), Some(usual)),
+            (Some(usual), Some("damaged"), Some("damaged")),
+            (Some(usual), None, None),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            new_install(root);
+            write_json(&root.join("profile.json"), &with_ping(&[PING, PING_REMOVER])).unwrap();
+            let file = |id: &str| root.join("modules").join(id).join("config.json");
+            for (id, text) in [(PING, ping), (PING_REMOVER, own)] {
+                if let Some(text) = text {
+                    write_bytes(&file(id), text.as_bytes()).unwrap();
+                }
+            }
+            drop(Controller::open(root).unwrap());
+            assert!(!ids(root).contains(&PING.to_owned()));
+            let now = fs::read_to_string(file(PING_REMOVER)).ok();
+            let parse = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap_or_else(|_| json!(text));
+            assert_eq!(now.as_deref().map(parse), expected.map(parse));
+        }
+    }
+
+    #[test]
+    fn ping_remover_and_ngsp_switch_each_other_off_and_nothing_else() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        new_install(root);
+        for id in [PING_REMOVER, NGSP] {
+            write_built_in(root, id).unwrap();
+        }
+        let mut old = SHIPPED.clone();
+        old.modules.iter_mut().for_each(|module| {
+            module.enabled = is_core(&module.id) || [PING_REMOVER, "auto-loot", "pinger.js"].contains(&module.id.as_str());
+        });
+        write_json(&root.join("profile.json"), &old).unwrap();
+        let mut ui = Controller::open(root).unwrap();
+        let mut others = is_on(root);
+        others.retain(|id| id != PING_REMOVER);
+        for (id, other) in [(NGSP, "Ping-Remover (patch 100)"), (PING_REMOVER, "NGSP (patch 100)"), (NGSP, "Ping-Remover (patch 100)")] {
+            ui.set_module_enabled(id, true).unwrap();
+            let on = is_on(root);
+            let emulators: Vec<_> = on.iter().filter(|id| [PING_REMOVER, NGSP].contains(&id.as_str())).collect();
+            assert_eq!(emulators, [id]);
+            assert_eq!(on.len(), others.len() + 1);
+            assert!(others.iter().all(|other| on.contains(other)));
+            assert!(ui.snapshot().logs.iter().any(|log| log.message.contains(&format!("Turned off {other}: it can't be on together with"))));
+        }
+        // Off is only off.
+        ui.set_module_enabled(NGSP, false).unwrap();
+        assert_eq!(is_on(root), others);
+        assert!(ui.set_module_enabled("command", false).is_err());
+    }
+
     #[test]
     fn someone_who_updates_keeps_every_mod_setting_and_file() {
         let tmp = tempfile::tempdir().unwrap();
@@ -788,7 +922,7 @@ mod tests {
         packs::all().iter().for_each(|pack| fake_files(root, &pack.id));
         let mut profile = SHIPPED.clone();
         for module in &mut profile.modules {
-            module.enabled = is_core(&module.id) || ["ping", "ping-remover-legacy", "auto-loot"].contains(&module.id.as_str());
+            module.enabled = is_core(&module.id) || ["ping-remover-legacy", "auto-loot"].contains(&module.id.as_str());
         }
         write_json(&root.join("profile.json"), &profile).unwrap();
         fs::write(root.join("modules/auto-loot/config.json"), "{\"mine\":1}").unwrap();

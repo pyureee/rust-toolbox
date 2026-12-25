@@ -1,7 +1,8 @@
-//! NGSP's patch-100 prediction for the local player's first animation stage.
+//! NGSP's patch-100 prediction for the local player's skills.
 mod data;
 mod log;
 mod npc;
+mod play;
 mod record;
 #[cfg(test)]
 mod tests;
@@ -15,7 +16,6 @@ use std::{
     path::Path,
     sync::{atomic::{AtomicU64, Ordering}, Arc, Mutex},
 };
-use timing::{matches_effect, Effects};
 use toolbox_plugin::{
     chat::Chat,
     game::{GameState, State as GameStateKind},
@@ -32,38 +32,6 @@ const STAGE: (&str, u32) = ("S_ACTION_STAGE", 9);
 const END: (&str, u32) = ("S_ACTION_END", 5);
 const FIRST_LOCAL_ID: u32 = 0x8000_0000;
 
-#[derive(Clone, Copy)]
-struct Visual {
-    id: u32,
-    game_id: u64,
-    template: u32,
-    skill: SkillId,
-    location: Vec3,
-    heading: f64,
-}
-
-impl Visual {
-    fn fields(self) -> Value {
-        json!({
-            "id": self.id, "gameId": self.game_id, "templateId": self.template,
-            "loc": self.location, "w": self.heading, "skill": self.skill.id
-        })
-    }
-
-    fn end(self, dispatch: &mut Dispatch, reason: i32) -> Result<()> {
-        let mut fields = self.fields();
-        fields["type"] = reason.into();
-        toolbox_plugin::packet::send(dispatch, END.0, END.1, fields)?;
-        Ok(())
-    }
-}
-
-struct Pending {
-    visual: Visual,
-    timer: u64,
-    stage: Value,
-}
-
 #[derive(Default)]
 struct Session {
     template: Option<u32>,
@@ -71,16 +39,14 @@ struct Session {
     passives: HashSet<u32>,
     disabled_categories: HashSet<u32>,
     polishing: HashSet<u32>,
+    polishing_levels: HashMap<u32, u32>,
     cooldowns: HashMap<u32, u64>,
     zone_ok: bool,
     zone: Option<u32>,
     notice_timers: Vec<u64>,
     npc: npc::Timings,
     next_id: u32,
-    server_action: Option<u32>,
-    pending: Option<Pending>,
-    // The authoritative action ID and the local animation ID, paired only after a stage match.
-    confirmed: Option<(u32, u32)>,
+    play: play::Play,
 }
 
 struct Ngsp {
@@ -136,59 +102,18 @@ fn options(order: f64, incoming: bool) -> HookOptions {
     }
 }
 
-fn vector_close(left: &Value, right: &Value) -> bool {
-    ["x", "y", "z"].into_iter().all(|axis| {
-        left[axis]
-            .as_f64()
-            .zip(right[axis].as_f64())
-            .is_some_and(|(a, b)| (a - b).abs() <= 0.01)
-    })
-}
-
-/// Whether the server's destination says that the player stays in place. For most skills it
-/// sends the player's own position, for some it sends zeros.
-fn stays_in_place(local: &Value, dest: &Value) -> bool {
-    vector_close(dest, &local["loc"]) || vector_close(dest, &json!({"x":0,"y":0,"z":0}))
-}
-
-fn equivalent_stage(local: &Value, packet: &Packet) -> bool {
-    let numeric_close = |key: &str, tolerance: f64| {
-        packet
-            .get(key)
-            .map(toolbox_plugin::game_model::value)
-            .and_then(|value| value.as_f64())
-            .zip(local[key].as_f64())
-            .is_some_and(|(server, predicted)| (server - predicted).abs() <= tolerance)
-    };
-    let vector = |key: &str| {
-        packet
-            .get(key)
-            .map(toolbox_plugin::game_model::value)
-            .is_some_and(|server| vector_close(&server, &local[key]))
-    };
-    numeric_close("speed", 0.01)
-        && numeric_close("projectileSpeed", 0.01)
-        && numeric_close("effectScale", 0.01)
-        && numeric_close("w", 0.0002)
-        && vector("loc")
-        && packet
-            .get("dest")
-            .map(toolbox_plugin::game_model::value)
-            .is_some_and(|dest| stays_in_place(local, &dest))
-        && packet.get("moving") == Some(&F::Bool(false))
-        && integer(packet, "target") == Some(0)
-        && packet
-            .get("animSeq")
-            .is_some_and(|seq| toolbox_plugin::game_model::value(seq) == local["animSeq"])
-}
-
 impl Ngsp {
     fn flag(&self, key: &str) -> bool {
         self.settings.data_shared()[key].as_bool().unwrap_or(true)
     }
 
     fn active(&self) -> bool {
-        if !self.flag("enabled") || !self.session.lock().unwrap().zone_ok {
+        let zone_ok = self.session.lock().unwrap().zone_ok;
+        self.active_in(zone_ok)
+    }
+
+    fn active_in(&self, zone_ok: bool) -> bool {
+        if !self.flag("enabled") || !zone_ok {
             return false;
         }
         let game = self.game.snapshot();
@@ -211,24 +136,30 @@ impl Ngsp {
             .unwrap_or(150)
             .clamp(50, 2000);
         let (_, jitter) = self.ping.values();
-        (base as f64 + 3.0 * self.latency() + 2.0 * jitter.max(0.0)).clamp(50.0, 2000.0) as u64
+        // The time in which the press is sent again counts too.
+        (base as f64 + 50.0 + self.latency() + 2.0 * self.slowest() + jitter.max(0.0)).clamp(50.0, 3000.0) as u64
     }
 
-    fn reset(&self, full: bool, zone_ok: bool) {
-        let mut session = self.session.lock().unwrap();
-        if let Some(pending) = session.pending.take() {
-            self.runtime.clone().cancel_timer(pending.timer);
-        }
-        if full {
-            for timer in session.notice_timers.drain(..) {
-                self.runtime.clone().cancel_timer(timer);
+    /// The ping of a slow answer: nine of ten are faster.
+    fn slowest(&self) -> f64 {
+        let mut samples = self.ping.samples();
+        samples.retain(|sample| sample.is_finite() && *sample > 0.0);
+        samples.sort_unstable_by(f64::total_cmp);
+        samples.get(samples.len() * 9 / 10).copied().unwrap_or_else(|| self.latency())
+    }
+
+    fn reset(self: &Arc<Self>, dispatch: &mut Dispatch, full: bool, zone_ok: bool) -> Result<()> {
+        self.show(dispatch, |session, out| {
+            self.stop(session, out, 37);
+            if full {
+                for timer in session.notice_timers.drain(..) {
+                    self.runtime.clone().cancel_timer(timer);
+                }
+                *session = Session::default();
             }
-            *session = Session::default();
-        }
-        session.server_action = None;
-        session.confirmed = None;
-        session.zone_ok = zone_ok;
-        session.npc.leave_zone();
+            session.zone_ok = zone_ok;
+            session.npc.leave_zone();
+        })
     }
 
     fn start_notices(self: &Arc<Self>, chat: &Arc<Chat>) -> Result<()> {
@@ -286,16 +217,6 @@ impl Ngsp {
         Ok(())
     }
 
-    fn clear_pending(&self, dispatch: &mut Dispatch, reason: i32) -> Result<()> {
-        let pending = self.session.lock().unwrap().pending.take();
-        if let Some(pending) = pending {
-            self.runtime.clone().cancel_timer(pending.timer);
-            self.note(|| format!("stopped skill:{}", pending.visual.skill.id));
-            pending.visual.end(dispatch, reason)?;
-        }
-        Ok(())
-    }
-
     fn npc_timing(&self, packet: &mut Packet, name: &str) -> P {
         if !skill(packet).is_some_and(|skill| skill.npc)
             || !self.active()
@@ -322,277 +243,6 @@ impl Ngsp {
             .stage(packet, now, average.map(|average| (min, average)))
     }
 
-    fn paired_stage(&self, dispatch: &mut Dispatch, packet: &mut Packet) -> Result<P> {
-        let Some(id) = integer(packet, "id").map(|id| id as u32) else {
-            return Ok(P::Pass);
-        };
-        let mut session = self.session.lock().unwrap();
-        session.server_action = Some(id);
-        if let Some((server_id, local_id)) = session.confirmed {
-            if id == server_id {
-                packet.insert("id".into(), F::UInt32(local_id));
-                return Ok(P::Modified);
-            }
-            session.confirmed = None;
-        }
-        let Some(pending) = session.pending.take() else {
-            return Ok(P::Pass);
-        };
-        self.runtime.clone().cancel_timer(pending.timer);
-        if integer(packet, "stage") == Some(0)
-            && skill(packet) == Some(pending.visual.skill)
-            && integer(packet, "templateId") == Some(u64::from(pending.visual.template))
-            && equivalent_stage(&pending.stage, packet)
-        {
-            session.confirmed = Some((id, pending.visual.id));
-            self.note(|| format!("matched skill:{}", pending.visual.skill.id));
-            return Ok(P::Silenced);
-        }
-        drop(session);
-        self.note(|| {
-            let differences = log::differences(&pending.stage, packet);
-            format!("RESTARTED skill:{} {differences}", pending.visual.skill.id)
-        });
-        pending.visual.end(dispatch, 6)?;
-        Ok(P::Pass)
-    }
-
-    fn paired_end(&self, packet: &mut Packet) -> P {
-        let Some(id) = integer(packet, "id").map(|id| id as u32) else {
-            return P::Pass;
-        };
-        let mut session = self.session.lock().unwrap();
-        if session.server_action == Some(id) {
-            session.server_action = None;
-        }
-        if let Some((server_id, local_id)) = session.confirmed {
-            if id == server_id {
-                session.confirmed = None;
-                packet.insert("id".into(), F::UInt32(local_id));
-                return P::Modified;
-            }
-        }
-        P::Pass
-    }
-
-    fn motion_fields(
-        &self,
-        name: &str,
-        session: &mut Session,
-        input: SkillId,
-    ) -> Result<Option<Value>> {
-        let template = self.library.template_id();
-        if session.template != Some(template) {
-            session.book = self.rules.for_template(template)?;
-            session.template = Some(template);
-        }
-        let Some(book) = &session.book else {
-            return Ok(None);
-        };
-        let Some(rule) = self.rules.skill(book, input.id) else {
-            return Ok(None);
-        };
-        // These types need motion, targeting, or charge redirects from the server.
-        if !matches!(
-            rule["type"].as_str(),
-            None | Some("charging" | "hold" | "holdInfinite")
-        ) || truthy(&rule["forceClip"])
-            || truthy(&rule["onlyTarget"])
-            || truthy(&rule["onlyDefenceSuccess"])
-            || truthy(&rule["setEndpointStage"])
-            || truthy(&rule["sendEndpont"])
-            || truthy(&rule["forceDelay"])
-            || (truthy(&rule["onlyOutOfCombat"]) && self.library.in_combat())
-            || (truthy(&rule["needWeapon"]) && !self.library.has_weapon())
-            || timing::ids(&rule["category"]).any(|id| session.disabled_categories.contains(&id))
-        {
-            return Ok(None);
-        }
-        let mut abnormalities = self.model.me.abnormality_ids();
-        abnormalities.retain(|id| self.model.me.abnormality(*id).is_some_and(|(_, ms)| ms > 0));
-        abnormalities.sort_unstable();
-        if (!rule["enableOnAbnormal"].is_null()
-            && !matches_effect(&rule["enableOnAbnormal"], &abnormalities))
-            || matches_effect(&rule["disableOnAbnormal"], &abnormalities)
-            || rule["abnormals"].as_object().is_some_and(|entries| {
-                abnormalities
-                    .iter()
-                    .any(|id| entries.contains_key(&id.to_string()))
-            })
-            || rule["abnormalChains"].as_object().is_some_and(|entries| {
-                abnormalities
-                    .iter()
-                    .any(|id| entries.contains_key(&id.to_string()))
-            })
-        {
-            return Ok(None);
-        }
-        let mut passives = session.passives.clone();
-        passives.extend(
-            self.model
-                .glyphs
-                .known()
-                .into_iter()
-                .filter_map(|(id, enabled)| enabled.then_some(id)),
-        );
-        passives.extend(
-            self.model
-                .inventory
-                .equipment_passivities()
-                .iter()
-                .filter_map(|value| u32::try_from(value.as_u64()?).ok()),
-        );
-        let effects = Effects {
-            rules: &self.rules.effects,
-            abnormalities: &abnormalities,
-            passives: &passives,
-            talents: &self.model.talents.perks(),
-            polishing: &session.polishing,
-        };
-        if effects.crowd_controlled(&rule) {
-            return Ok(None);
-        }
-        let attack_speed = self.library.player_number("attackSpeed");
-        let bonus = self.library.player_number("attackSpeedBonus");
-        let divider = CLASS_SPEED.get(book.job as usize).copied().unwrap_or(100.0);
-        let aspd = (attack_speed + bonus) / divider;
-        let Some(motion) = effects.motion(name, book.job, input.id / 10000, aspd, &rule) else {
-            return Ok(None);
-        };
-        if motion.stamina > 0.0 && self.library.stamina() < motion.stamina {
-            return Ok(None);
-        }
-        let animation = if rule["length"].is_array() {
-            &rule["inPlace"]["animSeq"][0]
-        } else {
-            &rule["inPlace"]["animSeq"]
-        };
-        Ok(Some(json!({
-            "templateId": book.template,
-            "stage": 0,
-            "speed": motion.speed,
-            "projectileSpeed": motion.animation_speed,
-            "effectScale": motion.effect_scale,
-            "moving": false,
-            "target": 0,
-            "animSeq": animation.as_array().cloned().unwrap_or_default()
-        })))
-    }
-
-    fn predict(
-        self: &Arc<Self>,
-        name: &str,
-        dispatch: &mut Dispatch,
-        packet: &Packet,
-    ) -> Result<()> {
-        let input = match skill(packet) {
-            Some(skill) if skill.kind == 1 && !skill.npc && skill.id != 0 => skill,
-            _ => return Ok(()),
-        };
-        if (name == "C_PRESS_SKILL" && packet.get("press") != Some(&F::Bool(true)))
-            || packet.get("continue") == Some(&F::Bool(true))
-            || packet.get("moving") == Some(&F::Bool(true))
-            || !self.active()
-            || !self.library.alive()
-            || self.model.me.mounted()
-            || self.model.me.on_pegasus()
-            || self.model.me.in_battleground()
-            || self.model.me.in_civil_unrest()
-        {
-            self.note(|| format!("not played skill:{} (NGSP is off or it cannot be played now)", input.id));
-            return Ok(());
-        }
-        let (Some(F::Vec3(location)), Some(F::Angle(heading))) =
-            (packet.get("loc"), packet.get("w"))
-        else {
-            return Ok(());
-        };
-        let mut session = self.session.lock().unwrap();
-        if session.server_action.is_some()
-            || session.pending.is_some()
-            || session
-                .cooldowns
-                .get(&input.id)
-                .is_some_and(|end| *end > (self.clock)())
-        {
-            self.note(|| format!("not played skill:{} (another skill or its cooldown is running)", input.id));
-            return Ok(());
-        }
-        let Some(mut stage) = self.motion_fields(name, &mut session, input)? else {
-            self.note(|| format!("not played skill:{} (left to the server)", input.id));
-            return Ok(());
-        };
-        let visual = Visual {
-            id: FIRST_LOCAL_ID | session.next_id,
-            game_id: self.library.game_id(),
-            template: self.library.template_id(),
-            skill: input,
-            location: *location,
-            heading: *heading,
-        };
-        session.next_id = session.next_id.wrapping_add(1) & !FIRST_LOCAL_ID;
-        drop(session);
-        if visual.game_id == 0
-            || ![location.x, location.y, location.z, *heading]
-                .into_iter()
-                .all(f64::is_finite)
-        {
-            return Ok(());
-        }
-        stage
-            .as_object_mut()
-            .unwrap()
-            .extend(visual.fields().as_object().unwrap().clone());
-        stage["dest"] = json!(visual.location);
-
-        let wait = self.timeout();
-        self.note(|| {
-            format!(
-                "played skill:{} speed:{} attackSpeed:{} attackSpeedBonus:{} wait:{wait}",
-                input.id,
-                stage["speed"],
-                self.library.player_number("attackSpeed"),
-                self.library.player_number("attackSpeedBonus"),
-            )
-        });
-        let actor = Arc::downgrade(self);
-        let timer = self.runtime.clone().timer(
-            &self.owner,
-            wait,
-            None,
-            move |_, dispatch, _| {
-                let Some(actor) = actor.upgrade() else {
-                    return Ok(());
-                };
-                let mut session = actor.session.lock().unwrap();
-                if session
-                    .pending
-                    .as_ref()
-                    .is_none_or(|pending| pending.visual.id != visual.id)
-                {
-                    return Ok(());
-                }
-                session.pending = None;
-                drop(session);
-                actor.note(|| format!("NO ANSWER from the server in time skill:{}", visual.skill.id));
-                visual.end(dispatch, 6)
-            },
-        )?;
-        match toolbox_plugin::packet::send_ref(dispatch, STAGE.0, STAGE.1, &stage) {
-            Ok(true) => {
-                self.session.lock().unwrap().pending = Some(Pending {
-                    visual,
-                    timer,
-                    stage,
-                });
-            }
-            result => {
-                self.runtime.clone().cancel_timer(timer);
-                result?;
-            }
-        }
-        Ok(())
-    }
 }
 
 pub(crate) fn install(
@@ -688,6 +338,19 @@ pub(crate) fn install(
 }
 
 impl Ngsp {
+    fn reported(&self, name: &str, result: Result<()>) {
+        if let Err(error) = result {
+            self.runtime.record_error(format!("NGSP {name}: {error:#}"));
+        }
+    }
+
+    fn handle(&self, dispatch: &mut Dispatch, name: &str, work: impl FnOnce(&mut Session, &mut play::Out) -> P) -> P {
+        self.show(dispatch, work).unwrap_or_else(|error| {
+            self.runtime.record_error(format!("NGSP {name}: {error:#}"));
+            P::Pass
+        })
+    }
+
     fn install_hooks(
         self: &Arc<Self>,
         runtime: &mut Runtime,
@@ -708,7 +371,7 @@ impl Ngsp {
             if matches!(name, "C_START_SKILL" | "C_PRESS_SKILL") {
                 options.filter.fake = None;
             }
-            runtime.hook_parsed_readonly(
+            runtime.hook_parsed(
                 owner,
                 dispatch,
                 name,
@@ -717,12 +380,9 @@ impl Ngsp {
                 move |dispatch, packet, fake, _| {
                     let replay = |skill: SkillId| ngsp.replay.load(Ordering::Acquire) == replayed(name, skill.id);
                     if fake && !skill(packet).is_some_and(replay) {
-                        return None;
+                        return P::Pass;
                     }
-                    if let Err(error) = ngsp.predict(name, dispatch, packet) {
-                        ngsp.runtime.record_error(format!("NGSP {name}: {error:#}"));
-                    }
-                    None
+                    ngsp.handle(dispatch, name, |session, out| ngsp.press(session, out, name, version, packet))
                 },
             )?;
         }
@@ -738,54 +398,102 @@ impl Ngsp {
                     if !integer(packet, "gameId").is_some_and(|id| ngsp.library.is_me(id)) {
                         return ngsp.npc_timing(packet, name);
                     }
-                    if name == END.0 {
-                        return ngsp.paired_end(packet);
+                    ngsp.handle(dispatch, name, |session, out| {
+                        if name == END.0 {
+                            ngsp.server_end(session, out, packet)
+                        } else {
+                            ngsp.server_stage(session, out, packet)
+                        }
+                    })
+                },
+            )?;
+        }
+        for (name, version, incoming) in [
+            ("S_CANNOT_START_SKILL", 4, true),
+            ("S_CONNECT_SKILL_ARROW", 3, true),
+            ("S_INSTANCE_ARROW", 4, true),
+            ("S_INSTANT_MOVE", 3, true),
+            ("S_CREATURE_LIFE", 3, true),
+            ("S_CREST_MESSAGE", 2, true),
+            ("S_EACH_SKILL_RESULT", 14, true),
+            ("S_ABNORMALITY_BEGIN", 4, true),
+            ("S_ABNORMALITY_REFRESH", 2, true),
+            ("S_ABNORMALITY_END", 1, true),
+            ("C_PLAYER_LOCATION", 5, false),
+            ("C_NOTIFY_LOCATION_IN_ACTION", 4, false),
+            ("C_CANCEL_SKILL", 3, false),
+        ] {
+            let ngsp = self.clone();
+            runtime.hook_parsed(
+                owner,
+                dispatch,
+                name,
+                version,
+                options(999_999.0, incoming),
+                move |dispatch, packet, _, _| {
+                    let me = |key: &str| integer(packet, key).is_some_and(|id| ngsp.library.is_me(id));
+                    let mine = match name {
+                        "S_INSTANT_MOVE" | "S_CREATURE_LIFE" | "S_INSTANCE_ARROW" => me("gameId"),
+                        "S_EACH_SKILL_RESULT" | "S_ABNORMALITY_BEGIN" | "S_ABNORMALITY_REFRESH" | "S_ABNORMALITY_END" => me("target"),
+                        _ => true,
+                    };
+                    if !mine {
+                        return P::Pass;
                     }
-                    ngsp.paired_stage(dispatch, packet).unwrap_or_else(|error| {
-                        ngsp.runtime.record_error(format!("NGSP {name}: {error:#}"));
+                    ngsp.handle(dispatch, name, |session, out| {
+                        match name {
+                            "S_CANNOT_START_SKILL" => return ngsp.rejected(session, out, packet),
+                            "S_CONNECT_SKILL_ARROW" => return ngsp.linked(session, packet),
+                            "S_INSTANCE_ARROW" => return ngsp.server_arrow(session, packet),
+                            "C_PLAYER_LOCATION" => return ngsp.moved(session, out, packet),
+                            "C_NOTIFY_LOCATION_IN_ACTION" => return ngsp.moved_in_skill(session, packet),
+                            "C_CANCEL_SKILL" => return ngsp.canceled(session, out, packet),
+                            "S_INSTANT_MOVE" => ngsp.at(session, packet, true),
+                            "S_CREATURE_LIFE" => {
+                                if packet.get("alive") == Some(&F::Bool(false)) {
+                                    ngsp.stop(session, out, 23);
+                                }
+                            }
+                            "S_CREST_MESSAGE" => {
+                                let field = |key: &str| packet.get(key).map(toolbox_plugin::game_model::value);
+                                let skill = field("skill").and_then(|skill| skill.as_u64().or_else(|| skill["id"].as_u64()));
+                                if let (Some(6), Some(skill)) = (field("type").and_then(|kind| kind.as_u64()), skill) {
+                                    ngsp.cooldown_reset(session, skill as u32);
+                                }
+                            }
+                            "S_EACH_SKILL_RESULT" => {
+                                if let Some(reaction) = packet.get("reaction").and_then(F::as_object) {
+                                    if reaction.get("enable") == Some(&F::Bool(true)) {
+                                        ngsp.hit(session, out, reaction);
+                                    }
+                                }
+                            }
+                            _ => {
+                                if let Some(id) = integer(packet, "id") {
+                                    session.play.buff(id as u32, name == "S_ABNORMALITY_END");
+                                }
+                            }
+                        }
                         P::Pass
                     })
                 },
             )?;
         }
-        for (name, version) in [
-            ("S_CANNOT_START_SKILL", 4),
-            ("S_INSTANT_MOVE", 3),
-            ("S_INSTANT_DASH", 3),
-            ("S_CREATURE_LIFE", 3),
-        ] {
+        for (name, carried) in [("S_STICK_TO_USER_START", true), ("S_STICK_TO_USER_END", false)] {
             let ngsp = self.clone();
-            runtime.hook_parsed_readonly(
-                owner,
-                dispatch,
-                name,
-                version,
-                options(999_999.0, true),
-                move |dispatch, packet, _, _| {
-                    let rejected = if name == "S_CANNOT_START_SKILL" {
-                        ngsp.session
-                            .lock()
-                            .unwrap()
-                            .pending
-                            .as_ref()
-                            .is_some_and(|pending| {
-                                skill(packet)
-                                    .is_some_and(|received| received.id == pending.visual.skill.id)
-                            })
-                    } else {
-                        integer(packet, "gameId").is_some_and(|id| ngsp.library.is_me(id))
-                            && (name != "S_CREATURE_LIFE"
-                                || packet.get("alive") == Some(&F::Bool(false)))
-                    };
-                    if rejected {
-                        if let Err(error) = ngsp.clear_pending(dispatch, 6) {
-                            ngsp.runtime.record_error(format!("NGSP {name}: {error:#}"));
-                        }
-                    }
-                    None
-                },
-            )?;
+            let version = if carried { 1 } else { 2 };
+            runtime.hook_parsed_readonly(owner, dispatch, name, version, options(999_999.0, true), move |_, packet, _, _| {
+                if integer(packet, "target").is_some_and(|id| ngsp.library.is_me(id)) {
+                    ngsp.session.lock().unwrap().play.carried = carried;
+                }
+                None
+            })?;
         }
+        let ngsp = self.clone();
+        runtime.hook_event(owner, dispatch, "S_PLAYER_STAT_UPDATE", options(0.0, true), move |_, _| {
+            ngsp.session.lock().unwrap().play.attack_speed_known();
+            None
+        })?;
         let ngsp = self.clone();
         runtime.hook_parsed_readonly(
             owner,
@@ -793,17 +501,17 @@ impl Ngsp {
             "S_LOAD_TOPO",
             3,
             options(999_999.0, true),
-            move |_, packet, _, _| {
+            move |dispatch, packet, _, _| {
                 let zone = integer(packet, "zone").and_then(|id| u32::try_from(id).ok());
-                ngsp.reset(false, zone != Some(118));
+                ngsp.reported("S_LOAD_TOPO", ngsp.reset(dispatch, false, zone != Some(118)));
                 ngsp.session.lock().unwrap().zone = zone;
                 None
             },
         )?;
         for name in ["S_LOGIN", "S_RETURN_TO_LOBBY", "TTB_S_CHANGE_HERO"] {
             let ngsp = self.clone();
-            runtime.hook_event(owner, dispatch, name, options(-10.0, true), move |_, _| {
-                ngsp.reset(true, name == "S_LOGIN");
+            runtime.hook_event(owner, dispatch, name, options(-10.0, true), move |dispatch, _| {
+                ngsp.reported(name, ngsp.reset(dispatch, true, name == "S_LOGIN"));
                 None
             })?;
         }
@@ -924,7 +632,7 @@ impl Ngsp {
             };
             ngsp.settings.change("enabled", json!(enabled), true)?;
             if !enabled {
-                ngsp.clear_pending(dispatch, 6)?;
+                ngsp.show(dispatch, |session, out| ngsp.stop(session, out, 6))?;
             }
             chat.message(
                 dispatch,
@@ -942,7 +650,7 @@ impl Ngsp {
             owner,
             "toolbox.before_unload.ngsp_100",
             false,
-            move |_, dispatch, _| ngsp.clear_pending(dispatch, 6),
+            move |_, dispatch, _| ngsp.show(dispatch, |session, out| ngsp.stop(session, out, 6)),
         )?;
         Ok(())
     }
@@ -970,20 +678,18 @@ impl Ngsp {
                         _ => return P::Pass,
                     };
                     let now = (ngsp.clock)();
+                    let sooner = if ngsp.active() && ngsp.flag("advancedCooldowns") { ngsp.latency() as u32 } else { 0 };
+                    let visible = duration.saturating_sub(sooner);
                     let mut session = ngsp.session.lock().unwrap();
                     session.cooldowns.retain(|_, until| *until > now);
                     if duration > 0 {
                         session
                             .cooldowns
-                            .insert(input.id, now.saturating_add(u64::from(duration)));
+                            .insert(input.id, now.saturating_add(u64::from(visible)));
                     } else {
                         session.cooldowns.remove(&input.id);
                     }
                     drop(session);
-                    if !ngsp.active() || !ngsp.flag("advancedCooldowns") {
-                        return P::Pass;
-                    }
-                    let visible = duration.saturating_sub(ngsp.latency() as u32);
                     if visible == duration {
                         return P::Pass;
                     }
@@ -1057,7 +763,17 @@ impl Ngsp {
             options(0.0, true),
             move |_, packet, _, _| {
                 if let Some(F::Array(effects)) = packet.get("optionEffects") {
-                    ngsp.session.lock().unwrap().polishing = effects
+                    let levels = match packet.get("levelEffects") {
+                        Some(F::Array(levels)) => levels
+                            .iter()
+                            .filter_map(F::as_object)
+                            .filter_map(|entry| Some((integer(entry, "group")? as u32, integer(entry, "id")? as u32)))
+                            .collect(),
+                        _ => HashMap::new(),
+                    };
+                    let mut session = ngsp.session.lock().unwrap();
+                    session.polishing_levels = levels;
+                    session.polishing = effects
                         .iter()
                         .filter_map(F::as_object)
                         .filter(|entry| entry.get("active") == Some(&F::Bool(true)))

@@ -29,6 +29,15 @@ pub(crate) fn is_on(module: &Module, emulator: Option<&str>) -> bool {
     }
 }
 
+/// The emulator that can't be on together with `id`, if that is one.
+pub(crate) fn other(id: &str) -> Option<&'static str> {
+    match id {
+        NGSP => Some(PING_REMOVER),
+        PING_REMOVER => Some(NGSP),
+        _ => None,
+    }
+}
+
 /// The chat for Emulator Swapper, which can [`SWAP`] as well.
 pub(super) struct Swapper {
     root: PathBuf,

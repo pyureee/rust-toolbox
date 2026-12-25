@@ -75,10 +75,12 @@ betas yet: download the next one by hand once.
 
 Core mods (`CORE` in `native/src/profile.rs`: Command, Tera Game State, Library,
 External Interface, Bugfix and Shinra Meter) are part of every install and always
-on. A new install also comes with Ping and Ping Remover, switched on (`STARTERS`
-in `native/src/mod_store.rs`). **Get Mods** adds the others, together with the
+on. A new install also comes with Ping Remover, switched on (`STARTERS` in
+`native/src/mod_store.rs`). **Get Mods** adds the others, together with the
 mods they need, and switches them on. If a mod can't be on together with one that
-already is, it stays off and the Log page says why. Installed mods keep their
+already is, it stays off and the Log page says why. Turning it on in My Mods
+turns the other one off. Ping Remover and NGSP are such a pair. Each measures the
+ping by itself while it is on. Installed mods keep their
 place on that page, dimmed and marked **Installed**. One whose files are missing
 has the **Install** button, which gets them again.
 

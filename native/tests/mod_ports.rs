@@ -224,13 +224,6 @@ fn session_input_settings(
             .unwrap();
         }
     }
-    if id == "ping" {
-        fs::copy(
-            source.join("mods/ping/config.json"),
-            root.join("modules/ping/config.json"),
-        )
-        .unwrap();
-    }
     if id == "dynamic-day" {
         fs::create_dir_all(root.join("modules/dynamic-day/data")).unwrap();
         fs::copy(
@@ -298,7 +291,7 @@ fn session_input_settings(
         ("SMT_ITEM_USED".into(), 123),
         ("SMT_OTHER".into(), 124),
     ]));
-    let needs_model = (matches!(id, "fps-utils" | "broker-watcher" | "ping" | "pinger.js") && bank.is_some()) || matches!(
+    let needs_model = (matches!(id, "fps-utils" | "broker-watcher" | "pinger.js") && bank.is_some()) || matches!(
         id,
         "translate-chat"
             | "battle-notify"
@@ -332,7 +325,7 @@ fn session_input_settings(
         modules[1].dependencies=vec!["library".into()];
         modules.push(module("library"));
     }
-    if matches!(id, "ping" | "macro-maker") {
+    if id == "macro-maker" {
         modules.push(module("library"));
     }
     let services = if needs_model {
@@ -1799,6 +1792,10 @@ fn compact_ports_match_original_electron_packet_bytes_and_command_effects() {
             // The historical fixture records the removed NPC spawnScript 105 and despawn.
             continue;
         }
+        if id == "ping" {
+            // Part of Ping Remover now, with its own tests.
+            continue;
+        }
         let temp = tempfile::tempdir().unwrap();
         let time = Arc::new(AtomicU64::new(0));
         let Some(mut session) = session(temp.path(), id, time.clone()) else { return; };
@@ -1817,15 +1814,6 @@ fn compact_ports_match_original_electron_packet_bytes_and_command_effects() {
                     .map(|packet| hex(&packet))
                     .map(Value::String)
                     .unwrap_or(Value::Null)
-            } else if case["kind"] == "csv" {
-                // Replay legacy listener fixtures through the current sample API.
-                let mut fields = case["data"].as_str().unwrap().split(',');
-                let current = toolbox_native::js_number::number_string(fields.next().unwrap_or(""));
-                let minimum = fields.next().map(toolbox_native::js_number::number_string).unwrap_or(f64::NAN);
-                if !(minimum <= 0.0 || current >= 50_000.0) {
-                    session.ping.lock().unwrap().as_ref().unwrap().add_result(current);
-                }
-                Value::Null
             } else {
                 time.store(case["time"].as_u64().unwrap(), Ordering::Release);
                 Value::Null
@@ -1871,34 +1859,6 @@ fn compact_ports_match_original_electron_packet_bytes_and_command_effects() {
                 "{id} case {index}: {:?}",
                 session.connection().dispatch.hook_errors
             );
-            if id == "ping" {
-                let instance = session.ping.lock().unwrap().clone().unwrap();
-                let (ping, jitter) = instance.values();
-                assert_eq!(
-                    ping.is_finite().then_some(ping),
-                    case["pingState"]["ping"].as_f64(),
-                    "Ping at {index}"
-                );
-                assert_eq!(
-                    jitter.is_finite().then_some(jitter),
-                    case["pingState"]["jitter"].as_f64(),
-                    "Jitter at {index}"
-                );
-                assert_eq!(
-                    instance
-                        .samples()
-                        .into_iter()
-                        .map(|v| v.is_finite().then_some(v))
-                        .collect::<Vec<_>>(),
-                    case["pingState"]["samples"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .map(Value::as_f64)
-                        .collect::<Vec<_>>(),
-                    "Samples at {index}"
-                );
-            }
             if id == "afker" && case["saved"].as_u64().unwrap() > 0 {
                 let saved: Value = serde_json::from_slice(
                     &fs::read(temp.path().join("modules/afker/config.json")).unwrap(),
@@ -2726,7 +2686,6 @@ fn a_block_cancel_echo_does_not_stop_a_macro_while_ping_remover_plays_lancer() {
         fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();
     };
     write("command/config.json", command_settings());
-    write("ping/config.json", json!({"useCustomPing":false,"useExternalPing":false,"pingHistoryMax":20}));
     write("macro-maker/config.json", json!({"enabled":true,"repeaterStartSuspended":true,"repeaterOnlyInCombat":true}));
     write("macro-maker/macros/Lancer.json", json!({"enabled":true,"toggleRepeaterKey":"down","skills":{"25":{"enabled":true,"key":"3","onCast":[
         {"action":"keyRepeat","inCombat":true,"key":"e","duration":1000,"interval":1,"delay":1,"enableIfAbnormality":"201903","stopOnNextCast":true}
@@ -2759,7 +2718,7 @@ fn a_block_cancel_echo_does_not_stop_a_macro_while_ping_remover_plays_lancer() {
     let mut s = class_session(
         root,
         &source,
-        &["command", "library", "tera-game-state", "ping", "macro-maker", "ping-remover-legacy"],
+        &["command", "library", "tera-game-state", "macro-maker", "ping-remover-legacy"],
         &[(10102, "lancer")],
         &[201700, 201830, 201831, 201903],
         recorder.clone(),
@@ -2858,12 +2817,14 @@ struct Healer {
     root: tempfile::TempDir,
     input: Arc<support::InputRecorder>,
     session: ModSession,
+    /// The last press that the server got, and how often NGSP sent it again.
+    pressed: (Value, u32),
 }
 impl Healer {
     fn start(root: &std::path::Path, input: &Arc<support::InputRecorder>) -> Option<ModSession> {
         let source = toolbox_native::test_env::reference_dir()?;
         let bank = toolbox_native::settings::Bank::new(root);
-        let modules = ["command", "library", "tera-game-state", "ping", "macro-maker", "ngsp_100"];
+        let modules = ["command", "library", "tera-game-state", "macro-maker", "ngsp_100"];
         let classes = [(10101, "warrior"), (10107, "priest")];
         let mut session = class_session(root, &source, &modules, &classes, &[], input.clone(), bank);
         login(&mut session, 10107);
@@ -2877,7 +2838,6 @@ impl Healer {
             fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();
         };
         write("command/config.json", command_settings());
-        write("ping/config.json", json!({"useCustomPing":false,"useExternalPing":false,"pingHistoryMax":20}));
         for file in ["macro-maker/config.json", "macro-maker/macros/Priest.json", "macro-maker/macros/Warrior.json", "ngsp_100/config.json"] {
             let file = format!("modules/{file}");
             fs::create_dir_all(root.path().join(&file).parent().unwrap()).unwrap();
@@ -2885,15 +2845,15 @@ impl Healer {
         }
         let input = Arc::new(support::InputRecorder::default());
         let session = Self::start(root.path(), &input)?;
-        Some(Self { root, input, session })
+        Some(Self { root, input, session, pressed: Default::default() })
     }
     /// Closes the game and starts it again.
     fn restart(self) -> Self {
-        let Self { root, input, session } = self;
+        let Self { root, input, session, .. } = self;
         assert!(session.runtime_errors().is_empty(), "{:?}", session.runtime_errors());
         drop(session);
         let session = Self::start(root.path(), &input).unwrap();
-        Self { root, input, session }
+        Self { root, input, session, pressed: Default::default() }
     }
     fn wait(&mut self, time: u64) {
         for _ in 0..time {
@@ -2910,10 +2870,12 @@ impl Healer {
         assert_eq!(said.len(), 1, "{said:?}");
         said[0].1["message"].as_str().unwrap().to_owned()
     }
-    /// Everything the mods sent to the game and the server since the last time.
+    /// Everything the mods sent to the game and the server since the last time. A press that
+    /// NGSP sends again while the server hasn't answered isn't a new one: at most two, exactly the same.
     fn sent(&mut self) -> Vec<(String, Value)> {
         let dispatch = &mut self.session.connection().dispatch;
         let packets = std::mem::take(&mut dispatch.emitted_packets);
+        let (last, again) = &mut self.pressed;
         packets
             .into_iter()
             .filter_map(|packet| {
@@ -2931,7 +2893,15 @@ impl Healer {
                     .into_iter()
                     .find(|(name, _)| dispatch.opcode_for_name(name) == Some(packet.opcode))?;
                 let fields = dispatch.parse_packet(name, Some(version), &packet.data).unwrap();
-                Some((name.to_owned(), Value::Object(toolbox_native::game_model::packet(&fields))))
+                let fields = Value::Object(toolbox_native::game_model::packet(&fields));
+                if name == "C_START_SKILL" {
+                    if *last == fields && *again < 2 {
+                        *again += 1;
+                        return None;
+                    }
+                    (*last, *again) = (fields.clone(), 0);
+                }
+                Some((name.to_owned(), fields))
             })
             .collect()
     }
@@ -2950,7 +2920,11 @@ impl Healer {
         Some((out == raw, Value::Object(toolbox_native::game_model::packet(&fields))))
     }
     fn press(&mut self, skill: u32) -> Option<(bool, Value)> {
-        self.packet("C_START_SKILL", 7, json!({"skill":{"type":1,"id":skill},"w":1.5,"loc":{"x":500,"y":600,"z":700},"dest":{"x":510,"y":600,"z":700},"unk":true,"moving":false,"continue":false,"target":0,"unk2":false}))
+        let sent = self.packet("C_START_SKILL", 7, json!({"skill":{"type":1,"id":skill},"w":1.5,"loc":{"x":500,"y":600,"z":700},"dest":{"x":510,"y":600,"z":700},"unk":true,"moving":false,"continue":false,"target":0,"unk2":false}));
+        if let Some((_, packet)) = &sent {
+            self.pressed = (packet.clone(), 0);
+        }
+        sent
     }
     fn stage(&mut self, id: u32, skill: u32) {
         self.packet("S_ACTION_STAGE", 9, json!({"gameId":111,"templateId":10107,"skill":{"type":1,"id":skill},"stage":0,"speed":1.0,"projectileSpeed":1.0,"id":id,"effectScale":1.0,"loc":{"x":500,"y":600,"z":700},"w":1.5}));
@@ -3060,7 +3034,9 @@ fn priest_combo_is_predicted_like_real_key_presses() {
     }
     assert_eq!(game.skills(), []);
     game.wait(150);
-    assert_eq!(game.skills(), [seen("C_START_SKILL", FINAL)]);
+    // NGSP shows the second skill at once, in its version for after Blast.
+    let chained = [seen("S_ACTION_END", BLAST), seen("S_ACTION_STAGE", FINAL + 1), seen("C_START_SKILL", FINAL)];
+    assert_eq!(game.skills(), chained);
     game.stage(11, FINAL);
     game.end(11, FINAL);
     game.wait(5000);
@@ -5009,7 +4985,6 @@ impl EmulatorGames {
             listed,
         };
         games.write("command", command_settings());
-        games.write("ping", json!({"useCustomPing":false,"useExternalPing":false,"pingHistoryMax":20}));
         // The one that is off in My Mods has its own switch off as well.
         let release = |id: &str| -> Value {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../release/modules").join(id).join("config.json");
@@ -5069,7 +5044,7 @@ impl EmulatorGames {
                 module.enabled = module.id == self.listed;
             }
             if [PING_REMOVER, NGSP, SWAPPER].contains(&module.id.as_str()) {
-                module.dependencies = ["library", "ping", "tera-game-state"].map(str::to_owned).into();
+                module.dependencies = ["library", "tera-game-state"].map(str::to_owned).into();
             }
         }
         let elapsed = self.time.clone();
@@ -5148,14 +5123,14 @@ impl EmulatorGames {
         game.active_modules().into_iter().filter(|id| [PING_REMOVER, NGSP].contains(&id.as_str())).collect()
     }
 }
-const EMULATORS: [&str; 8] =
-    ["command", "library", "tera-game-state", "ping", "ngsp_100", "ping-remover-legacy", "emulator-swapper", "afker"];
+const EMULATORS: [&str; 7] =
+    ["command", "library", "tera-game-state", "ngsp_100", "ping-remover-legacy", "emulator-swapper", "afker"];
 
 #[test]
 fn a_swapped_in_emulator_works_like_one_that_was_on_from_the_start() {
     for (emulator, before) in [(NGSP, PING_REMOVER), (PING_REMOVER, NGSP)] {
         let Some(plain) = EmulatorGames::new(emulator, None) else { return };
-        let mut alone = plain.open(&["command", "library", "tera-game-state", "ping", emulator, "afker"]);
+        let mut alone = plain.open(&["command", "library", "tera-game-state", emulator, "afker"]);
         let picks = json!({"enabled":true,"classes":{"warrior":emulator,"lancer":before}});
         let swapping = EmulatorGames::new(before, Some(picks)).unwrap();
         let mut swapped = swapping.open(&EMULATORS);
@@ -5259,7 +5234,7 @@ fn the_emulator_follows_the_class_of_each_login() {
 fn a_missing_emulator_leaves_the_other_one_on() {
     let picks = json!({"enabled":true,"classes":{"warrior":NGSP}});
     let Some(games) = EmulatorGames::new(PING_REMOVER, Some(picks)) else { return };
-    let mut game = games.open(&["command", "library", "tera-game-state", "ping", "ping-remover-legacy", "emulator-swapper"]);
+    let mut game = games.open(&["command", "library", "tera-game-state", "ping-remover-legacy", "emulator-swapper"]);
     let dispatch = &mut game.connection().dispatch;
     let login = json!({"gameId":1000,"templateId":10101,"level":70,"name":"Someone","alive":true});
     let fields = toolbox_native::packet::event(dispatch, "S_LOGIN", 14, &login).unwrap();
@@ -5688,27 +5663,124 @@ fn battle_notify_uses_changed_alerts_right_away_without_repeating_old_news() {
     assert_eq!(step(&mut s, &time), [""; 0]);
 }
 
+/// Sends the question for the ping, answers it `wait` later and returns whether the game saw the answer.
+fn measure(games: &EmulatorGames, game: &mut ModSession, wait: u64) -> bool {
+    for _ in 0..700 {
+        if !sent(game, "C_REQUEST_GAMESTAT_PING").is_empty() {
+            games.time.fetch_add(wait, Ordering::AcqRel);
+            return packet(game, "S_RESPONSE_GAMESTAT_PONG", 1, json!({}));
+        }
+        games.time.fetch_add(10, Ordering::AcqRel);
+        game.tick().unwrap();
+    }
+    panic!("Nobody asked for the ping");
+}
+fn sent(game: &mut ModSession, name: &str) -> Vec<Vec<u8>> {
+    let dispatch = &mut game.connection().dispatch;
+    let code = dispatch.opcode_for_name(name);
+    let packets = std::mem::take(&mut dispatch.emitted_packets);
+    packets.into_iter().filter(|packet| Some(packet.opcode) == code).map(|packet| packet.data).collect()
+}
+fn samples(game: &ModSession) -> Option<Vec<f64>> {
+    game.ping.lock().unwrap().as_ref().map(|ping| ping.samples())
+}
+
 #[test]
-fn ping_takes_new_settings_whenever_they_change() {
-    let temp = tempfile::tempdir().unwrap();
-    let time = Arc::new(AtomicU64::new(1_000_000));
-    let bank = toolbox_native::settings::Bank::new(temp.path());
-    let Some(mut game) = session_input_settings(temp.path(), "ping", time, None, Some(bank.clone())) else { return; };
-    let file = temp.path().join("modules/ping/config.json");
+fn each_emulator_measures_the_ping_by_itself() {
+    for emulator in [PING_REMOVER, NGSP] {
+        let Some(games) = EmulatorGames::new(emulator, None) else { return };
+        let mut game = games.open(&["command", "library", "tera-game-state", emulator]);
+        games.login(&mut game, 0);
+        for wait in [80, 60, 100] {
+            assert!(!measure(&games, &mut game, wait), "{emulator}: the game must not see an answer it didn't ask for");
+        }
+        assert_eq!(samples(&game).unwrap(), [80., 60., 100.], "{emulator}");
+        // The game's own question is answered after the measured ping, and stays here.
+        sent(&mut game, "S_RESPONSE_GAMESTAT_PONG");
+        assert!(!packet(&mut game, "C_REQUEST_GAMESTAT_PING", 1, json!({})));
+        games.time.fetch_add(59, Ordering::AcqRel);
+        game.tick().unwrap();
+        assert!(sent(&mut game, "S_RESPONSE_GAMESTAT_PONG").is_empty());
+        games.time.fetch_add(1, Ordering::AcqRel);
+        game.tick().unwrap();
+        assert_eq!(sent(&mut game, "S_RESPONSE_GAMESTAT_PONG").len(), 1, "{emulator}");
+        // Reloading keeps what was measured. Off, nothing measures or answers.
+        assert!(game.execute(&format!("toolbox reload {emulator}")).unwrap());
+        assert_eq!(samples(&game).unwrap(), [80., 60., 100.], "{emulator}");
+        assert!(game.execute(&format!("toolbox unload {emulator}")).unwrap());
+        assert_eq!(samples(&game), None);
+        assert!(packet(&mut game, "C_REQUEST_GAMESTAT_PING", 1, json!({})), "{emulator}");
+        games.time.fetch_add(20_000, Ordering::AcqRel);
+        games.settle(&mut game);
+        assert!(sent(&mut game, "C_REQUEST_GAMESTAT_PING").is_empty(), "{emulator}");
+    }
+}
+
+#[test]
+fn turning_one_emulator_on_in_chat_turns_the_other_off_and_keeps_the_ping() {
+    let Some(games) = EmulatorGames::new(PING_REMOVER, None) else { return };
+    let mut game = games.open(&["command", "library", "tera-game-state", "ngsp_100", "ping-remover-legacy"]);
+    games.login(&mut game, 0);
+    measure(&games, &mut game, 70);
+    for emulator in [NGSP, PING_REMOVER, NGSP] {
+        assert!(game.execute(&format!("toolbox load {emulator}")).unwrap());
+        assert_eq!(EmulatorGames::on(&game), [emulator]);
+        assert_eq!(samples(&game).unwrap(), [70.], "{emulator}");
+        games.settle(&mut game);
+    }
+    // One that can't start leaves the other one on.
+    let Some(games) = EmulatorGames::new(PING_REMOVER, None) else { return };
+    fs::write(games.file(NGSP), "damaged").unwrap();
+    let mut game = games.open(&["command", "library", "tera-game-state", "ngsp_100", "ping-remover-legacy"]);
+    games.login(&mut game, 0);
+    measure(&games, &mut game, 70);
+    assert!(!game.execute("toolbox load ngsp_100").is_ok_and(|loaded| loaded && EmulatorGames::on(&game) == [NGSP]));
+    assert_eq!(EmulatorGames::on(&game), [PING_REMOVER]);
+    assert_eq!(samples(&game).unwrap(), [70.]);
+}
+
+#[test]
+fn the_ping_command_and_its_settings_belong_to_ping_remover() {
+    let Some(games) = EmulatorGames::new(PING_REMOVER, None) else { return };
+    let mut game = games.open(&["command", "library", "tera-game-state", "ngsp_100", "ping-remover-legacy"]);
+    games.login(&mut game, 0);
+    for wait in [80, 60, 100] {
+        measure(&games, &mut game, wait);
+    }
+    sent(&mut game, "S_PRIVATE_CHAT");
+    assert!(game.execute("ping").unwrap());
+    let said = sent(&mut game, "S_PRIVATE_CHAT");
+    let fields = game.connection().dispatch.parse_packet("S_PRIVATE_CHAT", Some(1), &said[0]).unwrap();
+    let said = toolbox_native::game_model::value(&fields["message"]).to_string();
+    assert!(said.contains("Ping: min=60 avg=80 max=100 variance=40 jitter=0"), "{said}");
+
     let ping = game.ping.lock().unwrap().clone().unwrap();
-    for size in [12, 5, 9, 3] {
-        let mut settings: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-        settings["maxPingCacheSize"] = json!(size);
-        fs::write(&file, settings.to_string()).unwrap();
+    let mut settings = games.saved(PING_REMOVER);
+    // A size too small for any sample still keeps one. One that is missing or no number is as usual.
+    for (size, kept) in [(json!(12), 11), (json!(5), 4), (json!(0), 1), (json!("9"), 8), (json!(null), 24), (json!("many"), 24)] {
+        settings["maxPingCacheSize"] = size.clone();
+        games.write(PING_REMOVER, settings.clone());
         let before = ping.samples();
-        bank.bump_mod_config("another-mod");
+        games.bank.bump_mod_config("another-mod");
         game.tick().unwrap();
         assert_eq!(ping.samples(), before, "Another mod's settings changed");
-        bank.bump_mod_config("ping");
+        games.bank.bump_mod_config(PING_REMOVER);
         game.tick().unwrap();
-        for sample in 0..20 {
+        for sample in 0..40 {
             ping.add_result(f64::from(sample));
         }
-        assert_eq!(ping.samples().len(), size - 1);
+        assert_eq!(ping.samples().len(), kept, "{size}");
     }
+    // With Fake Ping the game gets its answer at once.
+    settings["fakePing"] = json!(true);
+    games.write(PING_REMOVER, settings);
+    games.bank.bump_mod_config(PING_REMOVER);
+    game.tick().unwrap();
+    sent(&mut game, "S_RESPONSE_GAMESTAT_PONG");
+    assert!(!packet(&mut game, "C_REQUEST_GAMESTAT_PING", 1, json!({})));
+    assert_eq!(sent(&mut game, "S_RESPONSE_GAMESTAT_PONG").len(), 1);
+
+    // NGSP has "ngsp ping" for this.
+    game.execute("toolbox load ngsp_100").unwrap();
+    assert!(!game.execute("ping").unwrap());
 }

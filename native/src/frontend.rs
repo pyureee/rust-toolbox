@@ -974,12 +974,20 @@ impl Controller {
             let flags = saved_features::read(&self.module_settings_dir());
             !flags.get(id).map_or(loaded, |flag| flag.effective(loaded))
         });
+        let before = profile.clone();
         if loaded != on && (on || !saved_features::live_switch(id)) {
             crate::desktop::toggle(&mut profile, id)?;
         } else {
             profile.ensure_startable()?;
         }
         saved_features::commit(&self.root, &profile, id, on)?;
+        let name = |id: &str| self.details.get(id).map_or_else(|| id.to_owned(), |details| details.name.clone());
+        // Turned off because it can't be on together with this one.
+        let off: Vec<_> = before.modules.iter().zip(&profile.modules)
+            .filter(|(before, now)| on && before.enabled && !now.enabled)
+            .map(|(_, now)| name(&now.id))
+            .collect();
+        let name = name(id);
         self.replace_profile(profile);
         self.last_change = None;
         self.refresh_startup_blocker();
@@ -988,6 +996,9 @@ impl Controller {
             "INFO",
             format!("[mods] Updated {id}; dependency flags were preserved"),
         );
+        if !off.is_empty() {
+            self.note("INFO", format!("[mods] Turned off {}: it can't be on together with {name}", off.join(", ")));
+        }
         Ok(())
     }
     pub fn remove_module(&mut self, id: &str) -> Result<()> {
@@ -1237,7 +1248,7 @@ impl Controller {
     }
 
     fn has_separate_mod_config(id: &str) -> bool {
-        matches!(id, "auto-pot" | "lotus-cycle" | "macro-maker" | "ninja-skill-effects" | "priest-colors" | "ping" | "ping-remover-legacy")
+        matches!(id, "auto-pot" | "lotus-cycle" | "macro-maker" | "ninja-skill-effects" | "priest-colors" | "ping-remover-legacy")
     }
 
     /// Mods that read their own config file again each time a game starts (Ninja Skill Effects builds
@@ -1865,7 +1876,7 @@ mod tests {
         let root = temp.path().join("native");
         crate::profile::init_demo(&root).unwrap();
         let mut profile = Profile::load(&root).unwrap();
-        let ids = ["auto-pot", "macro-maker", "ping", "ping-remover-legacy"];
+        let ids = ["auto-pot", "macro-maker", "ping-remover-legacy"];
         for id in ids {
             profile.modules.push(Module {
                 id: id.into(), enabled: true, implementation: "native-fixture".into(),

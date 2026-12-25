@@ -1,5 +1,5 @@
 //! `ngsp debug` and `ngsp save`: the last skills, what the server sent and what NGSP did.
-use super::{integer, options, record::{packet_line, time_string, valid_name}, stays_in_place, vector_close, Ngsp, Packet};
+use super::{integer, options, record::{packet_line, time_string, valid_name}, Ngsp};
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::{
@@ -10,7 +10,7 @@ use std::{
         Arc, Mutex,
     },
 };
-use toolbox_plugin::{game_model::value, Dispatch};
+use toolbox_plugin::Dispatch;
 
 /// A few minutes of fighting.
 const LINES: usize = 4000;
@@ -159,41 +159,6 @@ impl Ngsp {
             Err(error) => format!("Could not save the recording: {error}"),
         }
     }
-}
-
-/// What differs between the animation NGSP played and the server's own.
-pub(super) fn differences(shown: &Value, packet: &Packet) -> String {
-    let mut found = Vec::new();
-    for key in [
-        "templateId",
-        "skill",
-        "stage",
-        "speed",
-        "projectileSpeed",
-        "effectScale",
-        "w",
-        "loc",
-        "dest",
-        "moving",
-        "target",
-        "animSeq",
-    ] {
-        let mut real = packet.get(key).map(value).unwrap_or(Value::Null);
-        if key == "skill" {
-            real = real["id"].take();
-        }
-        let same = match (shown[key].as_f64(), real.as_f64()) {
-            (Some(shown), Some(real)) if key == "w" => (shown - real).abs() <= 0.0002,
-            (Some(shown), Some(real)) => (shown - real).abs() <= 0.01,
-            _ if key == "dest" => stays_in_place(shown, &real),
-            _ if real["x"].is_number() => vector_close(&shown[key], &real),
-            _ => shown[key] == real,
-        };
-        if !same {
-            found.push(format!("{key} shown:{} server:{real}", shown[key]));
-        }
-    }
-    found.join(", ")
 }
 
 pub(super) const HELP: &str = "Use ngsp on, ngsp off, ngsp status, ngsp ping, ngsp debug (start or stop recording), or ngsp save name.";

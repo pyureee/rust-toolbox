@@ -5,8 +5,7 @@ use serde_json::Value;
 fn berserker() -> Option<(Rig, Arc<Graph>)> {
     let policies = Arc::new(ClassPolicies::default());
     let mut rig = Rig::with_policies(3, Some(policies.contracts(false)))?;
-    let reference = crate::test_env::docs_json("native-prediction-full-reference.json")?;
-    *rig.records.lock().unwrap() = json!({"abnormality":reference["scenarios"][3]["records"]});
+    *rig.records.lock().unwrap() = json!({"abnormality":{}});
     let graph = graph(&mut rig, policies);
     let root = crate::test_env::reference_path("mods/ping-remover-legacy")?;
     let mut table = crate::prediction::skills::table::parse(
@@ -359,6 +358,43 @@ fn fiery_rage_one_start_while_held_no_predictive_buff_on_rejection() {
     g.close(&mut rig.dispatch).unwrap();
 }
 
+/// The talent only works with its buff. The server gave 3.221 with level 15, attack speed 95+83
+/// and 0.65 more charge speed from a glyph and other buffs. The time rate is 1.1.
+#[test]
+fn the_charge_talent_charges_as_fast_as_the_server() {
+    let Some(mut r) = Rig::new(3) else { return };
+    let Some(module) = crate::test_env::reference_path("mods/ping-remover-legacy") else { return };
+    let config: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(module.join("skills.json")).unwrap()).unwrap();
+    let mut tried = 0;
+    for gender in ["female", "male"] {
+        for race in std::fs::read_dir(module.join("skills").join(gender)).unwrap() {
+            let Ok(file) = std::fs::read(race.unwrap().path().join("Berserker.json")) else { continue };
+            let table = crate::prediction::skills::table::parse(&file).unwrap();
+            r.host.kernel.tables.replace(table, config["berserker"].clone()).unwrap();
+            r.host.runtime.clone().emit(&mut r.dispatch, "prediction.skills.loaded", &serde_json::Value::Null);
+            r.packet("S_PLAYER_STAT_UPDATE", json!({"attackSpeed":95,"attackSpeedBonus":83,"stamina":5000}), false);
+            let speed = |r: &mut Rig, level: u32| {
+                r.packet("S_LOAD_EP_INFO", json!({"perks":[{"id":840330,"level":level}]}), false);
+                let kernel = &r.host.kernel;
+                crate::prediction::skills::evaluate::Evaluate::speed_for(&kernel.tables, &kernel.effects, 100, 3, kernel.library.aspd(), 31100).unwrap()
+            };
+            let near = |ours: f64, server: f64| assert!((ours - server).abs() < 0.002, "{ours} is not {server}");
+            let plain = speed(&mut r, 15);
+            r.packet("S_ABNORMALITY_BEGIN", json!({"target":111,"source":111,"id":400105,"duration":40000,"stacks":1}), false);
+            let raging = speed(&mut r, 15);
+            near(raging.stage, 1.978);
+            near(raging.projectile, 3.221 - 0.65 * 1.1);
+            near(raging.projectile - plain.projectile, 0.3 * 1.1);
+            // Lower levels stay as they were.
+            near(speed(&mut r, 10).projectile - plain.projectile, 0.114 * 1.1);
+            r.packet("S_ABNORMALITY_END", json!({"target":111,"id":400105}), false);
+            tried += 1;
+        }
+    }
+    assert!(tried > 5);
+}
+
 #[test]
 fn early_flatten_key_reuses_raze_and_spends_the_chain_once() {
     let Some((mut rig, g)) = berserker() else { return; };
@@ -371,14 +407,45 @@ fn early_flatten_key_reuses_raze_and_spends_the_chain_once() {
     assert_eq!(active(&rig), Some((250900, 0)));
     tick(&mut rig, 560);
     assert_eq!(active(&rig), Some((41130, 0)));
-    assert_eq!(
-        packets(&mut rig, "C_START_SKILL")
-            .iter()
-            .filter(|p| p.0 / 10000 == 4)
-            .count(),
-        1
-    );
+    // Sent again in case the server ignored the first, but only started once.
+    let sent = packets(&mut rig, "C_START_SKILL");
+    assert!(sent.iter().filter(|p| p.0 / 10000 == 4).all(|p| *p == (41100, None)), "{sent:?}");
+    let stages = packets(&mut rig, "S_ACTION_STAGE");
+    assert_eq!(stages.iter().filter(|p| p.0 / 10000 == 4).count(), 1, "{stages:?}");
     g.close(&mut rig.dispatch).unwrap();
+}
+
+/// From flattenghost.pages: the only Flatten came a few ms before the server opened the chain of
+/// Raze. It was ignored without a word, and only the player saw the hit.
+#[test]
+fn a_chained_flatten_is_sent_again_until_the_server_starts_it() {
+    for answered in [false, true] {
+        let Some((mut rig, g)) = berserker() else { return; };
+        start(&mut rig, 41100, false);
+        tick(&mut rig, 120);
+        stage(&mut rig, 250900, 81, 0);
+        let mut chained = 0;
+        for t in 121..620 {
+            rig.advance(t);
+            if active(&rig) == Some((41130, 0)) {
+                chained = t;
+                break;
+            }
+        }
+        assert!(chained > 500, "{chained}");
+        if answered {
+            tick(&mut rig, chained + 30);
+            stage(&mut rig, 41130, 82, 0);
+            // What the server says to the one that came after that.
+            reject(&mut rig, 41100);
+        }
+        // Raze lasts 1200 on the server, so all of them come while it can still chain.
+        tick(&mut rig, chained + 400);
+        let sent = packets(&mut rig, "C_START_SKILL").into_iter().filter(|p| p.0 / 10000 == 4).count();
+        assert_eq!(sent, if answered { 2 } else { 5 });
+        assert_eq!(active(&rig), Some((41130, 0)));
+        g.close(&mut rig.dispatch).unwrap();
+    }
 }
 
 #[test]
@@ -427,7 +494,8 @@ fn repeated_flatten_keys_do_not_cancel_the_scheduled_block() {
     tick(&mut rig, 1550);
     assert_eq!(
         packets(&mut rig, "C_START_SKILL"),
-        vec![(250900, None), (41100, None)]
+        // Four of them in case the server ignored the first. The held key adds none.
+        [vec![(250900, None)], vec![(41100, None); 5]].concat()
     );
     assert_eq!(
         packets(&mut rig, "C_PRESS_SKILL"),

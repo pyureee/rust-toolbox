@@ -30,6 +30,18 @@ fn append_chain(value: &mut Value, key: &str, sub: u32) -> Result<()> {
     }
     Ok(())
 }
+/// What a talent gives to all versions of a skill that it already works on.
+fn set_talent(tables: &Tables, family: u32, talent: &str, name: &str, value: f64) -> Result<()> {
+    for id in tables.ids().into_iter().filter(|id| id / 10000 == family) {
+        if tables.info(id).is_some_and(|skill| skill["appliedEffects"]["talent"][talent][name].is_number()) {
+            tables.edit(id, |skill| {
+                skill["appliedEffects"]["talent"][talent][name] = json!(value);
+                Ok(())
+            })?;
+        }
+    }
+    Ok(())
+}
 pub fn apply(tables: &Tables, job: u32, menma: bool) -> Result<()> {
     match job {
         7 if menma => tables.edit(480100, |skill| {
@@ -178,20 +190,8 @@ pub fn apply(tables: &Tables, job: u32, menma: bool) -> Result<()> {
                 })?;
             }
             // Level 15 talents, as their tooltips say: Velocity (Rain of Arrows) and Combo Drive (Radiant Arrow).
-            for (family, talent, name, value) in [
-                (5, "860540-15", "passiveSpeed", 0.25),
-                (3, "860310-15", "chargeSpeed", 0.35),
-            ] {
-                for id in tables.ids().into_iter().filter(|id| id / 10000 == family) {
-                    if !tables.info(id).is_some_and(|skill| skill["appliedEffects"]["talent"][talent][name].is_number()) {
-                        continue;
-                    }
-                    tables.edit(id, |skill| {
-                        skill["appliedEffects"]["talent"][talent][name] = json!(value);
-                        Ok(())
-                    })?;
-                }
-            }
+            set_talent(tables, 5, "860540-15", "passiveSpeed", 0.25)?;
+            set_talent(tables, 3, "860310-15", "chargeSpeed", 0.35)?;
         }
         3 => {
             for id in tables
@@ -204,6 +204,8 @@ pub fn apply(tables: &Tables, job: u32, menma: bool) -> Result<()> {
                     Ok(())
                 })?;
             }
+            // The level 15 charge talent, as fast as the server charged in the recorded fights.
+            set_talent(tables, 3, "840330-15", "chargeSpeed", 0.3)?;
         }
         11 => {
             for id in tables.ids() {

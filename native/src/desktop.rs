@@ -120,6 +120,30 @@ pub fn lock(root: &Path) -> Result<fs::File> {
         .context("Stop this profile's proxy before changing modules")?;
     Ok(file)
 }
+/// `ids` and every mod that is on and needs one of them.
+fn with_users(profile: &Profile, mut ids: Vec<String>) -> Vec<String> {
+    loop {
+        let add = profile
+            .modules
+            .iter()
+            .filter(|module| {
+                module.enabled
+                    && !ids.contains(&module.id)
+                    && module
+                        .dependencies
+                        .iter()
+                        .any(|dependency| ids.contains(dependency))
+            })
+            .map(|module| module.id.clone())
+            .collect::<Vec<_>>();
+        if add.is_empty() {
+            return ids;
+        }
+        ids.extend(add);
+    }
+}
+/// Turns a mod on, with what it needs, or off, with what needs it. Turning one on turns off
+/// the mods that it can't be on together with.
 pub fn toggle(profile: &mut Profile, id: &str) -> Result<()> {
     let current = profile
         .modules
@@ -159,26 +183,22 @@ pub fn toggle(profile: &mut Profile, id: &str) -> Result<()> {
             }
             at += 1;
         }
-    } else {
-        loop {
-            let add = next
-                .modules
-                .iter()
-                .filter(|module| {
-                    module.enabled
-                        && !ids.contains(&module.id)
-                        && module
-                            .dependencies
-                            .iter()
-                            .any(|dependency| ids.contains(dependency))
+        let clash = |other: &&Module| {
+            other.enabled
+                && !ids.contains(&other.id)
+                && !crate::profile::is_core(&other.id)
+                && next.modules.iter().any(|module| {
+                    ids.contains(&module.id)
+                        && (module.conflicts.contains(&other.id) || other.conflicts.contains(&module.id))
                 })
-                .map(|module| module.id.clone())
-                .collect::<Vec<_>>();
-            if add.is_empty() {
-                break;
-            }
-            ids.extend(add);
+        };
+        let clashes = next.modules.iter().filter(clash).map(|module| module.id.clone()).collect();
+        let off = with_users(&next, clashes);
+        for module in next.modules.iter_mut().filter(|module| off.contains(&module.id)) {
+            module.enabled = false;
         }
+    } else {
+        ids = with_users(&next, ids);
     }
     for module in &mut next.modules {
         if ids.contains(&module.id) {

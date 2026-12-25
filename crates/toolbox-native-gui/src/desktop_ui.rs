@@ -1878,12 +1878,7 @@ mod mod_index_tests {
         ] {
             assert!(Launcher::mod_settings_enabled(id), "{id}");
         }
-        for id in [
-            "ping",
-            "shinra-meter-asura",
-        ] {
-            assert!(!Launcher::mod_settings_enabled(id), "{id}");
-        }
+        assert!(!Launcher::mod_settings_enabled("shinra-meter-asura"));
     }
 
     #[test]

@@ -1,12 +1,19 @@
 use serde_json::Value;
 use std::collections::HashSet;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Motion {
     pub speed: f64,
     pub animation_speed: f64,
     pub effect_scale: f64,
     pub stamina: f64,
+    /// How fast its parts go by.
+    pub real: f64,
+    /// Times the skill's own distance.
+    pub distance: f64,
+    /// Another animation, from a passive.
+    pub animation: Value,
+    pub scale_bonus: f64,
 }
 
 fn number(value: &Value, fallback: f64) -> f64 {
@@ -68,6 +75,8 @@ impl Effects<'_> {
         let mut effect_scale: f64 = 0.0;
         let mut movement_speed: f64 = 0.0;
         let mut movement_bonus: f64 = 0.0;
+        let mut distance = 1.0;
+        let mut animation = Value::Null;
         let charging = skill["type"] == "charging";
 
         for id in self.abnormalities {
@@ -105,6 +114,10 @@ impl Effects<'_> {
                 Some(82) => stamina += value,
                 Some(77) if rule["method"] == 3 => movement_bonus += (value - 1.0).max(0.0),
                 Some(77) => effect_scale += value,
+                Some(71) => {
+                    distance *= value;
+                    animation = rule["value2"].clone();
+                }
                 Some(217)
                     if matches!(
                         packet,
@@ -151,6 +164,10 @@ impl Effects<'_> {
                 animation_speed,
                 effect_scale,
                 stamina,
+                real: server_speed,
+                distance,
+                animation,
+                scale_bonus: 1.0 + movement_bonus,
             })
     }
 

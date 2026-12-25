@@ -3,7 +3,7 @@ use anyhow::{Context, Result};
 use flate2::read::DeflateDecoder;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 
@@ -12,17 +12,19 @@ const ASSET_LIMIT: u64 = 16 * 1024 * 1024;
 /// First how many there are, then the template and the packed size of each (all u32, little endian),
 /// then the packed ones in that order.
 const SKILLS: &[u8] = include_bytes!("../../assets/skills.res");
+/// How the parts of a skill move the character, packed the same way.
+const MOVEMENTS: &[u8] = include_bytes!("../../assets/movements.res");
 
 fn number(bytes: &[u8], at: usize) -> Option<usize> {
     Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as usize)
 }
 /// Where each template is in `SKILLS`.
-fn templates() -> Option<HashMap<u32, &'static [u8]>> {
-    let count = number(SKILLS, 0)?;
+fn templates(all: &'static [u8]) -> Option<HashMap<u32, &'static [u8]>> {
+    let count = number(all, 0)?;
     let mut from = 4 + count * 8;
     (0..count).map(|index| {
-        let (template, size) = (number(SKILLS, 4 + index * 8)?, number(SKILLS, 8 + index * 8)?);
-        let packed = SKILLS.get(from..from + size)?;
+        let (template, size) = (number(all, 4 + index * 8)?, number(all, 8 + index * 8)?);
+        let packed = all.get(from..from + size)?;
         from += size;
         Some((template as u32, packed))
     }).collect()
@@ -65,26 +67,47 @@ pub(super) struct Notice {
 }
 
 #[derive(Deserialize)]
-struct BaseData {
+pub(super) struct BaseData {
     continents: HashMap<u32, String>,
+    /// The falls that a character can get up from, by class.
+    #[serde(default)]
+    pub knockdowns: Value,
 }
 
 pub(super) struct Rules {
     // Only the active character's template is unpacked, at login.
     templates: HashMap<u32, &'static [u8]>,
+    movements: HashMap<u32, &'static [u8]>,
     overrides: Value,
     preset: Value,
     denylist: Denylist,
     pub effects: Value,
     pub notices: HashMap<String, Vec<Notice>>,
-    base: BaseData,
+    pub base: BaseData,
 }
 
 pub(super) struct SkillBook {
-    pub template: u32,
     pub job: u32,
     race: String,
     skills: HashMap<u32, Value>,
+    movements: HashMap<u32, HashMap<usize, Box<serde_json::value::RawValue>>>,
+}
+
+impl SkillBook {
+    pub fn movement(&self, skill: u32, part: usize) -> Option<Vec<Value>> {
+        serde_json::from_str(self.movements.get(&skill)?.get(&part)?.get()).ok()
+    }
+}
+
+/// Whether NGSP plays the skill. The others need a movement, target or charge from the server.
+pub(super) fn played(rule: &Value) -> bool {
+    use toolbox_plugin::settings::truthy;
+    let held = matches!(rule["type"].as_str(), Some("charging" | "holdInfinite"));
+    (held || matches!(rule["type"].as_str(), None | Some("hold")))
+        && (held || truthy(&rule["length"]))
+        && !["forceClip", "onlyTarget", "onlyDefenceSuccess", "setEndpointStage", "sendEndpont", "forceDelay"]
+            .iter()
+            .any(|key| truthy(&rule[*key]))
 }
 
 impl Rules {
@@ -100,8 +123,10 @@ impl Rules {
 
         let mut effects = resource!("effects.res");
         merge_effects(&mut effects, resource!("effects-override.res"));
+        server_talents(&mut effects["talents"]);
         Ok(Self {
-            templates: templates().context("Reading NGSP skills.res")?,
+            templates: templates(SKILLS).context("Reading NGSP skills.res")?,
+            movements: templates(MOVEMENTS).context("Reading NGSP movements.res")?,
             overrides: resource!("skills-override.res"),
             preset,
             denylist: resource!("denylistData.res"),
@@ -130,12 +155,20 @@ impl Rules {
             return Ok(None);
         }
         Ok(Some(SkillBook {
-            template,
             job,
             race: (offset / 100).to_string(),
             skills: unpack(data, "skills.res")
                 .with_context(|| format!("Reading NGSP skill template {template}"))?,
+            movements: match self.movements.get(&template) {
+                Some(data) => unpack(data, "movements.res")?,
+                None => HashMap::new(),
+            },
         }))
+    }
+
+    /// A skill that any class can use.
+    pub fn shared(&self, skill: u32) -> bool {
+        self.denylist.shared_skills.contains(&skill)
     }
 
     pub fn skill(&self, book: &SkillBook, skill: u32) -> Option<Value> {
@@ -171,9 +204,41 @@ impl Rules {
         }
         merged.remove("race");
         merged.remove("level");
+        match (book.job, skill / 10000, skill % 100) {
+            (ARCHER, 3, _) => {
+                merged.insert("talents".into(), json!([COMBO_DRIVE]));
+            }
+            // As fast as the attack speed on the server, for every part of it.
+            (GUNNER, 15, _) => {
+                merged.remove("fixedSpeed");
+            }
+            // The chained version gets the talent of the skill, too.
+            (MYSTIC, 23, 30) => {
+                merged.insert("talents".into(), json!([882330]));
+            }
+            _ => {}
+        }
         (!toolbox_plugin::settings::truthy(merged.get("disabled").unwrap_or(&Value::Null)))
             .then_some(Value::Object(merged))
     }
+}
+
+const ARCHER: u32 = 5;
+const MYSTIC: u32 = 7;
+const GUNNER: u32 = 9;
+/// The archer's talent that charges Radiant Arrow faster.
+const COMBO_DRIVE: u32 = 860310;
+
+/// Talents that this server made stronger than the game's files say, as recorded.
+fn server_talents(talents: &mut Value) {
+    // 220 adds to the charging speed. It isn't in the original files at all.
+    for level in 1..15 {
+        let value = f64::from(100 + 20 * (level - 1).min(9)) / 1000.0;
+        talents[COMBO_DRIVE.to_string()][level.to_string()] = json!({"type":220,"value":value});
+    }
+    talents[COMBO_DRIVE.to_string()]["15"] = json!({"type":220,"value":0.35});
+    talents["860540"]["15"]["value"] = json!(0.25);
+    talents["840330"]["15"]["value"] = json!(0.3);
 }
 
 fn merge_effects(target: &mut Value, patch: Value) {
@@ -212,7 +277,7 @@ mod tests {
     /// The same 99 templates and as many bytes as when they were packed all together.
     #[test]
     fn every_template_unpacks() {
-        let templates = templates().unwrap();
+        let templates = templates(SKILLS).unwrap();
         let sizes = templates.values().map(|packed| {
             let mut text = String::new();
             DeflateDecoder::new(*packed).read_to_string(&mut text).unwrap()

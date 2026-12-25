@@ -293,9 +293,13 @@ mod tests {
             std::fs::write(root.join("profile.json"), &original).unwrap();
             let mut ui = Controller::open(root).unwrap();
             if id == "ngsp_100" {
-                ui.set_module_enabled("ping-remover-legacy", true).unwrap();
-                assert!(ui.set_module_enabled(id, true).is_err());
-                ui.set_module_enabled("ping-remover-legacy", false).unwrap();
+                // Only one of the two is on at a time.
+                for (emulator, other) in [("ping-remover-legacy", id), (id, "ping-remover-legacy")] {
+                    ui.set_module_enabled(emulator, true).unwrap();
+                    let on = |id: &str| Profile::load(root).unwrap().modules.iter().any(|m| m.id == id && m.enabled);
+                    assert!(on(emulator) && !on(other));
+                }
+                ui.set_module_enabled(id, false).unwrap();
             }
             let file = path(&dir, id);
             let mut expected = parse(&load(&file, id).unwrap()).unwrap();

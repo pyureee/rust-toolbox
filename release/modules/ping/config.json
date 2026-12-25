@@ -1,5 +1,0 @@
-{
-    "maxPingCacheSize":  25,
-    "maxAcceptedJitter":  300,
-    "fakePing":  false
-}

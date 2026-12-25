@@ -1393,6 +1393,8 @@ pub struct SessionCache {
     pub character_game_id: u64,
     pub core: Option<serde_json::Value>,
     pub effects: Option<serde_json::Value>,
+    /// The connection's ping, not a character's.
+    pub ping: Option<crate::ping::State>,
 }
 impl Default for SessionCache {
     fn default() -> Self {
@@ -1401,13 +1403,14 @@ impl Default for SessionCache {
             character_game_id: u64::MAX,
             core: None,
             effects: None,
+            ping: None,
         }
     }
 }
 impl SessionCache {
-    /// Keeps the game's data and drops what belongs to a character.
+    /// Keeps the game's data and the ping, and drops what belongs to a character.
     pub(crate) fn forget_character(&mut self) {
-        *self = Self { records: self.records.take(), ..Default::default() };
+        *self = Self { records: self.records.take(), ping: self.ping.take(), ..Default::default() };
     }
 }
 pub struct Graph {
@@ -1437,12 +1440,13 @@ pub(crate) fn install(
         .unwrap()
         .clone()
         .context("Ping Remover requires Library")?;
-    let ping = services
-        .ping
-        .lock()
-        .unwrap()
-        .clone()
-        .context("Ping Remover requires Ping")?;
+    let folder = root.join("modules/ping-remover-legacy");
+    // Settings that can't be read are reported below. Until they are repaired the usual ones count.
+    let saved = super::settings::read(&folder.join("config.json")).unwrap_or_default();
+    let ping = crate::ping::start(
+        runtime, owner, dispatch, wall.clone(), services, crate::ping::Options::read(&saved),
+    )?;
+    crate::ping::register_command(&ping, runtime, owner, chat.clone())?;
     let model = services
         .model
         .clone()
@@ -1471,13 +1475,13 @@ pub(crate) fn install(
         .map(String::as_str)
         .unwrap_or("ping-remover-legacy");
     let kernel = Kernel::build(
-        &root.join("modules/ping-remover-legacy"),
+        &folder,
         runtime,
         owner,
         dispatch,
         library.clone(),
         model,
-        ping,
+        Arc::clone(&ping),
         super::kernel::DataAccess::from_records(records.clone()),
         Arc::new(super::skills::manager::Templates::default()),
         chat,
@@ -1487,7 +1491,7 @@ pub(crate) fn install(
     )?;
     let host = Host::new(kernel.clone(), runtime.clone(), owner.clone());
     let graph = match Graph::install(
-        &root.join("modules/ping-remover-legacy"),
+        &folder,
         host.clone(),
         dispatch,
         policies,
@@ -1582,12 +1586,14 @@ pub(crate) fn install(
     let last_rev = std::sync::atomic::AtomicU64::new(bank.mod_config_revision("ping-remover-legacy"));
     let blocks_predicted = services.lancer_blocks_predicted.clone();
     let blocks_closed = services.lancer_blocks_predicted.clone();
+    let live_ping = Arc::clone(&ping);
     Ok(crate::ports::Port {
         owner: owner.clone(),
         settings: None,
         save: false,
         cleanup: Some(Arc::new(move || {
-            let _ = &wake_registration;
+            // Dropped with this port, which ends the measuring.
+            let _ = (&wake_registration, &ping);
             blocks_closed.store(false, std::sync::atomic::Ordering::Release);
         })),
         poll: Some(Arc::new(move |dispatch| {
@@ -1643,6 +1649,7 @@ pub(crate) fn install(
                 // keep the rest of this poll from running.
                 last_rev.store(rev, std::sync::atomic::Ordering::Release);
                 poll.reload_settings(dispatch)?;
+                live_ping.apply(crate::ping::Options::read(&poll.emulator.host.kernel.settings.shared()));
             }
             let kernel = &poll.emulator.host.kernel;
             blocks_predicted.store(

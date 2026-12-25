@@ -21,7 +21,6 @@ pub(crate) fn install(
     match id {
         "ping-remover-legacy" => crate::prediction::app::install(root, runtime, owner, dispatch, chat, clock, services),
         "external-interface" => crate::external::install(runtime, owner, dispatch, chat, services),
-        "ping" => crate::ping::install(root, runtime, owner, dispatch, chat, clock, services),
         "library" => {
             let library = crate::library_state::Library::install(runtime, owner, dispatch, clock)?;
             let saved = library.clone();
@@ -38,8 +37,8 @@ pub(crate) fn install(
             })
         }
         "bugfix" => crate::bugfix::install(runtime, owner, dispatch, services),
-        // Only there for Tera Guide.
-        "tera-guide-core" => Ok(Port::new(owner)),
+        // Part of Ping Remover and Tera Guide now. A profile from before that may still list them.
+        "ping" | "tera-guide-core" => Ok(Port::new(owner)),
         _ => anyhow::bail!("No native port for {id}"),
     }
 }

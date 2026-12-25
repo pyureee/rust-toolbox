@@ -1,15 +1,15 @@
-//! Measure game-server round trips, including when TCP terminates at a local relay.
+//! Measures game-server round trips, also when TCP ends at a local relay. It is part of Ping
+//! Remover. NGSP times skills by the ping too, so it is measured for that one as well while it is on.
 use crate::{
     chat::Chat,
     library_state::Library,
-    ports::{Millis, Port, Services},
+    ports::{Millis, Services},
     runtime::{Owner, Runtime},
 };
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
-    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
@@ -18,7 +18,9 @@ use std::{
 use toolbox_core::{
     Dispatch, FieldValue, HookFilter, HookOptions, RawHookOutcome as R,
 };
-struct State {
+/// What was measured. It stays when one emulator takes over from the other, or is reloaded.
+#[derive(Default)]
+pub struct State {
     samples: Vec<f64>,
     ping: f64,
     jitter: f64,
@@ -26,6 +28,33 @@ struct State {
     skill_cache: Option<u32>,
     timer: Option<u64>,
     started: Option<u64>,
+}
+/// How to measure: Ping Remover's settings, or these for a mod that has none for it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Options {
+    cache_size: f64,
+    accepted_jitter: f64,
+    fake_ping: bool,
+}
+impl Default for Options {
+    fn default() -> Self {
+        Self { cache_size: 25., accepted_jitter: 300., fake_ping: false }
+    }
+}
+impl Options {
+    /// From the settings of Ping Remover. A missing or unusable one is as in a new installation.
+    pub(crate) fn read(settings: &Value) -> Self {
+        let default = Self::default();
+        let number = |key: &str| {
+            settings.get(key).filter(|value| !value.is_null()).map(crate::js_number::number).filter(|value| value.is_finite())
+        };
+        Self {
+            // One less than this is kept, and there must be one to go by.
+            cache_size: number("maxPingCacheSize").map_or(default.cache_size, |size| size.max(2.)),
+            accepted_jitter: number("maxAcceptedJitter").unwrap_or(default.accepted_jitter),
+            fake_ping: settings["fakePing"].as_bool().unwrap_or(default.fake_ping),
+        }
+    }
 }
 pub struct Ping {
     state: Mutex<State>,
@@ -35,7 +64,6 @@ pub struct Ping {
     max_ping_cache_size_bits: AtomicU64,
     max_accepted_jitter_bits: AtomicU64,
     fake_ping: AtomicBool,
-    config_path: PathBuf,
     clock: Millis,
     library: Arc<Library>,
     runtime: Runtime,
@@ -88,7 +116,6 @@ impl Ping {
             max_ping_cache_size_bits: AtomicU64::new(30.0f64.to_bits()),
             max_accepted_jitter_bits: AtomicU64::new(f64::NAN.to_bits()),
             fake_ping: AtomicBool::new(true),
-            config_path: PathBuf::new(),
             clock,
             library,
             runtime,
@@ -149,11 +176,8 @@ impl Ping {
             self.runtime.clone().cancel_timer(timer);
         }
     }
-    fn apply_config(&self, config: &Value) -> Result<()> {
-        let max_size = crate::js_number::number(&config["maxPingCacheSize"]);
-        let max_jitter = crate::js_number::number(&config["maxAcceptedJitter"]);
-        let fake_ping = config["fakePing"] != false;
-
+    pub(crate) fn apply(&self, options: Options) {
+        let Options { cache_size: max_size, accepted_jitter: max_jitter, fake_ping } = options;
         self.max_ping_cache_size_bits.store(max_size.to_bits(), Ordering::Release);
         self.max_accepted_jitter_bits.store(max_jitter.to_bits(), Ordering::Release);
         self.fake_ping.store(fake_ping, Ordering::Release);
@@ -176,7 +200,6 @@ impl Ping {
                 }
             }
         }
-        Ok(())
     }
     fn schedule(self: &Arc<Self>, delay: u64) -> Result<()> {
         let state = self.clone();
@@ -348,48 +371,46 @@ fn minimum(a: f64, b: f64) -> f64 {
         a.min(b)
     }
 }
-pub(crate) fn install(
-    root: &Path,
+pub(crate) fn start(
     runtime: &mut Runtime,
     owner: &Owner,
     dispatch: &mut Dispatch,
-    chat: Arc<Chat>,
     clock: Millis,
     services: &Services,
-) -> Result<Port> {
-    let config_path = root.join("modules/ping/config.json");
-    let config: Value = serde_json::from_slice(&std::fs::read(&config_path)?)?;
+    options: Options,
+) -> Result<Measuring> {
     let library = services
         .library
         .lock()
         .unwrap()
         .clone()
-        .context("Ping requires native Library")?;
-    let max_ping_cache_size = crate::js_number::number(&config["maxPingCacheSize"]);
-    let max_accepted_jitter = crate::js_number::number(&config["maxAcceptedJitter"]);
-    let fake_ping = config["fakePing"] != false;
+        .context("Measuring the ping requires Library")?;
+    let state = services.pr_cache.lock().unwrap().ping.take().unwrap_or_default();
+    let average = if state.samples.is_empty() {
+        state.ping
+    } else {
+        state.samples.iter().sum::<f64>() / state.samples.len() as f64
+    };
     let ping = Arc::new(Ping {
-        state: Mutex::new(State {
-            samples: vec![],
-            ping: 0.0,
-            jitter: 0.0,
-            faked: HashMap::new(),
-            skill_cache: None,
-            timer: None,
-            started: None,
-        }),
-        ping_bits: AtomicU64::new(0.0f64.to_bits()),
-        avg_bits: AtomicU64::new(0.0f64.to_bits()),
-        jitter_bits: AtomicU64::new(0.0f64.to_bits()),
-        max_ping_cache_size_bits: AtomicU64::new(max_ping_cache_size.to_bits()),
-        max_accepted_jitter_bits: AtomicU64::new(max_accepted_jitter.to_bits()),
-        fake_ping: AtomicBool::new(fake_ping),
-        config_path,
+        ping_bits: AtomicU64::new(state.ping.to_bits()),
+        avg_bits: AtomicU64::new(average.to_bits()),
+        jitter_bits: AtomicU64::new(state.jitter.to_bits()),
+        state: Mutex::new(state),
+        max_ping_cache_size_bits: AtomicU64::new(0),
+        max_accepted_jitter_bits: AtomicU64::new(0),
+        fake_ping: AtomicBool::new(false),
         clock,
         library,
         runtime: runtime.clone(),
         owner: owner.clone(),
     });
+    ping.apply(options);
+    // From here on it is undone if something doesn't work.
+    let measuring = Measuring {
+        ping: ping.clone(),
+        slot: services.ping.clone(),
+        cache: services.pr_cache.clone(),
+    };
     for (name, version, key) in [("S_ACTION_STAGE", 9, "stage"), ("S_ACTION_END", 5, "end")] {
         let state = ping.clone();
         let layout = dispatch.flat_layout(name, Some(version))?;
@@ -450,49 +471,6 @@ pub(crate) fn install(
             },
         )?;
     }
-    let prefix = services
-        .labels
-        .get("ping")
-        .filter(|s| !s.is_empty())
-        .cloned()
-        .unwrap_or_else(|| "ping".into());
-    let state = ping.clone();
-    runtime.register_command(owner, &["ping"], move |_, dispatch, args| {
-        let samples = state.samples();
-        if args.first().is_some_and(|arg| arg == "x") {
-            for sample in &samples {
-                chat.message(
-                    dispatch,
-                    Some(&prefix),
-                    &format!("Fuck you taka: {}", crate::js_number::display(*sample)),
-                )?;
-            }
-        }
-        let max = samples.iter().copied().fold(f64::NEG_INFINITY, |a, b| {
-            if a.is_nan() || b.is_nan() {
-                f64::NAN
-            } else {
-                a.max(b)
-            }
-        });
-        let min = samples.iter().copied().fold(f64::INFINITY, minimum);
-        let avg = (samples.iter().sum::<f64>() / samples.len() as f64).floor();
-        let (ping, jitter) = state.values();
-        let display = crate::js_number::display;
-        chat.message(
-            dispatch,
-            Some(&prefix),
-            &format!(
-                "Ping: min={} avg={} max={} variance={} jitter={}",
-                display(ping),
-                display(avg),
-                display(max),
-                display(max - min),
-                display(jitter)
-            ),
-        )?;
-        Ok(Value::Null)
-    })?;
     let fake_gate = ping.clone();
     runtime.hook_raw(
         owner,
@@ -514,66 +492,67 @@ pub(crate) fn install(
     if ping.library.game_id() != 0 {
         ping.schedule(500)?;
     }
-    *services.ping.lock().unwrap() = Some(ping.clone());
-    let shared = services.ping.clone();
-    let polled = ping.clone();
-    let bank = services.settings.clone();
-    let last_seq = AtomicU64::new(bank.mod_config_seq());
-    let last_rev = AtomicU64::new(bank.mod_config_revision("ping"));
-    let saved = ping.clone();
-    let restored = ping;
-    let cleanup_ping = saved.clone();
-    Ok(Port {
-        owner: owner.clone(),
-        settings: None,
-        save: false,
-        cleanup: Some(Arc::new(move || {
-            cleanup_ping.cancel();
-            *shared.lock().unwrap() = None;
-        })),
-        poll: Some(Arc::new(move |_| {
-            // The number for all mods is quicker to ask for than the one for this mod.
-            let seq = bank.mod_config_seq();
-            if last_seq.load(Ordering::Acquire) == seq {
-                return Ok(());
+    *services.ping.lock().unwrap() = Some(ping);
+    Ok(measuring)
+}
+/// Measures until it is dropped.
+pub(crate) struct Measuring {
+    ping: Arc<Ping>,
+    slot: Arc<Mutex<Option<Arc<Ping>>>>,
+    cache: Arc<Mutex<crate::prediction::app::SessionCache>>,
+}
+impl std::ops::Deref for Measuring {
+    type Target = Arc<Ping>;
+    fn deref(&self) -> &Arc<Ping> {
+        &self.ping
+    }
+}
+impl Drop for Measuring {
+    fn drop(&mut self) {
+        self.ping.cancel();
+        *self.slot.lock().unwrap() = None;
+        // An answer may come while nothing measures, so the open question isn't kept.
+        let state = State { started: None, ..std::mem::take(&mut *self.ping.state.lock().unwrap()) };
+        self.cache.lock().unwrap().ping = Some(state);
+    }
+}
+/// The `ping` chat command of Ping Remover.
+pub(crate) fn register_command(ping: &Arc<Ping>, runtime: &mut Runtime, owner: &Owner, chat: Arc<Chat>) -> Result<()> {
+    let state = ping.clone();
+    runtime.register_command(owner, &["ping"], move |_, dispatch, args| {
+        let samples = state.samples();
+        if args.first().is_some_and(|arg| arg == "x") {
+            for sample in &samples {
+                chat.message(
+                    dispatch,
+                    Some("ping"),
+                    &format!("Fuck you taka: {}", crate::js_number::display(*sample)),
+                )?;
             }
-            last_seq.store(seq, Ordering::Release);
-            let rev = bank.mod_config_revision("ping");
-            if last_rev.swap(rev, Ordering::AcqRel) != rev {
-                let bytes = std::fs::read(&polled.config_path)?;
-                let text = String::from_utf8_lossy(&bytes);
-                let next: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
-                polled.apply_config(&next)?;
-            }
-            Ok(())
-        })),
-        save_state: Some(Arc::new(move || {
-            let state = saved.state.lock().unwrap();
-            json!({
-                "samples": state.samples,
-                "ping": state.ping,
-                "jitter": state.jitter,
-            })
-        })),
-        restore_state: Some(Arc::new(move |value| {
-            let mut state = restored.state.lock().unwrap();
-            if let Some(arr) = value["samples"].as_array() {
-                state.samples = arr.iter().filter_map(Value::as_f64).collect();
-            }
-            if let Some(p) = value["ping"].as_f64() {
-                state.ping = p;
-                restored.ping_bits.store(p.to_bits(), Ordering::Release);
-            }
-            let avg = if state.samples.is_empty() {
-                state.ping
+        }
+        let max = samples.iter().copied().fold(f64::NEG_INFINITY, |a, b| {
+            if a.is_nan() || b.is_nan() {
+                f64::NAN
             } else {
-                state.samples.iter().sum::<f64>() / state.samples.len() as f64
-            };
-            restored.avg_bits.store(avg.to_bits(), Ordering::Release);
-            if let Some(j) = value["jitter"].as_f64() {
-                state.jitter = j;
-                restored.jitter_bits.store(j.to_bits(), Ordering::Release);
+                a.max(b)
             }
-        })),
+        });
+        let min = samples.iter().copied().fold(f64::INFINITY, minimum);
+        let avg = (samples.iter().sum::<f64>() / samples.len() as f64).floor();
+        let (ping, jitter) = state.values();
+        let display = crate::js_number::display;
+        chat.message(
+            dispatch,
+            Some("ping"),
+            &format!(
+                "Ping: min={} avg={} max={} variance={} jitter={}",
+                display(ping),
+                display(avg),
+                display(max),
+                display(max - min),
+                display(jitter)
+            ),
+        )?;
+        Ok(Value::Null)
     })
 }

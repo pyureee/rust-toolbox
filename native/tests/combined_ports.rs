@@ -252,11 +252,11 @@ fn complete_import_preserves_flags_and_all_supported_ports_coexist_in_one_sessio
     assert!(session.model.as_ref().unwrap().me.is(111));
     session.execute("toolbox unload library").unwrap();
     assert!(session.active_modules().contains(&"library".to_owned()), "Core mods stay");
-    assert!(session.execute("toolbox unload ping").unwrap());
+    assert!(session.execute("toolbox unload ping-remover-legacy").unwrap());
     assert!(!session
         .active_modules()
         .contains(&"ping-remover-legacy".to_owned()));
-    assert!(!session.active_modules().contains(&"ping".to_owned()));
+    assert!(session.ping.lock().unwrap().is_none(), "Nothing measures the ping without it");
     assert!(!session.execute("pr tracker").unwrap());
     assert!(
         session.runtime_errors().is_empty(),

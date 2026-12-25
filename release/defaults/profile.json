@@ -495,22 +495,6 @@
                         "reloadable":  true
                     },
                     {
-                        "id":  "ping",
-                        "enabled":  false,
-                        "implementation":  "native-fixture",
-                        "sourceHash":  "9616f0c0e3eafb468404097fc1bbba19f23180b57e1a145deeb2f1f420089d3b",
-                        "settingsHash":  "79d0b68a95aea6c3adb35e6cddcfb691eae1644eab77c34a232d03d0b99cc183",
-                        "dependencies":  [
-                                             "library"
-                                         ],
-                        "conflicts":  [
-
-                                      ],
-                        "reason":  "Exact executable source revision recognized; native fixture coverage, gameplay qualification pending",
-                        "commandPrefix":  "ping",
-                        "reloadable":  true
-                    },
-                    {
                         "id":  "ping-remover-legacy",
                         "enabled":  false,
                         "implementation":  "native-fixture",
@@ -518,7 +502,6 @@
                         "settingsHash":  "7ef28af45454d93df258082b03e7522b0adcab412e7a4b3eac412669ce63b067",
                         "dependencies":  [
                                              "library",
-                                             "ping",
                                              "tera-game-state"
                                          ],
                         "conflicts":  [
@@ -541,7 +524,6 @@
                         "settingsHash":  "",
                         "dependencies":  [
                                              "library",
-                                             "ping",
                                              "tera-game-state"
                                          ],
                         "conflicts":  [
@@ -676,7 +658,6 @@
                         "settingsHash":  "4549f1b49315178a92e7b348b27661b8d1401d32d704387c0a10d3bd7e106aff",
                         "dependencies":  [
                                              "library",
-                                             "ping",
                                              "tera-game-state"
                                          ],
                         "conflicts":  [

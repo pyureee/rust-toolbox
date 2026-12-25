@@ -1336,7 +1336,9 @@ impl Emulator {
             || confirmed_first_leaves
             || h.boomerang.start(&self.host, dispatch, boomerang)?
             || h.retry.start(&self.host, retry)?
-            || cast.zerk.is_some()
+            // Flatten after its Raze is repeated like any other: the server ignores one that
+            // comes a moment before the chain opens, and doesn't say so.
+            || cast.zerk.is_some() && skill / 10000 != 4
             || zerk
                 && (matches!(skill / 10000, 2 | 8) || cast.charge_source.is_some() || charge_press)
         {

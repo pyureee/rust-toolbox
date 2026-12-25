@@ -209,92 +209,222 @@ impl Sandbox {
     }
 }
 
+impl Sandbox {
+    /// Lets time pass and gives back what NGSP sent, in short.
+    fn wait(&mut self, ms: u64) -> Vec<String> {
+        for _ in 0..ms {
+            let now = self.time.fetch_add(1, Ordering::Relaxed) + 1;
+            self.runtime.clone().advance(&mut self.dispatch, now).unwrap();
+        }
+        self.shown()
+    }
+
+    fn shown(&mut self) -> Vec<String> {
+        let packets = std::mem::take(&mut self.dispatch.emitted_packets);
+        packets.into_iter().filter_map(|packet| {
+            let name = self.dispatch.name_for_opcode(packet.opcode).unwrap().to_owned();
+            if name == "S_JOIN_PRIVATE_CHANNEL" {
+                return None;
+            }
+            let version = match name.as_str() {
+                "S_ACTION_STAGE" => 9,
+                "S_ACTION_END" => 5,
+                "S_CANNOT_START_SKILL" => 4,
+                "S_CONNECT_SKILL_ARROW" => 3,
+                "C_START_SKILL" => 7,
+                "C_PRESS_SKILL" => 4,
+                name => panic!("{name}"),
+            };
+            let fields = self.dispatch.parse_packet(&name, Some(version), &packet.data).unwrap();
+            let id = skill(&fields).unwrap().id;
+            Some(match name.as_str() {
+                "S_ACTION_STAGE" => format!("play {id} part {}", integer(&fields, "stage").unwrap()),
+                "S_ACTION_END" => format!("end {id} type {}", toolbox_native::game_model::value(&fields["type"])),
+                name => format!("{name} {id}"),
+            })
+        }).collect()
+    }
+
+    /// Presses a skill; whether the server gets the press.
+    fn press(&mut self, skill: u32) -> bool {
+        let data = json!({"skill":skill, "loc":{"x":500,"y":600,"z":700}, "w":0});
+        self.packet("C_START_SKILL", 7, data, false).1.is_some()
+    }
+
+    fn wait_for_end(&mut self, distance: f64) {
+        let now = self.time.fetch_add(1, Ordering::Relaxed) + 1;
+        self.runtime.clone().advance(&mut self.dispatch, now).unwrap();
+        let chat = self.dispatch.opcode_for_name("S_JOIN_PRIVATE_CHANNEL");
+        self.dispatch.emitted_packets.retain(|packet| Some(packet.opcode) != chat);
+        let end = self.received(END.0, END.1);
+        let F::Vec3(loc) = end["loc"] else { panic!() };
+        assert!((loc.x - 500.0 - distance).abs() < 0.01 && loc.y == 600.0, "{loc:?}");
+        assert_eq!(end["type"], F::Int32(0));
+    }
+
+    fn server_end(&mut self, id: u32, skill: u32, reason: i32) -> bool {
+        let end = json!({"id":id,"gameId":111,"templateId":10101,"type":reason,"skill":skill,"loc":{"x":550,"y":650,"z":750},"w":0});
+        self.packet(END.0, END.1, end, false).1.is_some()
+    }
+}
+
 #[test]
-fn authoritative_stage_is_paired_and_its_end_reason_and_position_are_preserved() {
+fn a_skill_is_played_to_its_end_and_the_servers_packets_change_nothing() {
     let Some(mut sandbox) = Sandbox::new() else { return; };
     sandbox.start(true);
     assert!(sandbox.dispatch.emitted_packets.is_empty());
     sandbox.start(false);
-    let predicted = sandbox.received(STAGE.0, STAGE.1);
-    assert_eq!(integer(&predicted, "id"), Some(u64::from(FIRST_LOCAL_ID)));
-    assert_eq!(integer(&predicted, "stage"), Some(0));
-    assert_eq!(predicted["speed"], F::Float(1.25));
-
+    let shown = sandbox.received(STAGE.0, STAGE.1);
+    assert_eq!(integer(&shown, "id"), Some(u64::from(FIRST_LOCAL_ID)));
+    assert_eq!(shown["speed"], F::Float(1.25));
     assert!(sandbox.stage(42, 0, 10100).1.is_none());
-    let (_, next_stage) = sandbox.stage(42, 1, 10100);
-    let forwarded = sandbox
-        .dispatch
-        .parse_packet(STAGE.0, Some(STAGE.1), &next_stage.unwrap())
-        .unwrap();
-    assert_eq!(integer(&forwarded, "id"), Some(u64::from(FIRST_LOCAL_ID)));
-    assert_eq!(integer(&forwarded, "stage"), Some(1));
-    sandbox.start(false);
-    assert!(sandbox.dispatch.emitted_packets.is_empty());
-
-    let end = json!({"id":42,"gameId":111,"templateId":10101,"type":29,"skill":10100,
-        "loc":{"x":550,"y":650,"z":750},"w":0});
-    let (_, bytes) = sandbox.packet(END.0, END.1, end, false);
-    let forwarded = sandbox
-        .dispatch
-        .parse_packet(END.0, Some(END.1), &bytes.unwrap())
-        .unwrap();
-    assert_eq!(integer(&forwarded, "id"), Some(u64::from(FIRST_LOCAL_ID)));
-    assert_eq!(integer(&forwarded, "type"), Some(29));
-    assert_eq!(forwarded["loc"], F::Vec3(Vec3::new(550.0, 650.0, 750.0)));
-    assert!(sandbox.actor.session.lock().unwrap().pending.is_none());
+    // 566.4 at a speed of 1.25.
+    assert!(sandbox.wait(453).is_empty(), "Answered, so it isn't sent again");
+    sandbox.wait_for_end(47.534);
+    assert!(!sandbox.server_end(42, 10100, 0));
+    assert!(sandbox.shown().is_empty());
 }
 
 #[test]
-fn mismatched_and_rejected_predictions_end_locally_and_their_server_packets_pass() {
+fn the_next_skill_starts_before_the_server_ended_the_last_one() {
     let Some(mut sandbox) = Sandbox::new() else { return; };
-    sandbox.start(false);
-    sandbox.received(STAGE.0, STAGE.1);
-    let (packet, output) = sandbox.packet(
-        "S_CANNOT_START_SKILL",
-        4,
-        json!({
-            "skill":{"type":0,"id":10100}
-        }),
-        false,
-    );
-    assert_eq!(output, Some(packet));
-    assert_eq!(integer(&sandbox.received(END.0, END.1), "type"), Some(6));
-    sandbox.start(false);
-    sandbox.received(STAGE.0, STAGE.1);
-    let (packet, output) = sandbox.stage(43, 0, 10101);
-    assert_eq!(output, Some(packet));
-    assert_eq!(integer(&sandbox.received(END.0, END.1), "type"), Some(6));
+    assert!(sandbox.press(110100));
+    assert_eq!(sandbox.shown(), ["play 110100 part 0"]);
+    sandbox.stage(42, 0, 110100);
+    sandbox.wait(20);
+    // After skill 11, skill 28 is its version 30.
+    assert!(sandbox.press(280100));
+    assert_eq!(sandbox.shown(), ["end 110100 type 4", "play 280130 part 0"]);
+    // Now the server's late packets for both.
+    assert!(!sandbox.server_end(42, 110100, 4));
+    assert!(sandbox.stage(43, 0, 280130).1.is_none());
+    assert!(sandbox.shown().is_empty());
+    // Alone it stays the normal one.
+    sandbox.actor.reset(&mut sandbox.dispatch, false, true).unwrap();
+    sandbox.shown();
+    sandbox.press(280100);
+    assert_eq!(sandbox.shown(), ["play 280100 part 0"]);
 }
 
 #[test]
-fn cooldown_display_and_timeout_keep_the_server_cooldown_as_the_prediction_gate() {
+fn a_skill_that_cannot_be_stopped_yet_holds_the_next_press_back() {
     let Some(mut sandbox) = Sandbox::new() else { return; };
-    let (_, packet) = sandbox.packet(
-        "S_START_COOLTIME_SKILL",
-        3,
-        json!({"skill":10100,"cooldown":100}),
-        false,
-    );
-    let packet = sandbox
-        .dispatch
-        .parse_packet("S_START_COOLTIME_SKILL", Some(3), &packet.unwrap())
-        .unwrap();
+    sandbox.press(10100);
+    sandbox.shown();
+    sandbox.stage(42, 0, 10100);
+    assert!(!sandbox.press(10100), "The server doesn't get it");
+    assert_eq!(sandbox.shown(), ["S_CANNOT_START_SKILL 10100"]);
+    assert_eq!(sandbox.wait(454), ["end 10100 type 0"]);
+    // The server hasn't ended it yet, but here it is over.
+    assert!(sandbox.press(10100));
+    assert_eq!(sandbox.shown(), ["play 10100 part 0"]);
+}
+
+#[test]
+fn a_press_is_sent_again_until_the_server_answers() {
+    let Some(mut sandbox) = Sandbox::new() else { return; };
+    let reject = |sandbox: &mut Sandbox| {
+        sandbox.packet("S_CANNOT_START_SKILL", 4, json!({"skill":{"type":0,"id":10100}}), false).1.is_some()
+    };
+    sandbox.press(10100);
+    sandbox.shown();
+    assert!(!reject(&mut sandbox), "It may still be taken");
+    assert_eq!(sandbox.wait(60), ["C_START_SKILL 10100", "C_START_SKILL 10100"]);
+    assert!(sandbox.stage(42, 0, 10100).1.is_none());
+    assert!(!reject(&mut sandbox) && !reject(&mut sandbox) && !reject(&mut sandbox));
+    assert_eq!(sandbox.shown(), [""; 0]);
+    assert_eq!(sandbox.wait(394), ["end 10100 type 0"]);
+
+    // Refused as often as it was sent.
+    sandbox.press(10100);
+    sandbox.wait(60);
+    assert!(!reject(&mut sandbox) && !reject(&mut sandbox));
+    assert!(sandbox.shown().is_empty());
+    reject(&mut sandbox);
+    assert_eq!(sandbox.shown(), ["end 10100 type 99"]);
+}
+
+#[test]
+fn what_the_server_plays_on_its_own_is_always_shown() {
+    let Some(mut sandbox) = Sandbox::new() else { return; };
+    // Nothing was pressed.
+    assert!(sandbox.stage(41, 0, 10100).1.is_some());
+    assert!(sandbox.stage(41, 1, 10100).1.is_some());
+    assert!(sandbox.server_end(41, 10100, 0));
+    // Something else than what is played: a dash.
+    sandbox.press(10100);
+    sandbox.shown();
+    assert!(sandbox.stage(43, 0, 160100).1.is_some());
+    assert_eq!(sandbox.shown(), ["end 10100 type 6"]);
+    // Going on out of it ends it here, and its end from the server comes too late.
+    assert!(sandbox.press(10100));
+    assert_eq!(sandbox.shown()[0], "end 160100 type 6");
+    assert!(!sandbox.server_end(43, 160100, 6));
+}
+
+#[test]
+fn a_skill_pressed_right_after_a_dash_is_shown_when_the_server_gets_to_it() {
+    let Some(mut sandbox) = Sandbox::new() else { return; };
+    // The dash is the server's to play. Its answer comes after the next press.
+    assert!(sandbox.press(160100));
+    sandbox.wait(20);
+    assert!(sandbox.press(10100));
+    assert_eq!(sandbox.shown(), ["play 10100 part 0"]);
+    assert!(sandbox.stage(43, 0, 160100).1.is_some());
+    assert_eq!(sandbox.shown(), ["end 10100 type 6"]);
+    assert!(sandbox.server_end(43, 160100, 6));
+    assert!(sandbox.stage(44, 0, 10100).1.is_some());
+    assert!(sandbox.server_end(44, 10100, 0));
+    assert!(sandbox.shown().is_empty());
+}
+
+#[test]
+fn a_buff_of_the_last_skill_counts_for_the_next_before_the_server_gives_it() {
+    let Some(mut sandbox) = Sandbox::new() else { return; };
+    let actor = sandbox.actor.clone();
+    let mut session = actor.session.lock().unwrap();
+    let rule = json!({"104110":2000});
+    actor.gain(&mut session.play, &rule, 1.0);
+    assert!(actor.has(&session.play, 104110));
+    actor.lose(&mut session.play, &json!([104110]));
+    assert!(!actor.has(&session.play, 104110));
+    actor.gain(&mut session.play, &rule, 1.0);
+    drop(session);
+    sandbox.press(280100);
+    assert_eq!(sandbox.shown(), ["play 280130 part 0"]);
+}
+
+#[test]
+fn being_hit_dying_and_loading_end_the_skill() {
+    let Some(mut sandbox) = Sandbox::new() else { return; };
+    sandbox.press(10100);
+    sandbox.shown();
+    sandbox.packet("S_CREATURE_LIFE", 3, json!({"gameId":111,"alive":false,"loc":{"x":1,"y":2,"z":3}}), false);
+    assert_eq!(sandbox.shown(), ["end 10100 type 23"]);
+    sandbox.packet("S_CREATURE_LIFE", 3, json!({"gameId":111,"alive":true,"loc":{"x":1,"y":2,"z":3}}), false);
+    sandbox.press(10100);
+    sandbox.shown();
+    sandbox.packet("S_EACH_SKILL_RESULT", 14, json!({"target":111,"reaction":{"enable":true,"id":77,"skill":{"type":2,"id":1010102},"loc":{"x":1,"y":2,"z":3},"w":0}}), false);
+    assert_eq!(sandbox.shown(), ["end 10100 type 9"]);
+    assert!(sandbox.wait(1000).is_empty(), "Nothing is left over");
+}
+
+#[test]
+fn cooldowns_count_as_they_are_shown_and_a_missing_answer_ends_the_skill() {
+    let Some(mut sandbox) = Sandbox::new() else { return; };
+    let data = json!({"skill":10100,"cooldown":100});
+    let (_, packet) = sandbox.packet("S_START_COOLTIME_SKILL", 3, data, false);
+    let packet = sandbox.dispatch.parse_packet("S_START_COOLTIME_SKILL", Some(3), &packet.unwrap()).unwrap();
     assert_eq!(integer(&packet, "cooldown"), Some(50));
-    sandbox.time.store(1060, Ordering::Relaxed);
-    sandbox.start(false);
-    assert!(sandbox.dispatch.emitted_packets.is_empty());
-    sandbox.time.store(1100, Ordering::Relaxed);
-    sandbox.start(false);
-    sandbox.received(STAGE.0, STAGE.1);
-    sandbox.time.store(1500, Ordering::Relaxed);
-    sandbox
-        .runtime
-        .clone()
-        .advance(&mut sandbox.dispatch, 1500)
-        .unwrap();
-    assert_eq!(integer(&sandbox.received(END.0, END.1), "type"), Some(6));
-    let (packet, output) = sandbox.stage(50, 0, 10100);
-    assert_eq!(output, Some(packet));
+    sandbox.wait(49);
+    assert!(!sandbox.press(10100));
+    assert_eq!(sandbox.shown(), ["S_CANNOT_START_SKILL 10100"]);
+    sandbox.wait(1);
+    assert!(sandbox.press(10100));
+    sandbox.shown();
+    assert_eq!(sandbox.wait(400).last().unwrap(), "end 10100 type 99");
+    // Later the server's own animation is shown.
+    assert!(sandbox.stage(50, 0, 10100).1.is_some());
 }
 
 #[test]
@@ -330,27 +460,10 @@ fn a_raised_base_attack_speed_plays_skills_as_fast_as_the_server() {
             json!({"gameId":222}),
         );
         sandbox.dispatch.emitted_packets.clear();
-        // The server says "stay here" with the player's own position, or with zeros.
-        let here = json!({"x":-130740,"y":-113612,"z":248});
-        for (dest, matches) in [
-            (here.clone(), true),
-            (json!({"x":0,"y":0,"z":0}), true),
-            (json!({"x":-130700,"y":-113612,"z":248}), false),
-        ] {
-            sandbox.packet("C_START_SKILL", 7, json!({"skill":id,"loc":here}), false);
-            let shown = sandbox.received(STAGE.0, STAGE.1);
-            assert_eq!(shown["dest"], shown["loc"]);
-            // The server's own animation arrives and changes nothing on the screen.
-            let mut stage = toolbox_native::game_model::packet(&shown);
-            stage["id"] = json!(42);
-            stage["speed"] = json!(real);
-            stage["dest"] = dest.clone();
-            let (_, forwarded) = sandbox.packet(STAGE.0, STAGE.1, Value::Object(stage), false);
-            assert_eq!(forwarded.is_none(), matches, "{speed}+{bonus} {id} {dest}");
-            let restarted = !std::mem::take(&mut sandbox.dispatch.emitted_packets).is_empty();
-            assert_eq!(restarted, !matches, "{speed}+{bonus} {id} {dest}");
-            sandbox.actor.reset(false, true);
-        }
+        sandbox.packet("C_START_SKILL", 7, json!({"skill":id}), false);
+        let shown = sandbox.received(STAGE.0, STAGE.1);
+        let F::Float(shown) = shown["speed"] else { panic!() };
+        assert!((f64::from(shown) - real).abs() < 0.01, "{speed}+{bonus} {id}: {shown} for {real}");
     }
 }
 
@@ -364,7 +477,8 @@ fn a_recording_shows_what_ngsp_played_and_what_the_server_sent() {
     let mut stage = toolbox_native::game_model::packet(&sandbox.received(STAGE.0, STAGE.1));
     assert!(actor.save_log("empty").contains("Nothing is recorded"));
     assert!(!folder.exists());
-    sandbox.actor.reset(false, true);
+    actor.reset(&mut sandbox.dispatch, false, true).unwrap();
+    sandbox.dispatch.emitted_packets.clear();
 
     assert!(actor.toggle_log(&mut sandbox.dispatch).unwrap());
     sandbox.start(false);
@@ -389,7 +503,7 @@ fn a_recording_shows_what_ngsp_played_and_what_the_server_sent() {
         "[C_START_SKILL] R-> skill:10100",
         "played skill:10100 speed:",
         "[S_ACTION_STAGE] <-R skill:10100 stage:0 speed:3 ",
-        "RESTARTED skill:10100 speed shown:",
+        "matched skill:10100",
     ] {
         assert!(text.contains(part), "{part}");
     }
@@ -495,14 +609,14 @@ fn settings_page_changes_apply_to_the_next_packet() {
     set(&sandbox, "advancedProjectiles", json!(false));
     assert!(!projectile(&mut sandbox));
 
-    // Your own skill ends after the chosen wait plus 170 ms for this ping.
+    // Your own skill ends after the chosen wait plus 210 ms for this ping.
     let end = sandbox.dispatch.opcode_for_name(END.0).unwrap();
-    for (at, wait) in [(2000, 150), (4000, 600), (6000, 50)] {
+    for (at, wait) in [(2000, 150), (4000, 200), (6000, 50)] {
         set(&sandbox, "serverTimeout", json!(wait));
         sandbox.time.store(at, Ordering::Relaxed);
         sandbox.start(false);
         sandbox.received(STAGE.0, STAGE.1);
-        for (now, ended) in [(at + wait + 169, false), (at + wait + 170, true)] {
+        for (now, ended) in [(at + wait + 209, false), (at + wait + 210, true)] {
             sandbox.time.store(now, Ordering::Relaxed);
             let mut runtime = sandbox.runtime.clone();
             runtime.advance(&mut sandbox.dispatch, now).unwrap();
@@ -534,4 +648,44 @@ fn settings_page_changes_apply_to_the_next_packet() {
     sandbox.time.store(70_000, Ordering::Relaxed);
     sandbox.start(false);
     assert!(sandbox.dispatch.emitted_packets.is_empty());
+}
+
+/// Speeds that this server gave in recorded fights, but the original files say something else.
+#[test]
+fn skills_this_server_made_faster_are_played_that_fast() {
+    let rules = Rules::load().unwrap();
+    let speeds = |template: u32, id: u32, aspd: f64, buffs: &[u32], passives: &[u32], talent: Option<u32>| {
+        let book = rules.for_template(template).unwrap().unwrap();
+        let motion = timing::Effects {
+            rules: &rules.effects,
+            abnormalities: buffs,
+            passives: &passives.iter().copied().collect(),
+            talents: &talent.map(|id| (id, 15)).into_iter().collect(),
+            polishing: &HashSet::new(),
+        }
+        .motion("C_START_SKILL", book.job, id / 10000, aspd, &rules.skill(&book, id).unwrap())
+        .unwrap();
+        (motion.speed, motion.animation_speed)
+    };
+    let near = |found: (f64, f64), speed: f64, animation: f64| {
+        assert!((found.0 - speed).abs() < 0.001 && (found.1 - animation).abs() < 0.001, "{found:?} for {speed}/{animation}");
+    };
+    // Archer: Radiant Arrow with Combo Drive, and Rain of Arrows with Velocity, 1.65 times as fast with its glyph.
+    let archer = 185.0 / 120.0;
+    let (plain, fast) = (speeds(10106, 31100, archer, &[], &[], None), speeds(10106, 31100, archer, &[], &[], Some(860310)));
+    near(fast, archer, plain.1 + 0.35 * 1.1);
+    let slow = 175.0 / 120.0;
+    near(speeds(10106, 51050, slow, &[], &[26077], Some(860540)), slow * 1.65, slow * 1.65);
+    // Berserker: the charge talent, only with its buff.
+    let berserker = 178.0 / 90.0;
+    let charge = |buffs: &[u32], talent| speeds(10104, 31100, berserker, buffs, &[], talent);
+    near(charge(&[400105], Some(840330)), berserker, charge(&[400105], None).1 + 0.3 * 1.1);
+    assert_eq!(charge(&[], Some(840330)), charge(&[], None));
+    // Gunner: this one goes by the attack speed.
+    near(speeds(11010, 151101, 1.31, &[], &[], None), 1.31, 1.31);
+    near(speeds(11010, 151101, 1.71, &[], &[], None), 1.71, 1.71);
+    // Mystic: the chained version has the talent as well.
+    for id in [230100, 230130] {
+        near(speeds(10108, id, 1.0, &[], &[], Some(882330)), 1.25, 1.25);
+    }
 }
