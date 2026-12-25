@@ -31,6 +31,13 @@ impl Rows {
     ) -> LazyRow {
         LazyRow { seen: self.0.clone(), key, build: Some(Box::new(build)) }
     }
+    /// Releases cached row measurements while the launcher window is hidden to tray.
+    pub fn clear(&self) {
+        let mut seen = self.0.borrow_mut();
+        seen.sizes.clear();
+        seen.sizes.shrink_to_fit();
+        seen.view = None;
+    }
     /// How many rows were built since the last call.
     #[cfg(all(test, feature = "ui-verify"))]
     pub fn take_built(&self) -> usize {

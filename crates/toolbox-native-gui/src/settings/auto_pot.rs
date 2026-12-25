@@ -185,7 +185,9 @@ impl SettingsWindow {
         self.editing = Some(key.into());
         self.input.update(cx, |input, cx| {
             input.set_placeholder(hint);
-            input.set_text(text, cx);
+            input.secret = translate_ai::is_secret(key);
+            // A saved key is only shown in part, so it is typed anew.
+            input.set_text(if input.secret { String::new() } else { text }, cx);
         });
         self.input.read(cx).focus.clone().focus(window, cx);
         cx.notify();

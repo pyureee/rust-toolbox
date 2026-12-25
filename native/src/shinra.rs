@@ -618,6 +618,7 @@ impl Registry {
             return Ok(value);
         }
         let value = Arc::new(Catalog::load_region(root, region)?);
+        crate::compact_heap();
         #[cfg(feature="memory-profile")]
         crate::memory_profile::register(&value);
         caches.insert(key, Arc::downgrade(&value));

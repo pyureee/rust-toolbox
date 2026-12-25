@@ -297,7 +297,12 @@ impl HotDot {
     }
 }
 pub struct HotDots {
+    /// Unsealed rows or post-seal overrides (empty after `seal()`).
     pub entries: crate::table::Table<u32, HotDot>,
+    archive: crate::archive::BlockArchive<u32>,
+    /// 1 byte per archived ID: bit0=is_buff, bit1=show, bit2=buff, bit3=debuff, bit4=hpmp.
+    flags: Box<[u8]>,
+    hot: std::sync::Mutex<indexmap::IndexMap<u32, HotDot>>,
 }
 impl Default for HotDots {
     fn default() -> Self {
@@ -318,14 +323,252 @@ impl Default for HotDots {
                 0,
             ),
         );
-        Self { entries }
+        Self {
+            entries,
+            archive: crate::archive::BlockArchive::default(),
+            flags: Box::new([]),
+            hot: std::sync::Mutex::new(indexmap::IndexMap::new()),
+        }
     }
 }
+const FLAG_IS_BUFF: u8 = 1 << 0;
+const FLAG_SHOW: u8 = 1 << 1;
+const FLAG_BUFF: u8 = 1 << 2;
+const FLAG_DEBUFF: u8 = 1 << 3;
+const FLAG_HPMP: u8 = 1 << 4;
+
+fn hotdot_flags(dot: &HotDot) -> u8 {
+    u8::from(dot.is_buff) * FLAG_IS_BUFF
+        | u8::from(dot.show) * FLAG_SHOW
+        | u8::from(dot.buff) * FLAG_BUFF
+        | u8::from(dot.debuff) * FLAG_DEBUFF
+        | u8::from(dot.hpmp) * FLAG_HPMP
+}
+
+fn encode_hotdot(dot: &HotDot, out: &mut Vec<u8>) {
+    use crate::archive::{write_f64, write_i32, write_str, write_u32, write_u8};
+    write_str(out, &dot.name);
+    let same_short = dot.short_name == dot.name;
+    let same_effect_icon = dot.effect_icon == dot.icon;
+    write_u8(
+        out,
+        u8::from(same_short) | (u8::from(same_effect_icon) << 1),
+    );
+    if !same_short {
+        write_str(out, &dot.short_name);
+    }
+    write_str(out, &dot.item_name);
+    write_str(out, &dot.tooltip);
+    write_str(out, &dot.icon);
+    if !same_effect_icon {
+        write_str(out, &dot.effect_icon);
+    }
+    write_u32(out, dot.time);
+    write_i32(out, dot.tick);
+    write_f64(out, dot.hp);
+    write_f64(out, dot.mp);
+    write_u8(out, dot.ab_type);
+    write_u8(out, hotdot_flags(dot));
+    write_u32(out, dot.effects.len() as u32);
+    for effect in dot.effects.iter() {
+        write_i32(out, effect.kind);
+        write_str(out, &effect.method);
+        write_f64(out, effect.amount);
+    }
+}
+
+fn decode_hotdot(id: u32, data: &[u8]) -> Option<HotDot> {
+    let mut r = crate::archive::Reader::new(data);
+    let name = SharedStr::new(r.read_str()?);
+    let dup = r.read_u8()?;
+    let short_name = if (dup & 1) != 0 {
+        name.clone()
+    } else {
+        SharedStr::new(r.read_str()?)
+    };
+    let item_name = SharedStr::new(r.read_str()?);
+    let tooltip = SharedStr::new(r.read_str()?);
+    let icon = SharedStr::new(r.read_str()?);
+    let effect_icon = if (dup & 2) != 0 {
+        icon.clone()
+    } else {
+        SharedStr::new(r.read_str()?)
+    };
+    let time = r.read_u32()?;
+    let tick = r.read_i32()?;
+    let hp = r.read_f64()?;
+    let mp = r.read_f64()?;
+    let ab_type = r.read_u8()?;
+    let flags = r.read_u8()?;
+    let effect_count = r.read_u32()? as usize;
+    let mut effects = Vec::with_capacity(effect_count);
+    for _ in 0..effect_count {
+        let kind = r.read_i32()?;
+        let method = SharedStr::new(r.read_str()?);
+        let amount = r.read_f64()?;
+        effects.push(Effect {
+            kind,
+            method,
+            amount,
+        });
+    }
+    Some(HotDot {
+        id,
+        name,
+        short_name,
+        item_name,
+        tooltip,
+        icon,
+        effect_icon,
+        time,
+        tick,
+        hp,
+        mp,
+        ab_type,
+        is_buff: (flags & FLAG_IS_BUFF) != 0,
+        show: (flags & FLAG_SHOW) != 0,
+        buff: (flags & FLAG_BUFF) != 0,
+        debuff: (flags & FLAG_DEBUFF) != 0,
+        hpmp: (flags & FLAG_HPMP) != 0,
+        effects: effects.into_boxed_slice(),
+    })
+}
+
 impl HotDots {
+    pub fn len(&self) -> usize {
+        if self.archive.is_empty() {
+            self.entries.len()
+        } else if self.entries.is_empty() {
+            self.archive.len()
+        } else {
+            let extra = self
+                .entries
+                .values()
+                .filter(|dot| self.archive.find(&dot.id).is_none())
+                .count();
+            self.archive.len() + extra
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty() && self.archive.is_empty()
+    }
+    /// Compresses all loaded rows into a deflate-blocked archive and releases the
+    /// uncompressed table. Hot lookups still hit an in-memory bounded cache.
+    pub fn seal(&mut self) {
+        if self.entries.is_empty() {
+            return;
+        }
+        let mut rows: Vec<(u32, HotDot)> = if self.archive.is_empty() {
+            std::mem::take(&mut self.entries)
+                .into_values()
+                .map(|dot| (dot.id, dot))
+                .collect()
+        } else {
+            let mut merged = Vec::with_capacity(self.len());
+            self.for_each(|dot| merged.push((dot.id, dot)));
+            self.entries = crate::table::Table::default();
+            merged
+        };
+        rows.sort_unstable_by_key(|(id, _)| *id);
+        let flags: Box<[u8]> = rows.iter().map(|(_, dot)| hotdot_flags(dot)).collect();
+        self.archive = crate::archive::BlockArchive::from_sorted(&rows, encode_hotdot);
+        self.flags = flags;
+        self.hot.lock().unwrap().clear();
+    }
+    #[inline]
+    pub fn is_show(&self, id: u32) -> bool {
+        if let Some(dot) = self.entries.get(&id) {
+            return dot.show;
+        }
+        match self.archive.find(&id) {
+            Some(idx) => (self.flags[idx] & FLAG_SHOW) != 0,
+            None => true, // HotDot::unknown().show == true
+        }
+    }
+    #[inline]
+    pub fn is_buff_flag(&self, id: u32) -> bool {
+        if let Some(dot) = self.entries.get(&id) {
+            return dot.buff;
+        }
+        match self.archive.find(&id) {
+            Some(idx) => (self.flags[idx] & FLAG_BUFF) != 0,
+            None => false, // HotDot::unknown().buff == false
+        }
+    }
+    #[inline]
+    pub fn is_debuff_flag(&self, id: u32) -> bool {
+        if let Some(dot) = self.entries.get(&id) {
+            return dot.debuff;
+        }
+        match self.archive.find(&id) {
+            Some(idx) => (self.flags[idx] & FLAG_DEBUFF) != 0,
+            None => false, // HotDot::unknown().debuff == false
+        }
+    }
     pub fn get(&self, id: u32) -> Cow<'_, HotDot> {
-        self.entries
-            .get(&id)
-            .map_or_else(|| Cow::Owned(HotDot::unknown(id)), Cow::Borrowed)
+        if let Some(dot) = self.entries.get(&id) {
+            return Cow::Borrowed(dot);
+        }
+        if !self.archive.is_empty() {
+            {
+                let hot = self.hot.lock().unwrap();
+                if let Some(dot) = hot.get(&id) {
+                    return Cow::Owned(dot.clone());
+                }
+            }
+            if let Some(dot) = self.archive.get(&id, |bytes| decode_hotdot(id, bytes)) {
+                let mut hot = self.hot.lock().unwrap();
+                if hot.len() >= 128 {
+                    hot.shift_remove_index(0);
+                }
+                hot.insert(id, dot.clone());
+                return Cow::Owned(dot);
+            }
+        }
+        Cow::Owned(HotDot::unknown(id))
+    }
+    /// Streams every known `HotDot` (for UI alert pickers and exports).
+    pub fn for_each(&self, mut visit: impl FnMut(HotDot)) {
+        if self.archive.is_empty() {
+            for dot in self.entries.values() {
+                visit(dot.clone());
+            }
+            return;
+        }
+        self.archive.for_range(
+            0,
+            self.archive.len(),
+            |bytes| Some(bytes.to_vec()),
+            |_, &id, raw| {
+                if let Some(override_dot) = self.entries.get(&id) {
+                    visit(override_dot.clone());
+                } else if let Some(dot) = decode_hotdot(id, &raw) {
+                    visit(dot);
+                }
+            },
+        );
+        for dot in self.entries.values() {
+            if self.archive.find(&dot.id).is_none() {
+                visit(dot.clone());
+            }
+        }
+    }
+    pub fn archive_heap_bytes(&self) -> usize {
+        let hot = self.hot.lock().unwrap();
+        let hot_bytes = hot.capacity() * (std::mem::size_of::<u32>() + std::mem::size_of::<HotDot>() + 16)
+            + hot
+                .values()
+                .map(|dot| {
+                    dot.name.heap_bytes()
+                        + dot.short_name.heap_bytes()
+                        + dot.item_name.heap_bytes()
+                        + dot.tooltip.heap_bytes()
+                        + dot.icon.heap_bytes()
+                        + dot.effect_icon.heap_bytes()
+                        + dot.effects.len() * std::mem::size_of::<Effect>()
+                })
+                .sum::<usize>();
+        self.archive.heap_bytes() + self.flags.len() + hot_bytes
     }
     pub fn load_tsv(&mut self, text: &str) -> Result<()> {
         let mut intern: HashSet<Arc<str>> = HashSet::new();

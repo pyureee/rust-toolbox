@@ -334,13 +334,30 @@ impl Request {
         }
     }
 }
+pub enum StreamReply {
+    Json(Value),
+    Streamed(Box<dyn std::any::Any + Send>),
+}
+pub type RawParser =
+    Box<dyn FnOnce(&serde_json::value::RawValue) -> std::result::Result<Box<dyn std::any::Any + Send>, String> + Send>;
 pub trait Broker: Send + Sync {
     fn request(&self, client: u64, owner: &Owner, request: Request, timeout_ms: u64) -> Result<Box<dyn Ticket>>;
+    fn request_streamed(
+        &self,
+        client: u64,
+        owner: &Owner,
+        request: Request,
+        timeout_ms: u64,
+        parser: RawParser,
+    ) -> Result<Box<dyn StreamTicket>>;
     /// Rings `wake` after every answer for `owner`, until the returned value is dropped.
     fn bind_waker(&self, owner: &Owner, wake: WakeSlot) -> Result<Box<dyn WakeRegistration>>;
 }
 pub trait Ticket: Send + Sync {
     fn poll(&self) -> Option<std::result::Result<Value, String>>;
+}
+pub trait StreamTicket: Send + Sync {
+    fn poll_stream(&self) -> Option<std::result::Result<StreamReply, String>>;
 }
 pub trait WakeRegistration: Send + Sync {}
 

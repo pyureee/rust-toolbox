@@ -76,13 +76,14 @@ betas yet: download the next one by hand once.
 Core mods (`CORE` in `native/src/profile.rs`: Command, Tera Game State, Library,
 External Interface, Bugfix and Shinra Meter) are part of every install and always
 on. A new install also comes with Ping Remover, switched on (`STARTERS` in
-`native/src/mod_store.rs`). **Get Mods** adds the others, together with the
-mods they need, and switches them on. If a mod can't be on together with one that
-already is, it stays off and the Log page says why. Turning it on in My Mods
-turns the other one off. Ping Remover and NGSP are such a pair. Each measures the
-ping by itself while it is on. Installed mods keep their
-place on that page, dimmed and marked **Installed**. One whose files are missing
-has the **Install** button, which gets them again.
+`native/src/mod_store.rs`); it is a downloaded mod in `mods\`, bundled into fresh
+installs from the `mods` release and updated separately from the app. **Get Mods**
+adds the others, together with the mods they need, and switches them on. If a mod
+can't be on together with one that already is, it stays off and the Log page says
+why. Turning it on in My Mods turns the other one off. Ping Remover and NGSP are
+such a pair. Each measures the ping by itself while it is on. Installed mods keep
+their place on that page, dimmed and marked **Installed**. One whose files are
+missing has the **Install** button, which gets them again.
 
 A download of several mods and packs counts as one: the bar goes from 0 to 100
 once. The amount and the speed (the average of the last two seconds) are measured
@@ -106,8 +107,10 @@ built into the app (`release/mod-packs.json`), so anything else is refused.
 
 Mods in `mods\` aren't in the app. Each one is a small DLL that the app loads
 into itself, so it gets game messages directly and its settings, switch and chat
-commands work like those of any other mod. They may use what core and starter
-mods offer, but no other mod.
+commands work like those of any other mod. They may use what core mods offer,
+but no other mod. Starter plugins (like Ping Remover) are placed in `plugins\`
+when building a fresh portable zip or installer, while app updates never touch
+`plugins\`.
 
 What the app itself shows of such a mod (its settings page, its window over the
 game) comes from the same folder: the parts outside of the crate's `mod` feature

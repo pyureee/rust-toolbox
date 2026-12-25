@@ -315,7 +315,7 @@ impl ModSession {
                     .map(|module| module.id.clone())
                     .collect(),
                 lancer_blocks_predicted: Default::default(),
-                pr_cache: Default::default(),
+                ping_cache: Default::default(),
             },
         );
         let weak = Arc::downgrade(&manager);

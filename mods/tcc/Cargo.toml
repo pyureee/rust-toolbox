@@ -25,7 +25,7 @@ toolbox-core = { workspace = true, optional = true }
 toolbox-plugin = { workspace = true, optional = true }
 toolbox-tcc = { path = "../../tcc", optional = true }
 toolbox-tcc-gui = { path = "../../crates/toolbox-tcc-gui", optional = true }
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_ApplicationInstallationAndServicing", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging"], optional = true }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_ApplicationInstallationAndServicing", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_UI_WindowsAndMessaging"], optional = true }
 zip = { version = "=9.5.1", default-features = false, features = ["deflate-flate2-zlib-rs"], optional = true }
 
 [dev-dependencies]

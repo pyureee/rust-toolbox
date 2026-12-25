@@ -1,0 +1,19 @@
+{
+    "version": 3,
+    "data": {
+        "enabled": true,
+        "sourceLang": "auto",
+        "targetLang": "en",
+        "sendMode": true,
+        "sendLang": "en",
+        "useCache": true,
+        "interfaceLanguage": "en",
+        "endpoints": {},
+        "receive": { "endpoint": "google", "model": "" },
+        "send": { "endpoint": "google", "model": "" },
+        "fallback": { "endpoint": "google", "model": "" },
+        "thinking": { "receiveMode": "default", "sendMode": "default", "fallbackMode": "default" },
+        "cache": { "maxSize": 20000, "autoSaveInterval": 10, "writeThreshold": 100, "cleanupPercentage": 0.2 },
+        "context": { "receiveMaxMessages": 0, "sendMaxMessages": 0, "includeOriginal": true }
+    }
+}

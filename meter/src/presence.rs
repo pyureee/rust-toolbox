@@ -114,7 +114,7 @@ impl State {
 
     pub fn is_boss(&self, template: Template, catalog: &Catalog, gauge_only: bool) -> bool {
         self.gauge_maxima.contains_key(&template)
-            || (!gauge_only && catalog.npcs.get(&template).is_some_and(|entry| entry.boss))
+            || (!gauge_only && catalog.npcs.is_boss(&template))
     }
 
     pub fn hp(&mut self, id: EntityId, hp: i64, max: i64) {
@@ -142,7 +142,7 @@ impl State {
 
     fn fight<'a>(&self, catalog: &'a Catalog, various: &'a str) -> (f32, Cow<'a, str>) {
         let name = |key: &Template| match catalog.npcs.get(key) {
-            Some(npc) => Cow::Borrowed(npc.name.as_str()),
+            Some(npc) => Cow::Owned(npc.name.to_string()),
             None => Cow::Owned(format!("Npc {} {}", key.0, key.1)),
         };
         let first = self

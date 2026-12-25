@@ -46,7 +46,7 @@ impl Totals {
                 .map_or(hit.time, |previous| previous.min(hit.time)),
         );
         self.end = Some(self.end.map_or(hit.time, |previous| previous.max(hit.time)));
-        if hit.critical {
+        if hit.critical() {
             self.critical_amount += i128::from(hit.amount);
             self.critical_hits += 1;
             self.highest_critical = self.highest_critical.max(hit.amount);
@@ -65,9 +65,9 @@ impl Totals {
                 );
             }
         }
-        if !hit.periodic {
+        if !hit.periodic() {
             self.direct_hits += 1;
-            self.direct_critical_hits += u64::from(hit.critical);
+            self.direct_critical_hits += u64::from(hit.critical());
         }
         if hit.direction & crate::geometry::BACK != 0 {
             self.back_amount += i128::from(hit.amount);
@@ -78,10 +78,10 @@ impl Totals {
         if hit.direction & crate::geometry::SIDE != 0 {
             self.side_amount += i128::from(hit.amount);
         }
-        if hit.periodic {
+        if hit.periodic() {
             self.periodic_amount += i128::from(hit.amount);
         }
-        if hit.pet.is_some() {
+        if hit.pet().is_some() {
             self.pet_amount += i128::from(hit.amount);
         }
     }
@@ -173,7 +173,7 @@ pub fn bounds(hits: &[Hit], selection: Selection) -> Option<(i64, i64)> {
             let mut begin = None::<i64>;
             let mut end = None::<i64>;
             for hit in hits.iter().filter(|hit| hit.target == id) {
-                if hit.kind == DamageKind::Damage {
+                if hit.kind() == DamageKind::Damage {
                     begin = Some(begin.map_or(hit.time, |old| old.min(hit.time)));
                 }
                 end = Some(end.map_or(hit.time, |old| old.max(hit.time)));
@@ -205,7 +205,7 @@ pub fn summarize_with_order(
     // In arrival order, only the first damage and last event on the boss
     // determine the window. Unordered replays must still use extrema.
     let range = if let (true, Selection::TimedTarget(id)) = (monotonic, selection) {
-        hits.iter().find(|hit| hit.target == id && hit.kind == DamageKind::Damage)
+        hits.iter().find(|hit| hit.target == id && hit.kind() == DamageKind::Damage)
             .and_then(|first| {
                 hits.iter().rfind(|hit| hit.target == id).map(|last| (first.time, last.time))
             })
@@ -234,8 +234,8 @@ pub fn summarize_with_order(
     };
     for hit in slice.iter().filter(|hit| selected(hit, filter, range)) {
         for (key, id, received) in [
-            (hit.source_player, hit.source, false),
-            (hit.target_player, hit.target, true),
+            (hit.source_player(), hit.source, false),
+            (hit.target_player(), hit.target, true),
         ] {
             let Some(key) = key else { continue };
             let packed = (u64::from(key.server) << 32) | u64::from(key.player);
@@ -280,11 +280,11 @@ pub fn summarize_with_order(
             });
             let player = &mut players[slot];
             if received {
-                if hit.kind == DamageKind::Damage {
+                if hit.kind() == DamageKind::Damage {
                     player.damage_received.add(hit);
                 }
             } else {
-                match hit.kind {
+                match hit.kind() {
                     DamageKind::Damage => player.damage.add(hit),
                     DamageKind::Heal => player.healing.add(hit),
                     DamageKind::Mana => player.mana.add(hit),
@@ -325,14 +325,14 @@ pub fn skills(hits: &[Hit], player: PlayerKey, selection: Selection) -> BTreeMap
     let mut result = BTreeMap::new();
     for hit in hits
         .iter()
-        .filter(|hit| hit.source_player == Some(player) && selected(hit, selection, range))
+        .filter(|hit| hit.source_player() == Some(player) && selected(hit, selection, range))
     {
         result
             .entry(SkillKey {
                 id: hit.skill,
-                periodic: hit.periodic,
-                kind: hit.kind,
-                pet: hit.pet,
+                periodic: hit.periodic(),
+                kind: hit.kind(),
+                pet: hit.pet(),
             })
             .or_insert_with(Totals::default)
             .add(hit);
@@ -350,8 +350,8 @@ mod parity_tests {
         let mut by_key: HashMap<PlayerKey, PlayerSummary> = HashMap::new();
         for hit in hits.iter().filter(|hit| selected(hit, selection, range)) {
             for (key, id, received) in [
-                (hit.source_player, hit.source, false),
-                (hit.target_player, hit.target, true),
+                (hit.source_player(), hit.source, false),
+                (hit.target_player(), hit.target, true),
             ] {
                 let Some(key) = key else { continue };
                 let player = by_key.entry(key).or_insert_with(|| {
@@ -377,11 +377,11 @@ mod parity_tests {
                     }
                 });
                 if received {
-                    if hit.kind == DamageKind::Damage {
+                    if hit.kind() == DamageKind::Damage {
                         player.damage_received.add(hit);
                     }
                 } else {
-                    match hit.kind {
+                    match hit.kind() {
                         DamageKind::Damage => player.damage.add(hit),
                         DamageKind::Heal => player.healing.add(hit),
                         DamageKind::Mana => player.mana.add(hit),
@@ -450,41 +450,41 @@ mod parity_tests {
                     server: 1,
                     player: idx,
                 };
-                hits.push(Hit {
-                    time: 1000 + tick * 10,
-                    source: u64::from(idx),
-                    target: 9000,
-                    source_player: Some(key),
-                    target_player: None,
-                    amount: 1000 + i64::from(idx % 4) * 500,
-                    skill: 10100 + idx,
-                    kind: if tick % 11 == 0 {
+                hits.push(Hit::new(
+                    1000 + tick * 10,
+                    u64::from(idx),
+                    9000,
+                    Some(key),
+                    None,
+                    1000 + i64::from(idx % 4) * 500,
+                    10100 + idx,
+                    if tick % 11 == 0 {
                         DamageKind::Heal
                     } else if tick % 13 == 0 {
                         DamageKind::Mana
                     } else {
                         DamageKind::Damage
                     },
-                    critical: tick % 3 == 0,
-                    periodic: false,
-                    direction: 1,
-                    pet: None,
-                });
+                    tick % 3 == 0,
+                    false,
+                    1,
+                    None,
+                ));
                 if tick % 17 == 0 {
-                    hits.push(Hit {
-                        time: 1000 + tick * 10 + 1,
-                        source: 9000,
-                        target: u64::from(idx),
-                        source_player: None,
-                        target_player: Some(key),
-                        amount: 750,
-                        skill: 555,
-                        kind: DamageKind::Damage,
-                        critical: false,
-                        periodic: false,
-                        direction: 0,
-                        pet: None,
-                    });
+                    hits.push(Hit::new(
+                        1000 + tick * 10 + 1,
+                        9000,
+                        u64::from(idx),
+                        None,
+                        Some(key),
+                        750,
+                        555,
+                        DamageKind::Damage,
+                        false,
+                        false,
+                        0,
+                        None,
+                    ));
                 }
             }
             for selection in [
@@ -503,7 +503,7 @@ mod parity_tests {
             }
             // A final non-damage event still closes the timed target range.
             let mut tail = *hits.last().unwrap();
-            tail.kind = DamageKind::Heal;
+            tail.set_kind(DamageKind::Heal);
             tail.target = 9000;
             tail.time = 9999;
             hits.push(tail);

@@ -14,7 +14,7 @@ fn all_installed_hotdot_metadata_matches_original_constructor_and_duplicate_effe
         return;
     };
     let records: Vec<HotDot> = serde_json::from_value(fixture["records"].clone()).unwrap();
-    assert_eq!(catalog.hotdots.entries.len(), records.len());
+    assert_eq!(catalog.hotdots.len(), records.len());
     for expected in records {
         assert_eq!(
             *catalog.hotdots.get(expected.id),

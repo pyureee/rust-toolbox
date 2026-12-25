@@ -954,7 +954,7 @@ impl DetailsWindow {
                     let mut elements = rows
                         .into_iter()
                         .map(|row| {
-                            let tint = match row.hit.kind {
+                            let tint = match row.hit.kind() {
                                 DamageKind::Damage => 0xef5350,
                                 DamageKind::Heal => 0x66bb6a,
                                 DamageKind::Mana => 0x26c6da,
@@ -964,7 +964,7 @@ impl DetailsWindow {
                                 1 => "Back",
                                 8 => "Side",
                                 16 => "Front",
-                                32 => match row.hit.kind {
+                                32 => match row.hit.kind() {
                                     DamageKind::Heal => "HoT",
                                     DamageKind::Mana => "MoT",
                                     DamageKind::Counter => "Counter",
@@ -983,7 +983,7 @@ impl DetailsWindow {
                                 .child(
                                     Self::cell(row.hit.amount.to_string(), 100., s)
                                         .text_color(rgb(tint))
-                                        .when(row.hit.critical, |e| {
+                                        .when(row.hit.critical(), |e| {
                                             e.font_weight(gpui::FontWeight::BOLD)
                                         }),
                                 )

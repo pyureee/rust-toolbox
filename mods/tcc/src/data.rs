@@ -34,10 +34,19 @@ pub(crate) fn load(host: Weak<Host>, tcc: Shared, folder: PathBuf, language: Str
 /// Use what is on the disk; what could not be read is returned.
 fn put(tcc: &Shared, tables: &Path, language: &str) -> Vec<String> {
     let (db, problems) = Db::load(tables, language);
-    let mut t = tcc.lock();
-    // Another language may have been picked meanwhile.
-    if toolbox_tcc::game::language(&t) != language { return vec![]; }
-    t.set_db(Arc::new(db));
+    {
+        let mut t = tcc.lock();
+        // Another language may have been picked meanwhile.
+        if toolbox_tcc::game::language(&t) != language { return vec![]; }
+        t.set_db(Arc::new(db));
+    }
+    #[cfg(windows)]
+    unsafe {
+        let heap = windows_sys::Win32::System::Memory::GetProcessHeap();
+        if !heap.is_null() {
+            windows_sys::Win32::System::Memory::HeapCompact(heap, 0);
+        }
+    }
     problems
 }
 /// TCC's notification with a bar that shows how far the icons are.

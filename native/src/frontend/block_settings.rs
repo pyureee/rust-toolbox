@@ -1,5 +1,5 @@
 use super::macro_settings::NAMES;
-use crate::prediction::auto_block::{set_skill_enabled, skill_enabled};
+use crate::ping_remover::{set_skill_enabled, skill_enabled};
 use anyhow::{ensure, Context, Result};
 use serde_json::Value;
 use std::collections::BTreeSet;

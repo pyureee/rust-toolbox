@@ -52,8 +52,11 @@ fn run(folder: PathBuf, waiting: UnboundedReceiver<Order>) -> Result<()> {
     let app = crate::apart::application()?;
     #[cfg(not(windows))]
     let app = gpui_platform::application();
-    // Without a window there is still a game to wait for.
-    app.with_assets(assets::TccAssets).with_quit_mode(gpui::QuitMode::Explicit).run(move |cx| start(&folder, waiting, cx));
+    // Start headless so no second D3D11 device is created until the first TCC window opens.
+    app.with_windowing(gpui::WindowingRequest::Headless)
+        .with_assets(assets::TccAssets)
+        .with_quit_mode(gpui::QuitMode::Explicit)
+        .run(move |cx| start(&folder, waiting, cx));
     Ok(())
 }
 fn start(folder: &Path, mut waiting: UnboundedReceiver<Order>, cx: &mut App) {

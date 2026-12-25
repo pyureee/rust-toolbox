@@ -16,7 +16,7 @@ fn metadata_overrides_preserve_existing_hp_and_template_fallback_order() {
             true,
         )
         .unwrap();
-    let npc = &catalog.npcs[&(1, 7)];
+    let npc = catalog.npcs.get(&(1, 7)).unwrap();
     assert_eq!(npc.name, "New");
     assert_eq!(npc.max_hp, 12345);
     assert!(npc.boss);

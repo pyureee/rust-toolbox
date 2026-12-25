@@ -22,7 +22,7 @@ pub mod host;
 pub mod inspector;
 
 /// Mods that are downloaded instead of being part of the app.
-pub const IDS: [&str; 53] = [
+pub const IDS: [&str; 55] = [
     "aacoin",
     "achievement-tracker",
     "afker",
@@ -61,6 +61,7 @@ pub const IDS: [&str; 53] = [
     "nomoreinventorylag-master",
     "packet-logger",
     "party-deaths-notifier",
+    "ping-remover-legacy",
     "pinger.js",
     "preset-switch",
     "priest-colors",
@@ -72,6 +73,7 @@ pub const IDS: [&str; 53] = [
     "tera-guide",
     "tera-swear-words",
     "translate-chat",
+    "translate-chat-ai",
     "true-everful-nostrum",
     "warrior-edge-ui",
     "warrior-scythe-counter",
@@ -193,6 +195,14 @@ pub fn load(_: &Path, _: &str) -> Result<&'static Plugin> {
     anyhow::bail!("Downloaded mods need Windows")
 }
 
+fn pr_ping_options(root: &Path) -> crate::ping::Options {
+    let saved = std::fs::read(root.join("modules/ping-remover-legacy/config.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    crate::ping::Options::read(&saved)
+}
+
 pub(crate) fn install(
     id: &str,
     root: &Path,
@@ -209,17 +219,45 @@ pub(crate) fn install(
     }
     let offered = host::services(id, services);
     let swaps = id == crate::emulator_swapper::ID;
+    let is_pr = id == crate::emulator_swapper::PING_REMOVER;
+    let is_ngsp = id == crate::emulator_swapper::NGSP;
+    // Ping Remover and NGSP time skills by the ping, measured only while one is on.
+    let ping = if is_pr {
+        let ping = crate::ping::start(runtime, owner, dispatch, clock.clone(), services, pr_ping_options(root))?;
+        crate::ping::register_command(&ping, runtime, owner, chat.clone())?;
+        Some(ping)
+    } else if is_ngsp {
+        Some(crate::ping::start(runtime, owner, dispatch, clock.clone(), services, Default::default())?)
+    } else {
+        None
+    };
     let chat: Arc<toolbox_plugin::chat::Chat> = if swaps { Arc::new(emulators::Swapper::new(root, chat, services)) } else { chat };
-    // NGSP times skills by the ping. This is its own, measured only while NGSP is on.
-    let ping = (id == crate::emulator_swapper::NGSP)
-        .then(|| crate::ping::start(runtime, owner, dispatch, clock.clone(), services, Default::default()))
-        .transpose()?;
     let port = (plugin.install)(root, &mut host::runtime(runtime), owner, dispatch, chat, clock, &offered)?;
     if swaps {
         emulators::show_logins(runtime, owner, dispatch)?;
     }
     let mut port = host::port(id, port, services)?;
     if let Some(ping) = ping {
+        if is_pr {
+            let live_ping = Arc::clone(&ping);
+            let bank = services.settings.clone();
+            let pr_root = root.to_owned();
+            let last_rev = std::sync::atomic::AtomicU64::new(
+                bank.mod_config_revision(crate::emulator_swapper::PING_REMOVER),
+            );
+            let inner_poll = port.poll.take();
+            port.poll = Some(Arc::new(move |dispatch: &mut Dispatch| {
+                let rev = bank.mod_config_revision(crate::emulator_swapper::PING_REMOVER);
+                if last_rev.load(std::sync::atomic::Ordering::Acquire) != rev {
+                    last_rev.store(rev, std::sync::atomic::Ordering::Release);
+                    live_ping.apply(pr_ping_options(&pr_root));
+                }
+                if let Some(poll) = &inner_poll {
+                    poll(dispatch)?;
+                }
+                Ok(())
+            }));
+        }
         let cleanup = port.cleanup.take();
         port.cleanup = Some(Arc::new(move || {
             // Dropped with this port, which ends the measuring.

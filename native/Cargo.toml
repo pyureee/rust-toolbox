@@ -8,7 +8,7 @@ publish = false
 [features]
 default = ["compact-pr-records"]
 shinra-preview = ["dep:toolbox-meter"]
-memory-profile = ["toolbox-core/memory-profile"]
+memory-profile = ["toolbox-core/memory-profile", "toolbox-compact/memory-profile"]
 compact-pr-records = []
 
 [dependencies]
@@ -29,6 +29,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["float_roundtrip", "raw_value", "preserve_order"] }
 sha2 = "0.10"
 tempfile = "3"
+toolbox-compact = { path = "../crates/toolbox-compact" }
 toolbox-core = { path = "../crates/toolbox-core" }
 toolbox-meter = { path = "../meter", optional = true }
 toolbox-gpk = { path = "../crates/toolbox-gpk" }
@@ -52,6 +53,7 @@ toolbox-mod-ngsp-100 = { path = "../mods/ngsp_100", default-features = false }
 toolbox-mod-ninja-skill-effects = { path = "../mods/ninja-skill-effects", default-features = false }
 toolbox-mod-packet-logger = { path = "../mods/packet-logger", default-features = false }
 toolbox-mod-party-deaths-notifier = { path = "../mods/party-deaths-notifier", default-features = false }
+toolbox-mod-ping-remover-legacy = { path = "../mods/ping-remover-legacy", default-features = false }
 toolbox-mod-preset-switch = { path = "../mods/preset-switch", default-features = false }
 toolbox-mod-priest-colors = { path = "../mods/priest-colors", default-features = false }
 toolbox-mod-resistance-tracker = { path = "../mods/resistance-tracker", default-features = false }
@@ -60,6 +62,7 @@ toolbox-mod-sorc-fusion-counter = { path = "../mods/sorc-fusion-counter", defaul
 toolbox-mod-tcc = { path = "../mods/tcc", default-features = false }
 toolbox-mod-tera-guide = { path = "../mods/tera-guide", default-features = false }
 toolbox-mod-translate-chat = { path = "../mods/translate-chat", default-features = false }
+toolbox-mod-translate-chat-ai = { path = "../mods/translate-chat-ai", default-features = false }
 toolbox-mod-true-everful-nostrum = { path = "../mods/true-everful-nostrum", default-features = false }
 toolbox-mod-warrior-edge-ui = { path = "../mods/warrior-edge-ui", default-features = false }
 toolbox-mod-warrior-scythe-counter = { path = "../mods/warrior-scythe-counter", default-features = false }
@@ -108,6 +111,7 @@ toolbox-mod-no-more-motes = { path = "../mods/no-more-motes" }
 toolbox-mod-nomoreinventorylag-master = { path = "../mods/nomoreinventorylag-master" }
 toolbox-mod-packet-logger = { path = "../mods/packet-logger" }
 toolbox-mod-party-deaths-notifier = { path = "../mods/party-deaths-notifier" }
+toolbox-mod-ping-remover-legacy = { path = "../mods/ping-remover-legacy" }
 toolbox-mod-pinger-js = { path = "../mods/pinger.js" }
 toolbox-mod-preset-switch = { path = "../mods/preset-switch" }
 toolbox-mod-priest-colors = { path = "../mods/priest-colors" }
@@ -119,6 +123,7 @@ toolbox-mod-tcc = { path = "../mods/tcc" }
 toolbox-mod-tera-guide = { path = "../mods/tera-guide" }
 toolbox-mod-tera-swear-words = { path = "../mods/tera-swear-words" }
 toolbox-mod-translate-chat = { path = "../mods/translate-chat" }
+toolbox-mod-translate-chat-ai = { path = "../mods/translate-chat-ai" }
 toolbox-mod-true-everful-nostrum = { path = "../mods/true-everful-nostrum" }
 toolbox-mod-warrior-edge-ui = { path = "../mods/warrior-edge-ui" }
 toolbox-mod-warrior-scythe-counter = { path = "../mods/warrior-scythe-counter" }

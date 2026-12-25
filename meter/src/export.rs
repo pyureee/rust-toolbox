@@ -29,21 +29,21 @@ pub fn rotation(
     let mut hits: Vec<_> = hits
         .iter()
         .filter(|hit| {
-            hit.source_player == Some(player) && aggregate::selected(hit, selection, range)
+            hit.source_player() == Some(player) && aggregate::selected(hit, selection, range)
         })
         .collect();
     hits.sort_by_key(|hit| hit.time);
     hits.into_iter()
         .map(|hit| RotationHit {
             time: ((hit.time - first_tick) / TICKS_PER_MILLISECOND) as i32,
-            kind: match hit.kind {
+            kind: match hit.kind() {
                 DamageKind::Damage => 1,
                 DamageKind::Heal => 2,
                 DamageKind::Mana => 3,
                 DamageKind::Counter => 4,
             },
-            crit: hit.critical,
-            dot: hit.periodic,
+            crit: hit.critical(),
+            dot: hit.periodic(),
             skill_id: pet_skill(hit).unwrap_or(hit.skill),
             amount: hit.amount.to_string(),
             target: (hit.target != u64::MAX).then(|| hit.target.to_string()),

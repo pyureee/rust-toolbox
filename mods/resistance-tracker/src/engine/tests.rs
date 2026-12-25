@@ -170,7 +170,7 @@ impl TestHarness {
             labels: Default::default(),
             reloadable: Default::default(),
             lancer_blocks_predicted: Default::default(),
-            pr_cache: Default::default(),
+            ping_cache: Default::default(),
         };
 
         let cmd_settings = settings_bank.get("command").unwrap();

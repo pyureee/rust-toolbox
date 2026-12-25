@@ -29,6 +29,8 @@ pub struct TextField {
     scroll: Pixels,
     /// The most letters that can be typed.
     most: Option<usize>,
+    /// Shows stars instead of the letters.
+    pub secret: bool,
 }
 
 impl EventEmitter<TextEvent> for TextField {}
@@ -47,6 +49,7 @@ impl TextField {
             selecting: false,
             scroll: px(0.),
             most: None,
+            secret: false,
         }
     }
     pub fn at_most(mut self, letters: usize) -> Self {
@@ -378,6 +381,9 @@ impl Render for TextField {
                         let style = window.text_style();
                         let text: gpui::SharedString = if input.text.is_empty() {
                             input.placeholder.clone().into()
+                        } else if input.secret {
+                            // One star for each byte, so the cursor stays where it is.
+                            "*".repeat(input.text.len()).into()
                         } else {
                             input.text.clone().into()
                         };

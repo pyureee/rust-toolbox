@@ -10,7 +10,7 @@ use toolbox_core::Dispatch;
 
 pub(crate) fn install(
     id: &str,
-    root: &Path,
+    _root: &Path,
     runtime: &mut Runtime,
     owner: &Owner,
     dispatch: &mut Dispatch,
@@ -19,7 +19,6 @@ pub(crate) fn install(
     services: &Services,
 ) -> Result<Port> {
     match id {
-        "ping-remover-legacy" => crate::prediction::app::install(root, runtime, owner, dispatch, chat, clock, services),
         "external-interface" => crate::external::install(runtime, owner, dispatch, chat, services),
         "library" => {
             let library = crate::library_state::Library::install(runtime, owner, dispatch, clock)?;

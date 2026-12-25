@@ -1269,6 +1269,28 @@ impl Controller {
             crate::broker_watcher::store::edit_watch(raw, id, edit)
         })
     }
+    /// Changes the settings of Translate Chat AI by its own rules.
+    pub fn edit_translate_ai(
+        &mut self,
+        note: &str,
+        change: impl FnOnce(&mut Value) -> Result<(), crate::translate_ai::services::Refused>,
+    ) -> Result<Value> {
+        use crate::translate_ai::{text::say, ID};
+        self.installed(ID, "Translate Chat AI")?;
+        self.mutate_settings(ID, &format!("[settings] Saved {ID}: {note}"), |raw| {
+            change(raw).map_err(|(why, blanks)| {
+                let blanks: Vec<&str> = blanks.iter().map(String::as_str).collect();
+                let why = say("en", why, &blanks);
+                anyhow::anyhow!("{}", why.strip_prefix("Error: ").unwrap_or(&why).trim_end_matches('.').to_owned())
+            })
+        })
+    }
+    /// Translate Chat AI in a game, if it runs in one, and where it keeps its translations.
+    pub fn translate_ai_desk(&self) -> (Option<Arc<toolbox_plugin::desk::Desk>>, PathBuf) {
+        use crate::translate_ai::{cache, ID};
+        let desk = self.engine.as_ref().and_then(|engine| engine.settings.desks.of(ID).pop());
+        (desk, cache::file(&self.module_settings_dir()))
+    }
     fn alert_folder(&self) -> PathBuf {
         crate::battle::config::folder(&self.module_settings_dir())
     }
@@ -1403,6 +1425,8 @@ impl Controller {
             let mut data = Self::read_separate_mod_config(&path)?;
             if id == "macro-maker" {
                 macro_settings::normalize_options(&mut data);
+            } else if id == "ping-remover-legacy" {
+                normalize_pr_options(&mut data);
             }
             return Ok(data);
         }
@@ -1434,6 +1458,8 @@ impl Controller {
                         config[other] = json!(false);
                     }
                 }
+            } else if id == "ping-remover-legacy" {
+                normalize_pr_options(&mut config);
             }
             if id == "ping-remover-legacy" && is_pr_nested_toggle(key) {
                 set_pr_nested_toggle(&mut config, key, value)?;
@@ -1507,6 +1533,13 @@ impl Controller {
         self.read_settings(id)
     }
 }
+fn normalize_pr_options(data: &mut Value) {
+    if let Some(object) = data.as_object_mut() {
+        if !object.get("sorc_arcane_pulse").is_some_and(Value::is_boolean) {
+            object.insert("sorc_arcane_pulse".into(), json!(true));
+        }
+    }
+}
 fn is_pr_nested_toggle(key: &str) -> bool {
     block_settings::skill_path(key).is_some() || matches!(
         key,
@@ -1545,6 +1578,9 @@ fn sync_snapshot_logs(logs: &mut Logs, engine: &Snapshot) {
         }
     }
     logs.seen.retain(|_, touched| *touched);
+    if logs.seen.is_empty() && logs.seen.capacity() > 64 {
+        logs.seen.shrink_to_fit();
+    }
 }
 
 fn push(logs: &mut Logs, level: &str, message: String) {
@@ -1984,11 +2020,22 @@ mod tests {
                 expected["repeaterEnabled"] = json!(true);
                 expected["repeaterOnlyInCombat"] = json!(false);
                 expected["toggleRepeaterKeyEnabled"] = json!(true);
+            } else if id == "ping-remover-legacy" {
+                expected["sorc_arcane_pulse"] = json!(true);
             }
             assert_eq!(ui.set_setting(id, "sample", json!(true)).unwrap(), expected);
         }
         let pr = "ping-remover-legacy";
         let pr_file = crate::desktop::settings_path(&root, pr).unwrap();
+        assert_eq!(ui.read_settings(pr).unwrap()["sorc_arcane_pulse"], true);
+        assert_eq!(
+            ui.set_setting(pr, "sorc_arcane_pulse", json!(false)).unwrap()["sorc_arcane_pulse"],
+            false
+        );
+        assert_eq!(
+            ui.set_setting(pr, "sorc_arcane_pulse", json!(true)).unwrap()["sorc_arcane_pulse"],
+            true
+        );
         let block = "zerk_auto_block.skills.15-10";
         let mut config = ui.read_settings(pr).unwrap();
         config["zerk_auto_block"] = json!({"enabled":true,"skills":{"15-10":true,"15-11":true}});

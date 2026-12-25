@@ -12,6 +12,8 @@ pub fn defaults() -> Value {
         "enabled": true,
         // "power" or "crit". Not in the original.
         "multi_nostrum": "crit",
+        // Not in the original either.
+        "canephora": false,
         // Saved and shown by the original, but nothing in it ever reads this.
         "hide_duration": true,
         "hide_message": true,
@@ -48,16 +50,20 @@ mod tests {
     fn saved_settings_of_every_version_are_kept_like_in_the_original() {
         assert_eq!(load(None), defaults());
         let mine = json!({
-            "enabled":false,"multi_nostrum":"power","hide_duration":false,"hide_message":false,"keep_resurrection_invincibility":true,
+            "enabled":false,"multi_nostrum":"power","canephora":true,"hide_duration":false,"hide_message":false,"keep_resurrection_invincibility":true,
             "dungeon_only":true,"civil_unrest":true,"interval":750
         });
         assert_eq!(load(Some(json!({"version":3,"data":mine}))), mine);
-        // Files from before the choice get the usual one, whatever their version.
+        // Files from before the choice and the potion get the usual ones, whatever their version.
         for version in 1..=3 {
             let mut old = mine.clone();
-            old.as_object_mut().unwrap().remove("multi_nostrum");
+            old.as_object_mut().unwrap().retain(|key, _| !["multi_nostrum", "canephora"].contains(&key.as_str()));
             let loaded = load(Some(json!({"version":version,"data":old})));
-            assert_eq!((&loaded["multi_nostrum"], &loaded["interval"]), (&json!("crit"), &json!(750)), "{version}");
+            assert_eq!(
+                (&loaded["multi_nostrum"], &loaded["canephora"], &loaded["interval"]),
+                (&json!("crit"), &json!(false), &json!(750)),
+                "{version}"
+            );
         }
         // Newer switches start off, whatever an older file says about them.
         let mut second = mine.clone();

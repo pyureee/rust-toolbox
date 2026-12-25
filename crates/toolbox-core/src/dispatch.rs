@@ -302,14 +302,14 @@ impl Dispatch {
     }
     pub fn definition_writeable(&self, name: &str, version: u32) -> Result<bool> {
         if self.dynamic_defs.get(name).is_some_and(|versions| versions.contains_key(&version)) { return Ok(true); }
-        Ok(self.catalog.resolve_definition(name, Some(version))?.writeable)
+        Ok(self.catalog.resolve_meta(name, Some(version))?.writeable)
     }
     fn latest_version_for(&self, name: &str) -> Option<u32> {
         let base = self
             .catalog
-            .resolve_definition(name, None)
+            .resolve_meta(name, None)
             .ok()
-            .map(|definition| definition.version);
+            .map(|meta| meta.version);
         let dynamic = self
             .dynamic_defs
             .get(name)
@@ -336,7 +336,7 @@ impl Dispatch {
         }
     }
     pub fn definition_source(&self,name:&str,version:u32)->Result<String>{if let Some(source)=self.dynamic_sources.get(&(name.into(),version)){return Ok(source.clone());}Ok(self.catalog.resolve_definition(name,Some(version))?.raw_source.clone())}
-    pub fn definition_readable(&self,name:&str,version:u32)->Result<bool>{if self.dynamic_defs.get(name).is_some_and(|versions|versions.contains_key(&version)){return Ok(true);}Ok(self.catalog.resolve_definition(name,Some(version))?.readable)}
+    pub fn definition_readable(&self,name:&str,version:u32)->Result<bool>{if self.dynamic_defs.get(name).is_some_and(|versions|versions.contains_key(&version)){return Ok(true);}Ok(self.catalog.resolve_meta(name,Some(version))?.readable)}
     pub fn named_map(&self,kind:&str)->BTreeMap<String,u16>{match kind{"protocol"=>self.name_to_code.iter().map(|(name,&code)|(name.to_string(),code)).collect(),"sysmsg"=>self.sysmsg_name_to_code.clone(),_=>BTreeMap::new()}}
     pub fn new(
         catalog: Arc<ProtocolCatalog>,
@@ -360,8 +360,8 @@ impl Dispatch {
             if padding_table.has_padding(protocol_version, name) {
                 padded_opcodes.set(code,true);
             }
-            if let Ok(def) = catalog.resolve_definition(name, None) {
-                code_latest_version.insert(code, def.version);
+            if let Ok(meta) = catalog.resolve_meta(name, None) {
+                code_latest_version.insert(code, meta.version);
             }
             code_to_name.insert(code, name.clone());
         }
@@ -478,17 +478,17 @@ impl Dispatch {
             self.catalog.resolve_definition(name, Some(ver))?
         } else {
             // A cached older version must never shadow a newer base or override.
-            let base = self.catalog.resolve_definition(name, None);
+            let base = self.catalog.resolve_meta(name, None);
             if let Some((&ver, def)) = dynamic.and_then(|defs| defs.last_key_value()) {
                 if base.as_ref().map_or(true, |base| ver >= base.version) {
                     return Ok((ver, Arc::clone(def)));
                 }
             }
-            let def = base?;
-            if let Some(hit) = cached(def.version) {
+            let meta = base?;
+            if let Some(hit) = cached(meta.version) {
                 return Ok(hit);
             }
-            def
+            self.catalog.resolve_definition(name, Some(meta.version))?
         };
         let ver = def.version;
 
@@ -511,7 +511,7 @@ impl Dispatch {
     /// shared catalog or evaluating executable definition code.
     pub fn add_definition(&mut self,name:&str,version:u32,source:&str,overwrite:bool)->Result<bool>{
         anyhow::ensure!(!name.is_empty()&&name.chars().all(|character|character.is_ascii_alphanumeric()||character=='_'),"Invalid protocol definition name");
-        let existing=self.dynamic_defs.get(name).is_some_and(|versions|versions.contains_key(&version))||self.catalog.resolve_definition(name,Some(version)).is_ok();
+        let existing=self.dynamic_defs.get(name).is_some_and(|versions|versions.contains_key(&version))||self.catalog.resolve_meta(name,Some(version)).is_ok();
         if existing&&!overwrite{return Ok(false);}
         let padding=self.check_integrity&&self.padding_table.has_padding(self.protocol_version,name);
         let compiled=Arc::new(compile_def_str(source,padding)?);

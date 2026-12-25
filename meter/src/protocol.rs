@@ -469,7 +469,7 @@ impl State {
                 Kind::Npc { zone, template, .. } => {
                     let area = self.catalog.npc_area(zone, template);
                     if !area.is_empty() {
-                        Some(area.to_owned())
+                        Some(area.into_owned())
                     } else {
                         self.catalog
                             .location_for_continent(zone)
@@ -1318,7 +1318,7 @@ impl State {
                 let info = self.catalog.npcs.get(&(zone, template));
                 let mut entity = Entity::new(
                     id,
-                    info.map_or_else(
+                    info.as_ref().map_or_else(
                         || format!("Npc {zone} {template}"),
                         |info| info.name.to_string(),
                     ),
@@ -1327,13 +1327,13 @@ impl State {
                         template,
                         boss: self.detected_bosses.contains(&id)
                             || self.detected_templates.contains(&(zone, template))
-                            || (!self.gauge_only && info.is_some_and(|info| info.boss)),
+                            || (!self.gauge_only && info.as_ref().is_some_and(|info| info.boss)),
                     },
                 );
                 entity.owner = integer(packet, &["owner", "ownerId", "ownerGameId"])
                     .and_then(|id| u64::try_from(id).ok())
                     .filter(|id| *id != 0);
-                entity.hp = info.map_or(0, |info| info.max_hp);
+                entity.hp = info.as_ref().map_or(0, |info| info.max_hp);
                 entity.max_hp = entity.hp;
                 if let Some(loc) = point(packet, &["loc"]) {
                     entity.position = loc;
@@ -1585,7 +1585,7 @@ impl State {
             "S_ABNORMALITY_BEGIN" | "S_ABNORMALITY_REFRESH" => {
                 let target = uint(packet, &["target"])?;
                 let id = uint(packet, &["id"])? as u32;
-                if !self.catalog.hotdots.get(id).show {
+                if !self.catalog.hotdots.is_show(id) {
                     return Ok(());
                 }
                 let source = if name == "S_ABNORMALITY_REFRESH" {

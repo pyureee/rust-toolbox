@@ -12,6 +12,7 @@ param(
     [switch]$Offline,
     [string]$KeyFile,
     [string]$ReleaseInputs,
+    [string]$ModsFrom,
     [string]$NotesFile
 )
 
@@ -122,7 +123,9 @@ try {
         $null = New-Item -ItemType Directory -Path $run
         $null = Get-GitHubBuild '.github/workflows/app.yml' $commit 'app' $files
     } else {
-        & "$PSScriptRoot\build-release.ps1" -ReleaseInputs $ReleaseInputs -OutputDirectory $run -Offline:$Offline
+        $buildArgs = @{ ReleaseInputs = $ReleaseInputs; OutputDirectory = $run; Offline = $Offline }
+        if ($ModsFrom) { $buildArgs.ModsFrom = $ModsFrom }
+        & "$PSScriptRoot\build-release.ps1" @buildArgs
     }
     $archive = Join-Path $files 'rust-toolbox-update.zip'
     & $tool update-sign --archive $archive --version $version --key $KeyFile --out $signed

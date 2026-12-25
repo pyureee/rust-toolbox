@@ -830,7 +830,7 @@ mod tests {
                 labels: Default::default(),
                 reloadable: Default::default(),
                 lancer_blocks_predicted: Default::default(),
-                pr_cache: Default::default(),
+                ping_cache: Default::default(),
             };
             let offered = host::services(ID, &native_services);
             let mut plugin_runtime = host::runtime(&runtime);

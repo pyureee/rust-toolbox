@@ -10,18 +10,13 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use toolbox_native::input::{Binding, Gesture};
-#[allow(dead_code)]
-#[path = "../src/compact_attributes.rs"]
-mod compact_attributes;
+use toolbox_native::{
+    compact_attributes::{Pool, Row},
+    input::{Binding, Gesture},
+    snapshot_value::SnapshotValue,
+};
 #[path = "../../crates/toolbox-input/src/repeat.rs"]
 mod repeat;
-#[path = "../src/snapshot_value.rs"]
-mod snapshot_value;
-use compact_attributes::{Pool,Row};
-#[cfg(feature="memory-profile")]
-mod memory_profile {pub use toolbox_native::memory_profile::*;}
-use snapshot_value::SnapshotValue;
 struct Counted;
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 static CALLS: AtomicUsize = AtomicUsize::new(0);
@@ -127,8 +122,10 @@ fn copies() -> Value {
 fn reset_memory() -> Value {
     use toolbox_meter::{combat::{Hit,Meter,DamageKind},aggregate::Selection};
     let mut meter=Meter::default();
-    meter.hits.resize(100_000,Hit { time:0,source:1,target:2,source_player:None,target_player:None,amount:1,skill:360100,
-        kind:DamageKind::Damage,critical:false,periodic:false,direction:0,pet:None });
+    meter.hits.resize(
+        100_000,
+        Hit::new(0, 1, 2, None, None, 1, 360100, DamageKind::Damage, false, false, 0, None),
+    );
     let before=meter.hits.capacity()*std::mem::size_of::<Hit>();
     meter.reset();
     let after=meter.hits.capacity()*std::mem::size_of::<Hit>();

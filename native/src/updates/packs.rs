@@ -37,8 +37,31 @@ pub struct Pack {
     files: Vec<Blob>,
 }
 
+#[derive(Deserialize)]
+struct PackHeader {
+    id: String,
+    archive: String,
+    size: u64,
+    sha256: String,
+}
+
+const MOD_PACKS_JSON: &str = include_str!("../../../release/mod-packs.json");
+
+/// Keeps only the lightweight pack headers permanently in memory; the 2,100+ file
+/// entries are parsed on demand and immediately dropped after each check/install.
 static PACKS: LazyLock<Vec<Pack>> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../../release/mod-packs.json")).expect("mod-packs.json is valid")
+    let headers: Vec<PackHeader> =
+        serde_json::from_str(MOD_PACKS_JSON).expect("mod-packs.json is valid");
+    headers
+        .into_iter()
+        .map(|h| Pack {
+            id: h.id,
+            archive: h.archive,
+            size: h.size,
+            sha256: h.sha256,
+            files: Vec::new(),
+        })
+        .collect()
 });
 pub fn all() -> &'static [Pack] {
     &PACKS
@@ -48,6 +71,21 @@ pub fn find(id: &str) -> Option<&'static Pack> {
 }
 
 impl Pack {
+    /// Borrows `self.files` if already populated (e.g. from `make()` in tests), otherwise
+    /// parses only this pack's file list from `mod-packs.json` and drops it on return.
+    fn with_files<R>(&self, f: impl FnOnce(&[Blob]) -> R) -> R {
+        if !self.files.is_empty() {
+            return f(&self.files);
+        }
+        let packs: Vec<Pack> =
+            serde_json::from_str(MOD_PACKS_JSON).expect("mod-packs.json is valid");
+        let files = packs
+            .into_iter()
+            .find(|p| p.id == self.id)
+            .map(|p| p.files)
+            .unwrap_or_default();
+        f(&files)
+    }
     fn blob(&self) -> Blob {
         Blob { path: String::new(), size: self.size, sha256: self.sha256.clone() }
     }
@@ -60,56 +98,72 @@ impl Pack {
     /// Whether `staged` still has everything that isn't in place yet.
     pub(crate) fn can_continue(&self, root: &Path) -> bool {
         let (staged, folder) = (self.staged(root), self.folder(root));
-        fs::read_to_string(staged.join(MARKER)).is_ok_and(|marker| marker == self.sha256)
-            && self.files.iter().all(|file| {
+        if !fs::read_to_string(staged.join(MARKER)).is_ok_and(|marker| marker == self.sha256) {
+            return false;
+        }
+        self.with_files(|files| {
+            files.iter().all(|file| {
                 [&staged, &folder].iter().any(|at| {
-                    fs::metadata(under(at, &file.path)).is_ok_and(|info| info.is_file() && info.len() == file.size)
+                    fs::metadata(under(at, &file.path))
+                        .is_ok_and(|info| info.is_file() && info.len() == file.size)
                 })
             })
+        })
     }
     fn validate(&self) -> Result<()> {
-        ensure!(!self.files.is_empty(), "{} lists no files", self.id);
-        let mut seen = HashSet::new();
-        for file in &self.files {
-            check_path(&format!("modules/{}/{}", self.id, file.path))?;
-            ensure!(seen.insert(file.path.to_ascii_lowercase()), "{} is listed twice", file.path);
-        }
-        Ok(())
+        self.with_files(|files| {
+            ensure!(!files.is_empty(), "{} lists no files", self.id);
+            let mut seen = HashSet::new();
+            for file in files {
+                check_path(&format!("modules/{}/{}", self.id, file.path))?;
+                ensure!(
+                    seen.insert(file.path.to_ascii_lowercase()),
+                    "{} is listed twice",
+                    file.path
+                );
+            }
+            Ok(())
+        })
     }
     /// Whether every file is in `folder` (a mod's own folder). Files that came with an
     /// older Toolbox have no marker and count as they are; ones from a pack must be from this one.
     pub fn is_in(&self, folder: &Path) -> bool {
+        if !folder.is_dir() {
+            return false;
+        }
         let marker = fs::read_to_string(folder.join(MARKER)).ok();
         let exact = marker.is_some();
         !marker.is_some_and(|marker| marker.trim() != self.sha256) && self.all_there(folder, exact)
     }
     /// Lists folders instead of looking at each file: Shinra Meter alone has 2,000.
     fn all_there(&self, folder: &Path, same_size: bool) -> bool {
-        let mut listed: HashMap<&str, HashMap<String, u64>> = HashMap::new();
-        self.files.iter().all(|file| {
-            let (rel_dir, name) = match file.path.rsplit_once('/') {
-                Some((dir, name)) => (dir, name),
-                None => ("", file.path.as_str()),
-            };
-            let names = listed.entry(rel_dir).or_insert_with(|| {
-                let dir = if rel_dir.is_empty() {
-                    folder.to_path_buf()
-                } else {
-                    under(folder, rel_dir)
+        self.with_files(|files| {
+            let mut listed: HashMap<&str, HashMap<String, u64>> = HashMap::new();
+            files.iter().all(|file| {
+                let (rel_dir, name) = match file.path.rsplit_once('/') {
+                    Some((dir, name)) => (dir, name),
+                    None => ("", file.path.as_str()),
                 };
-                fs::read_dir(dir)
-                    .into_iter()
-                    .flatten()
-                    .flatten()
-                    .filter_map(|entry| {
-                        let info = entry.metadata().ok().filter(|info| info.is_file())?;
-                        Some((entry.file_name().to_string_lossy().to_lowercase(), info.len()))
-                    })
-                    .collect()
-            });
-            names
-                .get(&name.to_lowercase())
-                .is_some_and(|size| !same_size || *size == file.size)
+                let names = listed.entry(rel_dir).or_insert_with(|| {
+                    let dir = if rel_dir.is_empty() {
+                        folder.to_path_buf()
+                    } else {
+                        under(folder, rel_dir)
+                    };
+                    fs::read_dir(dir)
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .filter_map(|entry| {
+                            let info = entry.metadata().ok().filter(|info| info.is_file())?;
+                            Some((entry.file_name().to_string_lossy().to_lowercase(), info.len()))
+                        })
+                        .collect()
+                });
+                names
+                    .get(&name.to_lowercase())
+                    .is_some_and(|size| !same_size || *size == file.size)
+            })
         })
     }
     pub fn is_ready(&self, root: &Path) -> bool {
@@ -119,40 +173,43 @@ impl Pack {
     /// so that a later version can tell whether they changed.
     pub(crate) fn mark(&self, root: &Path) {
         let folder = self.folder(root);
-        if !folder.join(MARKER).exists() && self.all_there(&folder, true) {
+        if folder.is_dir() && !folder.join(MARKER).exists() && self.all_there(&folder, true) {
             let _ = fs::write(folder.join(MARKER), &self.sha256);
         }
     }
     /// Moves the files that are in `from` to `to`, both a mod's own folder.
     pub(crate) fn move_files(&self, from: &Path, to: &Path) -> Result<()> {
-        for path in self.files.iter().map(|file| file.path.as_str()).chain([MARKER]) {
-            let (from, to) = (under(from, path), under(to, path));
-            if from.is_file() {
-                fs::create_dir_all(to.parent().context("No folder")?)?;
-                fs::rename(&from, &to).with_context(|| format!("Moving {}", to.display()))?;
+        self.with_files(|files| {
+            for path in files.iter().map(|file| file.path.as_str()).chain([MARKER]) {
+                let (from, to) = (under(from, path), under(to, path));
+                if from.is_file() {
+                    fs::create_dir_all(to.parent().context("No folder")?)?;
+                    fs::rename(&from, &to).with_context(|| format!("Moving {}", to.display()))?;
+                }
             }
-        }
-        self.prune(from);
-        Ok(())
+            self.prune_files(from, files);
+            Ok(())
+        })
     }
     /// Deletes the files from a mod's folder. Changed files and anything else in there stay.
     pub(crate) fn delete_from(&self, folder: &Path) {
         if !folder.is_dir() {
             return;
         }
-        for file in &self.files {
-            let path = under(folder, &file.path);
-            if fs::metadata(&path).is_ok_and(|info| info.is_file() && info.len() == file.size) {
-                let _ = fs::remove_file(path);
+        self.with_files(|files| {
+            for file in files {
+                let path = under(folder, &file.path);
+                if fs::metadata(&path).is_ok_and(|info| info.is_file() && info.len() == file.size) {
+                    let _ = fs::remove_file(path);
+                }
             }
-        }
-        let _ = fs::remove_file(folder.join(MARKER));
-        self.prune(folder);
+            let _ = fs::remove_file(folder.join(MARKER));
+            self.prune_files(folder, files);
+        });
     }
     /// Removes the folders that are empty now, `folder` too.
-    fn prune(&self, folder: &Path) {
-        let mut folders: Vec<PathBuf> = self
-            .files
+    fn prune_files(&self, folder: &Path, files: &[Blob]) {
+        let mut folders: Vec<PathBuf> = files
             .iter()
             .flat_map(|file| {
                 let path = under(folder, &file.path);
@@ -210,7 +267,7 @@ pub(super) fn fetch(root: &Path, current: &str, pack: &Pack, url: &str, progress
     let files = incoming.path().join("files");
     // Not flushed file by file: 2,000 small icons would take minutes on a hard disk, and
     // every file is checked again before it is used.
-    stage::extract(&archive, &pack.files, &files, false)?;
+    pack.with_files(|expected_files| stage::extract(&archive, expected_files, &files, false))?;
     fs::write(files.join(MARKER), &pack.sha256)?;
     super::install::discard(root, &staged)?;
     fs::create_dir_all(staged.parent().context("No folder")?)?;
@@ -231,27 +288,30 @@ pub(super) fn place_pack(root: &Path, pack: &Pack) -> Result<()> {
         file_hash(path).is_ok_and(|(size, sha256)| size == file.size && sha256 == file.sha256)
     };
     // Look at everything before changing anything.
-    for file in &pack.files {
-        let new = under(&staged, &file.path);
-        // It is in place already if an earlier try stopped halfway.
-        let at = if new.is_file() { new } else { under(&folder, &file.path) };
-        if !intact(&at, file) {
-            let _ = super::install::discard(root, &staged);
-            return Err(anyhow!("The download is damaged. Try again"));
+    pack.with_files(|files| {
+        for file in files {
+            let new = under(&staged, &file.path);
+            // It is in place already if an earlier try stopped halfway.
+            let at = if new.is_file() { new } else { under(&folder, &file.path) };
+            if !intact(&at, file) {
+                let _ = super::install::discard(root, &staged);
+                return Err(anyhow!("The download is damaged. Try again"));
+            }
         }
-    }
-    let _still = crate::disk_space::wait();
-    // Until all of them are in place, files from two versions must not pass as one.
-    fs::create_dir_all(&folder)?;
-    fs::write(folder.join(MARKER), "incomplete")?;
-    for file in &pack.files {
-        let (new, target) = (under(&staged, &file.path), under(&folder, &file.path));
-        if new.is_file() {
-            fs::create_dir_all(target.parent().context("No folder")?)?;
-            fs::rename(&new, &target)
-                .with_context(|| format!("Couldn't replace {}. Close TERA and try again", file.path))?;
+        let _still = crate::disk_space::wait();
+        // Until all of them are in place, files from two versions must not pass as one.
+        fs::create_dir_all(&folder)?;
+        fs::write(folder.join(MARKER), "incomplete")?;
+        for file in files {
+            let (new, target) = (under(&staged, &file.path), under(&folder, &file.path));
+            if new.is_file() {
+                fs::create_dir_all(target.parent().context("No folder")?)?;
+                fs::rename(&new, &target)
+                    .with_context(|| format!("Couldn't replace {}. Close TERA and try again", file.path))?;
+            }
         }
-    }
+        Ok(())
+    })?;
     fs::write(folder.join(MARKER), &pack.sha256)?;
     let _ = super::install::discard(root, &staged);
     Ok(())

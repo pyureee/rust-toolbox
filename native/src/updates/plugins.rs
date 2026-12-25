@@ -362,6 +362,59 @@ fn get(root: &Path, current: &str, entry: &Entry, base: &str, progress: &mut dyn
     fs::copy(folder.join(LIST), folder.join(format!("{}.json", entry.name())))?;
     Ok(())
 }
+/// Installs mods from signed local files in [`super::packs::LOCAL_FOLDER`] (`mods.json` and
+/// `<id>-<version>-<kit>.dll`), without network access. Used to bundle starter plugins into
+/// fresh installs.
+pub fn install_local(root: &Path, ids: &[&str]) -> Result<()> {
+    install_local_with(root, ids, UPDATE_PUBLIC_KEY, true)
+}
+fn install_local_with(root: &Path, ids: &[&str], key: &str, verify_load: bool) -> Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let local = root.join(super::packs::LOCAL_FOLDER);
+    let list_bytes = fs::read(local.join(LIST))
+        .with_context(|| format!("Missing {} in {}", LIST, local.display()))?;
+    let list = read(&list_bytes, key)?;
+    let folder = root.join(FOLDER);
+    write(&folder.join(LIST), &list_bytes)?;
+    for id in ids {
+        let entry = list
+            .newest(id)
+            .with_context(|| format!("{id} isn't in {LIST} for this version of Rust Toolbox (kit {KIT})"))?;
+        let source = local.join(entry.file());
+        let (size, sha256) = file_hash(&source)
+            .with_context(|| format!("Missing {} in {}", entry.file(), local.display()))?;
+        ensure!(
+            size == entry.size && sha256 == entry.sha256,
+            "{} does not match the signed {LIST}",
+            entry.file()
+        );
+        let target = folder.join(entry.file());
+        let good = |path: &Path| file_hash(path).is_ok_and(|(s, h)| s == entry.size && h == entry.sha256);
+        if !good(&target) {
+            let incoming = tempfile::Builder::new().prefix("incoming-").tempdir_in(&folder)?;
+            let staged = incoming.path().join("mod.dll");
+            fs::copy(&source, &staged)?;
+            let _ = fs::remove_file(&target);
+            fs::rename(&staged, &target)
+                .with_context(|| format!("Couldn't place {}", entry.file()))?;
+        }
+        write(&folder.join(format!("{}.json", entry.name())), &list_bytes)?;
+        let installed = installed_with(root, id, key)
+            .with_context(|| format!("{id} failed installation check"))?;
+        let _held = installed.open_checked()?;
+        if verify_load {
+            let plugin = crate::plugins::load(&installed.path, id)?;
+            ensure!(
+                unsafe { plugin.version.get() } == installed.version,
+                "{id} isn't version {}",
+                installed.version
+            );
+        }
+    }
+    Ok(())
+}
 /// Deletes every version of a mod right away, so that it has to be downloaded again.
 pub fn delete(root: &Path, id: &str) {
     let folder = root.join(FOLDER);
@@ -664,5 +717,40 @@ mod tests {
         shop.publish(8, &[("1.0.1", NOW, "new")]);
         shop.download().unwrap();
         assert_eq!(shop.installed().unwrap().version, "1.0.1");
+    }
+
+    #[test]
+    fn starter_plugins_are_installed_offline_and_checked() {
+        let shop = Shop::open();
+        let local = shop.root.path().join(super::super::packs::LOCAL_FOLDER);
+        fs::create_dir_all(&local).unwrap();
+        let pr = Shop::entry("ping-remover-legacy", "1.0.0", NOW, "pr-body");
+        let list = shop.list_of(7, vec![pr.clone()]);
+        // Missing mods.json fails.
+        assert!(install_local_with(shop.root.path(), &["ping-remover-legacy"], &shop.public, false).is_err());
+        // Missing DLL fails.
+        fs::write(local.join(LIST), &list).unwrap();
+        assert!(install_local_with(shop.root.path(), &["ping-remover-legacy"], &shop.public, false).is_err());
+        // Tampered DLL fails.
+        fs::write(local.join(pr.file()), "wrong-bytes").unwrap();
+        assert!(install_local_with(shop.root.path(), &["ping-remover-legacy"], &shop.public, false).is_err());
+        // Wrong kit fails.
+        let other_kit = Shop::entry("ping-remover-legacy", "1.0.0", OTHER, "pr-body");
+        fs::write(local.join(LIST), shop.list_of(8, vec![other_kit.clone()])).unwrap();
+        fs::write(local.join(other_kit.file()), "pr-body").unwrap();
+        assert!(install_local_with(shop.root.path(), &["ping-remover-legacy"], &shop.public, false).is_err());
+        // Wrong signature fails.
+        let other_shop = Shop::open();
+        fs::write(local.join(LIST), other_shop.list_of(9, vec![pr.clone()])).unwrap();
+        fs::write(local.join(pr.file()), "pr-body").unwrap();
+        assert!(install_local_with(shop.root.path(), &["ping-remover-legacy"], &shop.public, false).is_err());
+        // Valid signed list + matching DLL installs cleanly offline.
+        fs::write(local.join(LIST), &list).unwrap();
+        install_local_with(shop.root.path(), &["ping-remover-legacy"], &shop.public, false).unwrap();
+        let installed = installed_with(shop.root.path(), "ping-remover-legacy", &shop.public).unwrap();
+        assert_eq!(installed.version, "1.0.0");
+        installed.open_checked().unwrap();
+        assert!(shop.root.path().join(FOLDER).join(LIST).is_file());
+        assert!(shop.root.path().join(FOLDER).join(format!("{}.json", pr.name())).is_file());
     }
 }

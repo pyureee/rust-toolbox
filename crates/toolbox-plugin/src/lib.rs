@@ -53,10 +53,22 @@ pub mod session {
     pub use crate::api::ClientServices;
 }
 pub mod query {
-    pub use crate::api::Request;
+    pub use crate::api::{RawParser, Request, StreamReply};
     pub type Broker = dyn crate::api::Broker;
     pub type Ticket = Box<dyn crate::api::Ticket>;
+    pub type StreamTicket = Box<dyn crate::api::StreamTicket>;
     pub type WakeRegistration = Box<dyn crate::api::WakeRegistration>;
+    /// Runs `parser` inside the mod with panic containment before returning a streamed reply.
+    pub fn streamed_parser<F>(parser: F) -> RawParser
+    where
+        F: FnOnce(&serde_json::value::RawValue) -> std::result::Result<Box<dyn std::any::Any + Send>, String>
+            + Send
+            + 'static,
+    {
+        Box::new(move |raw| {
+            crate::caught(|| parser(raw)).unwrap_or_else(|panic| Err(format!("query parser panicked: {panic}")))
+        })
+    }
 }
 pub mod client_data {
     pub use crate::api::Attributes;

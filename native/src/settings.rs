@@ -284,6 +284,7 @@ impl Settings {
                 Some(2.0),
                 json!({"enabled":true,"sourceLang":"auto","targetLang":"en","sendMode":false,"sendLang":"en"}),
             ),
+            crate::translate_ai::ID => (Some(crate::translate_ai::options::VERSION), crate::translate_ai::options::defaults()),
             "dynamic-day" => (Some(3.0), crate::dynamic_day::defaults()),
             crate::camera_control::ID => {
                 (Some(crate::camera_control::VERSION), crate::camera_control::defaults())
@@ -346,6 +347,9 @@ impl Settings {
                                         saved["data"]["sendLang"] = json!("en");
                                     }
                                 }
+                                crate::translate_ai::ID => {
+                                    saved["data"] = crate::translate_ai::options::migrate_settings(previous, saved["data"].take());
+                                }
                                 "dynamic-day" => {
                                     if previous < 2.0 {
                                         saved["data"]["staticTime"] = json!("night");
@@ -366,8 +370,10 @@ impl Settings {
                                             saved["data"][key] = json!(false);
                                         }
                                     }
-                                    if saved["data"].get("multi_nostrum").is_none() {
-                                        saved["data"]["multi_nostrum"] = defaults["multi_nostrum"].clone();
+                                    for key in ["multi_nostrum", "canephora"] {
+                                        if saved["data"].get(key).is_none() {
+                                            saved["data"][key] = defaults[key].clone();
+                                        }
                                     }
                                 }
                                 "tera-guide" => {
@@ -448,6 +454,8 @@ impl Settings {
                         } else if id == "resistance-tracker" {
                             saved["data"] =
                                 crate::resistance_tracker::migrate_settings(saved["data"].take());
+                        } else if id == crate::translate_ai::ID {
+                            saved["data"] = crate::translate_ai::options::migrate_settings(target, saved["data"].take());
                         } else if id == crate::aacoin::ID {
                             saved["data"] = crate::aacoin::migrate_settings(saved["data"].take());
                         } else if id == crate::auto_ice_lances::ID {
@@ -477,6 +485,7 @@ impl Settings {
                         .extend(saved.as_object().unwrap().clone());
                     let data = match id {
                         "resistance-tracker" => crate::resistance_tracker::migrate_settings(data),
+                        crate::translate_ai::ID => crate::translate_ai::options::migrate_settings(target, data),
                         crate::aacoin::ID => crate::aacoin::migrate_settings(data),
                         crate::auto_ice_lances::ID => crate::auto_ice_lances::migrate_settings(data),
                         crate::sorc_arcane_pulse_charge::ID => {

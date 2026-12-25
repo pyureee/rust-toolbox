@@ -928,9 +928,14 @@ impl Render for MeterWindow {
         let empty =
             active.is_none_or(|view| view.summary.players.is_empty() && view.encounters.is_empty());
         let footer = self.hovered && !p.click_through;
-        if s.to_bits() != self.measure_scale_bits || self.measure_cache.len() > 2048 {
+        if s.to_bits() != self.measure_scale_bits || self.measure_cache.len() > 256 {
             self.measure_cache.clear();
+            self.measure_cache.shrink_to(64);
             self.measure_scale_bits = s.to_bits();
+        }
+        if empty && !self.measure_cache.is_empty() {
+            self.measure_cache.clear();
+            self.measure_cache.shrink_to(64);
         }
         let mut measure_cached = |text: &str| -> f32 {
             if let Some(&w) = self.measure_cache.get(text) {

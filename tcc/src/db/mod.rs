@@ -72,6 +72,42 @@ impl Dungeon {
     pub fn max_entries(&self, elite: bool) -> i32 { self.max_base_runs * if elite && self.doubles_on_elite { 2 } else { 1 } }
 }
 impl Db {
+    pub fn shrink_to_fit(&mut self) {
+        self.abnormalities.shrink_to_fit();
+        self.items.shrink_to_fit();
+        for item in self.items.values_mut() {
+            item.name.shrink_to_fit();
+            item.icon.shrink_to_fit();
+        }
+        self.skills.shrink_to_fit();
+        for skills in self.skills.values_mut() {
+            for skill in skills.values_mut() {
+                skill.name.shrink_to_fit();
+                skill.tooltip.shrink_to_fit();
+                skill.icon.shrink_to_fit();
+                skill.detail.shrink_to_fit();
+            }
+        }
+        self.monsters.shrink_to_fit();
+        for monster in self.monsters.values_mut() {
+            monster.name.shrink_to_fit();
+        }
+        self.zones.shrink_to_fit();
+        self.regions.shrink_to_fit();
+        self.messages.shrink_to_fit();
+        self.quests.shrink_to_fit();
+        self.guild_quests.shrink_to_fit();
+        self.social.shrink_to_fit();
+        self.benefits.shrink_to_fit();
+        self.achievements.shrink_to_fit();
+        self.achievement_grades.shrink_to_fit();
+        self.item_exp.shrink_to_fit();
+        for inner in self.item_exp.values_mut() {
+            inner.shrink_to_fit();
+        }
+        self.achievement_names.shrink_to_fit();
+        self.servers.shrink_to_fit();
+    }
     pub fn is_loaded(&self) -> bool { !self.language.is_empty() }
     pub fn abnormality(&self, id: u32) -> Option<&Arc<Abnormality>> { self.abnormalities.get(&id) }
     /// The effect of a passive ability as a skill (`TryGetPassivitySkill`).

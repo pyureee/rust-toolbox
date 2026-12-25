@@ -123,13 +123,13 @@ pub fn snapshot(
         member["aggro"] = json!((aggro * 100 / interval).to_string());
         let mut ordered: Vec<_> = hits
             .iter()
-            .filter(|hit| hit.source_player == Some(key))
+            .filter(|hit| hit.source_player() == Some(key))
             .collect();
         ordered.sort_by_key(|hit| hit.time);
         let raw_skill_log: Vec<_> = ordered.iter().map(|hit| skill(hit, begin, false)).collect();
         let mut received: Vec<_> = hits
             .iter()
-            .filter(|hit| hit.target_player == Some(key))
+            .filter(|hit| hit.target_player() == Some(key))
             .collect();
         received.sort_by_key(|hit| hit.time);
         let mut record = member.clone();
@@ -143,7 +143,7 @@ pub fn snapshot(
         let abnormal: Vec<_> = meter
             .buffs
             .iter()
-            .filter(|((owner, id), _)| *owner == actor.id && catalog.hotdots.get(*id).buff)
+            .filter(|((owner, id), _)| *owner == actor.id && catalog.hotdots.is_buff_flag(*id))
             .flat_map(|((_, id), timeline)| spans(*id, timeline, begin, end))
             .collect();
         record["abnormals"] = json!(abnormal);
@@ -267,7 +267,7 @@ pub fn snapshot(
         let abnormal: Vec<_> = meter
             .buffs
             .iter()
-            .filter(|((owner, id), _)| *owner == actor.id && catalog.hotdots.get(*id).debuff)
+            .filter(|((owner, id), _)| *owner == actor.id && catalog.hotdots.is_debuff_flag(*id))
             .flat_map(|((_, id), timeline)| spans(*id, timeline, begin, end))
             .collect();
         mobs.push(json!({"entityId":actor.id.to_string(),"huntingZoneId":zone,"templateId":template,"abnormals":abnormal}));
@@ -284,7 +284,7 @@ pub fn snapshot(
     }
     Ok(Fight {
         boss: entity.name.clone(),
-        area: catalog.npc_area(zone, template).to_owned(),
+        area: catalog.npc_area(zone, template).into_owned(),
         zone,
         template,
         target,
@@ -298,7 +298,7 @@ pub fn snapshot(
     })
 }
 fn skill(hit: &Hit, begin: i64, received: bool) -> Value {
-    let mut value = json!({"time":((hit.time-begin)/10000)as i32,"type":match hit.kind{DamageKind::Damage=>1,DamageKind::Heal=>2,DamageKind::Mana=>3,DamageKind::Counter=>4},"crit":hit.critical,"dot":hit.periodic,"skillId":hit.skill,"amount":hit.amount.to_string()});
+    let mut value = json!({"time":((hit.time-begin)/10000)as i32,"type":match hit.kind(){DamageKind::Damage=>1,DamageKind::Heal=>2,DamageKind::Mana=>3,DamageKind::Counter=>4},"crit":hit.critical(),"dot":hit.periodic(),"skillId":hit.skill,"amount":hit.amount.to_string()});
     let actor = if received { hit.source } else { hit.target };
     if actor != u64::MAX {
         value[if received { "source" } else { "target" }] = json!(actor.to_string());
@@ -323,9 +323,9 @@ fn uptimes(
         .filter(|((owner, id), _)| {
             *owner == actor
                 && if npc {
-                    catalog.hotdots.get(*id).debuff
+                    catalog.hotdots.is_debuff_flag(*id)
                 } else {
-                    catalog.hotdots.get(*id).buff
+                    catalog.hotdots.is_buff_flag(*id)
                 }
         })
         .collect();

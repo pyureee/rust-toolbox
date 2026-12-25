@@ -1,5 +1,6 @@
 use anyhow::{anyhow, bail, Context, Result};
 use base64::Engine as _;
+use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress, Status};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -132,6 +133,279 @@ pub fn parse_opcode_map_text(content: &str) -> Result<BTreeMap<String, u16>> {
     Ok(map)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DefMeta {
+    pub version: u32,
+    pub readable: bool,
+    pub writeable: bool,
+    pub is_custom: bool,
+    pub is_js: bool,
+}
+
+const ARCHIVE_BLOCK: usize = 64;
+const DEF_READABLE: u8 = 1 << 0;
+const DEF_WRITEABLE: u8 = 1 << 1;
+const DEF_CUSTOM: u8 = 1 << 2;
+const DEF_JS: u8 = 1 << 3;
+
+#[derive(Debug, Clone, Copy)]
+struct ArchivedDefEntry {
+    name_idx: u32,
+    version: u32,
+    flags: u8,
+    /// 0 = None, else 1 + index into `platforms`.
+    platform_id: u8,
+}
+
+/// Deflate-blocked archive of bundled & custom packet definitions.
+/// Keeps all ~1,500+ definitions in ~170 KB with ~6 allocations instead of ~1.5 MiB
+/// across 22,000+ allocations, decompressing only the ~120 definitions actually compiled.
+#[derive(Debug, Clone, Default)]
+struct ArchivedDefs {
+    names_data: String,
+    names_ends: Vec<u32>,
+    platforms: Vec<String>,
+    entries: Vec<ArchivedDefEntry>,
+    /// `(end_offset_in_data, uncompressed_len)` per `ARCHIVE_BLOCK` entries.
+    blocks: Vec<(u32, u32)>,
+    data: Vec<u8>,
+}
+
+impl ArchivedDefs {
+    fn from_messages(messages: BTreeMap<String, BTreeMap<u32, PacketDefinition>>) -> Self {
+        if messages.is_empty() {
+            return Self::default();
+        }
+        let mut names_data = String::new();
+        let mut names_ends = Vec::with_capacity(messages.len());
+        let mut platforms: Vec<String> = Vec::new();
+        let mut entries = Vec::new();
+        let mut sources: Vec<String> = Vec::new();
+
+        for (name, versions) in messages {
+            if versions.is_empty() {
+                continue;
+            }
+            let name_idx = u32::try_from(names_ends.len()).expect("Protocol name table overflow");
+            names_data.push_str(&name);
+            names_ends.push(u32::try_from(names_data.len()).expect("Protocol name slab overflow"));
+            for (version, def) in versions {
+                let flags = u8::from(def.readable) * DEF_READABLE
+                    | u8::from(def.writeable) * DEF_WRITEABLE
+                    | u8::from(def.is_custom) * DEF_CUSTOM
+                    | u8::from(def.def_type == "js") * DEF_JS;
+                let platform_id = match def.platform {
+                    None => 0,
+                    Some(plat) => {
+                        if let Some(pos) = platforms.iter().position(|p| p == &plat) {
+                            (pos + 1) as u8
+                        } else {
+                            platforms.push(plat);
+                            u8::try_from(platforms.len()).expect("Protocol platform table overflow")
+                        }
+                    }
+                };
+                entries.push(ArchivedDefEntry {
+                    name_idx,
+                    version,
+                    flags,
+                    platform_id,
+                });
+                sources.push(def.raw_source);
+            }
+        }
+
+        let mut blocks = Vec::with_capacity(entries.len().div_ceil(ARCHIVE_BLOCK));
+        let mut data = Vec::new();
+        let mut deflate = Compress::new(Compression::default(), false);
+        let mut scratch = Vec::with_capacity(16 * 1024);
+
+        for chunk in sources.chunks(ARCHIVE_BLOCK) {
+            scratch.clear();
+            for src in chunk {
+                let len = u32::try_from(src.len()).expect("Protocol def exceeds 4 GiB");
+                scratch.extend_from_slice(&len.to_le_bytes());
+                scratch.extend_from_slice(src.as_bytes());
+            }
+            deflate.reset();
+            let mut consumed = 0usize;
+            let mut reserve = (scratch.len() / 2).max(256);
+            loop {
+                data.reserve(reserve);
+                let before_in = deflate.total_in();
+                let status = deflate
+                    .compress_vec(&scratch[consumed..], &mut data, FlushCompress::Finish)
+                    .expect("Deflate compress failed");
+                consumed += (deflate.total_in() - before_in) as usize;
+                match status {
+                    Status::StreamEnd => break,
+                    Status::Ok | Status::BufError => {
+                        reserve = (scratch.len() - consumed).max(256) + 64;
+                    }
+                }
+            }
+            blocks.push((
+                u32::try_from(data.len()).expect("Protocol archive exceeds 4 GiB"),
+                u32::try_from(scratch.len()).expect("Protocol block exceeds 4 GiB"),
+            ));
+        }
+
+        names_data.shrink_to_fit();
+        names_ends.shrink_to_fit();
+        platforms.shrink_to_fit();
+        entries.shrink_to_fit();
+        blocks.shrink_to_fit();
+        data.shrink_to_fit();
+
+        Self {
+            names_data,
+            names_ends,
+            platforms,
+            entries,
+            blocks,
+            data,
+        }
+    }
+
+    #[inline]
+    fn name_at(&self, idx: usize) -> &str {
+        let start = if idx == 0 {
+            0
+        } else {
+            self.names_ends[idx - 1] as usize
+        };
+        &self.names_data[start..self.names_ends[idx] as usize]
+    }
+
+    fn find_name(&self, name: &str) -> Option<u32> {
+        let mut lo = 0usize;
+        let mut hi = self.names_ends.len();
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            match self.name_at(mid).cmp(name) {
+                std::cmp::Ordering::Less => lo = mid + 1,
+                std::cmp::Ordering::Greater => hi = mid,
+                std::cmp::Ordering::Equal => return Some(mid as u32),
+            }
+        }
+        None
+    }
+
+    fn find_entry(&self, name: &str, version: Option<u32>) -> Result<(usize, ArchivedDefEntry)> {
+        let name_idx = self
+            .find_name(name)
+            .ok_or_else(|| anyhow!("no definition found for message {}", name))?;
+        let start = self.entries.partition_point(|e| e.name_idx < name_idx);
+        let end = self.entries.partition_point(|e| e.name_idx <= name_idx);
+        if start >= end {
+            return Err(anyhow!("no versions for message {}", name));
+        }
+        let slice = &self.entries[start..end];
+        let latest_ver = slice[slice.len() - 1].version;
+        let target_ver = version.unwrap_or(latest_ver);
+        let rel = slice
+            .binary_search_by_key(&target_ver, |e| e.version)
+            .map_err(|_| {
+                if target_ver < latest_ver {
+                    anyhow!(
+                        "version {} of message {} is outdated (latest {})",
+                        target_ver,
+                        name,
+                        latest_ver
+                    )
+                } else {
+                    anyhow!(
+                        "no definition found for message {} version {}",
+                        name,
+                        target_ver
+                    )
+                }
+            })?;
+        Ok((start + rel, slice[rel]))
+    }
+
+    fn decompress_source(&self, entry_idx: usize) -> Result<String> {
+        let block = entry_idx / ARCHIVE_BLOCK;
+        let slot = entry_idx % ARCHIVE_BLOCK;
+        let start = block.checked_sub(1).map_or(0, |b| self.blocks[b].0) as usize;
+        let (end, size) = self.blocks[block];
+        let mut buf = Vec::with_capacity(size as usize);
+        Decompress::new(false)
+            .decompress_vec(&self.data[start..end as usize], &mut buf, FlushDecompress::Finish)
+            .context("Protocol definition decompression failed")?;
+        let mut offset = 0usize;
+        for i in 0..=slot {
+            let len = u32::from_le_bytes(
+                buf.get(offset..offset + 4)
+                    .and_then(|b| b.try_into().ok())
+                    .context("Corrupt protocol archive frame")?,
+            ) as usize;
+            let body_start = offset + 4;
+            let body_end = body_start + len;
+            let slice = buf
+                .get(body_start..body_end)
+                .context("Truncated protocol archive frame")?;
+            if i == slot {
+                return Ok(std::str::from_utf8(slice)
+                    .context("Invalid UTF-8 in protocol archive")?
+                    .to_owned());
+            }
+            offset = body_end;
+        }
+        bail!("Missing protocol archive slot")
+    }
+
+    fn resolve_meta(&self, name: &str, version: Option<u32>) -> Result<DefMeta> {
+        let (_, entry) = self.find_entry(name, version)?;
+        Ok(DefMeta {
+            version: entry.version,
+            readable: (entry.flags & DEF_READABLE) != 0,
+            writeable: (entry.flags & DEF_WRITEABLE) != 0,
+            is_custom: (entry.flags & DEF_CUSTOM) != 0,
+            is_js: (entry.flags & DEF_JS) != 0,
+        })
+    }
+
+    fn resolve_definition(&self, name: &str, version: Option<u32>) -> Result<PacketDefinition> {
+        let (idx, entry) = self.find_entry(name, version)?;
+        let raw_source = self.decompress_source(idx)?;
+        let platform = if entry.platform_id == 0 {
+            None
+        } else {
+            Some(self.platforms[(entry.platform_id - 1) as usize].clone())
+        };
+        Ok(PacketDefinition {
+            name: self.name_at(entry.name_idx as usize).to_owned(),
+            version: entry.version,
+            platform,
+            def_type: if (entry.flags & DEF_JS) != 0 {
+                "js".to_owned()
+            } else {
+                "def".to_owned()
+            },
+            is_custom: (entry.flags & DEF_CUSTOM) != 0,
+            readable: (entry.flags & DEF_READABLE) != 0,
+            writeable: (entry.flags & DEF_WRITEABLE) != 0,
+            fields: Vec::new(),
+            raw_source,
+        })
+    }
+
+    fn message_count(&self) -> usize {
+        self.names_ends.len()
+    }
+
+    fn heap_bytes(&self) -> usize {
+        self.names_data.capacity()
+            + self.names_ends.capacity() * std::mem::size_of::<u32>()
+            + self.platforms.capacity() * std::mem::size_of::<String>()
+            + self.platforms.iter().map(String::capacity).sum::<usize>()
+            + self.entries.capacity() * std::mem::size_of::<ArchivedDefEntry>()
+            + self.blocks.capacity() * std::mem::size_of::<(u32, u32)>()
+            + self.data.capacity()
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ProtocolCatalog {
     pub bundled_opcode_maps: BTreeMap<String, BTreeMap<String, u16>>,
@@ -142,6 +416,8 @@ pub struct ProtocolCatalog {
     pub default_definitions: HashSet<String>,
     pub lowest_default_versions: HashMap<String, u32>,
     pub messages: BTreeMap<String, BTreeMap<u32, PacketDefinition>>,
+    #[serde(skip)]
+    archived: ArchivedDefs,
 }
 
 #[derive(Deserialize)]
@@ -361,10 +637,29 @@ impl ProtocolCatalog {
         catalog.default_definitions.shrink_to_fit();
         catalog.lowest_default_versions.clear();
         catalog.lowest_default_versions.shrink_to_fit();
-        if protocol_version.is_some() {
-            catalog.shrink_definitions();
-        }
+        // Pack all loaded definitions into a compressed block archive so only the ~120
+        // definitions compiled in a session are ever inflated.
+        catalog.archived = ArchivedDefs::from_messages(std::mem::take(&mut catalog.messages));
         Ok(catalog)
+    }
+
+    pub fn message_count(&self) -> usize {
+        if self.archived.message_count() == 0 {
+            self.messages.len()
+        } else if self.messages.is_empty() {
+            self.archived.message_count()
+        } else {
+            let extra = self
+                .messages
+                .keys()
+                .filter(|name| self.archived.find_name(name).is_none())
+                .count();
+            self.archived.message_count() + extra
+        }
+    }
+
+    pub fn archived_heap_bytes(&self) -> usize {
+        self.archived.heap_bytes()
     }
 
     fn shrink_definitions(&mut self) {
@@ -424,36 +719,73 @@ impl ProtocolCatalog {
         merged
     }
 
+    /// Resolves version and deprecation flags without decompressing the definition source.
+    pub fn resolve_meta(&self, name: &str, version: Option<u32>) -> Result<DefMeta> {
+        if let Some(versions) = self.messages.get(name) {
+            let (&latest_ver, _) = versions
+                .iter()
+                .next_back()
+                .ok_or_else(|| anyhow!("no versions for message {}", name))?;
+            let target_ver = version.unwrap_or(latest_ver);
+            let def = versions.get(&target_ver).ok_or_else(|| {
+                if target_ver < latest_ver {
+                    anyhow!(
+                        "version {} of message {} is outdated (latest {})",
+                        target_ver,
+                        name,
+                        latest_ver
+                    )
+                } else {
+                    anyhow!(
+                        "no definition found for message {} version {}",
+                        name,
+                        target_ver
+                    )
+                }
+            })?;
+            return Ok(DefMeta {
+                version: def.version,
+                readable: def.readable,
+                writeable: def.writeable,
+                is_custom: def.is_custom,
+                is_js: def.def_type == "js",
+            });
+        }
+        self.archived.resolve_meta(name, version)
+    }
+
     pub fn resolve_definition(
         &self,
         name: &str,
         version: Option<u32>,
-    ) -> Result<&PacketDefinition> {
-        let versions = self
-            .messages
-            .get(name)
-            .ok_or_else(|| anyhow!("no definition found for message {}", name))?;
-        let (&latest_ver, _) = versions
-            .iter()
-            .next_back()
-            .ok_or_else(|| anyhow!("no versions for message {}", name))?;
-        let target_ver = version.unwrap_or(latest_ver);
-        versions.get(&target_ver).ok_or_else(|| {
-            if target_ver < latest_ver {
-                anyhow!(
-                    "version {} of message {} is outdated (latest {})",
-                    target_ver,
-                    name,
-                    latest_ver
-                )
-            } else {
-                anyhow!(
-                    "no definition found for message {} version {}",
-                    name,
-                    target_ver
-                )
-            }
-        })
+    ) -> Result<Cow<'_, PacketDefinition>> {
+        if let Some(versions) = self.messages.get(name) {
+            let (&latest_ver, _) = versions
+                .iter()
+                .next_back()
+                .ok_or_else(|| anyhow!("no versions for message {}", name))?;
+            let target_ver = version.unwrap_or(latest_ver);
+            let def = versions.get(&target_ver).ok_or_else(|| {
+                if target_ver < latest_ver {
+                    anyhow!(
+                        "version {} of message {} is outdated (latest {})",
+                        target_ver,
+                        name,
+                        latest_ver
+                    )
+                } else {
+                    anyhow!(
+                        "no definition found for message {} version {}",
+                        name,
+                        target_ver
+                    )
+                }
+            })?;
+            return Ok(Cow::Borrowed(def));
+        }
+        self.archived
+            .resolve_definition(name, version)
+            .map(Cow::Owned)
     }
 }
 
@@ -494,7 +826,7 @@ mod load_for_protocol_tests {
         assert_eq!(filtered.bundled_opcode_maps, full.bundled_opcode_maps);
         assert_eq!(filtered.custom_opcode_maps, full.custom_opcode_maps);
         assert_eq!(filtered.merged_opcode_map("100"), full.merged_opcode_map("100"));
-        assert_eq!(filtered.messages.len(), full.messages.len());
+        assert_eq!(filtered.message_count(), full.message_count());
         assert_eq!(
             filtered.resolve_definition("C_FOO", Some(1)).unwrap().raw_source,
             full.resolve_definition("C_FOO", Some(1)).unwrap().raw_source

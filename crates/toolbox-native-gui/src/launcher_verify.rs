@@ -648,7 +648,7 @@ mod news_tests {
             toolbox_native::desktop::write_json(&root.join("profile.json"), &profile).unwrap();
         });
         let settle = || { page.app.run_until_parked(); page.pass(2000); };
-        assert_eq!(told(), ["start", "hide"], "Its tables are read before the toolbox runs");
+        assert_eq!(told(), Vec::<String>::new(), "TCC stays unloaded until Toolbox starts or a TCC window is opened");
         page.update(|view, cx| view.mod_settings("tcc", cx));
         assert_eq!(told(), ["start", "open settings"], "without a game");
         page.update(|view, cx| view.toggle_engine(cx));
@@ -657,7 +657,7 @@ mod news_tests {
         page.update(|view, cx| view.toggle_engine(cx));
         assert_eq!(told(), ["hide"], "before the connection has ended");
         settle();
-        assert_eq!(told(), ["start", "hide"]);
+        assert_eq!(told(), ["hide"]);
         let switch = |on| page.update(|view, cx| view.perform(move |controller| controller.set_module_enabled("tcc", on), cx));
         switch(false);
         settle();
@@ -666,7 +666,7 @@ mod news_tests {
         assert_eq!(told(), ["start", "open dashboard"], "also while it is off");
         switch(true);
         settle();
-        assert_eq!(told(), ["start", "hide"]);
+        assert_eq!(told(), ["hide"]);
         page.update(|view, cx| view.remove_mod("tcc".into(), cx));
         assert_eq!(told(), ["hide"], "before its files are gone");
         settle();

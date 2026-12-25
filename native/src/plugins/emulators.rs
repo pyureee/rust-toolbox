@@ -4,7 +4,6 @@ use crate::{
     chat::Chat,
     emulator_swapper::{ID, LOGIN, NGSP, PING_REMOVER, SWAP},
     ports::Services,
-    prediction::app::SessionCache,
     profile::Module,
     runtime::{Owner, Runtime},
     settings::Bank,
@@ -13,7 +12,7 @@ use anyhow::{bail, Result};
 use serde_json::json;
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{atomic::Ordering, Arc},
 };
 use toolbox_core::Dispatch;
 use toolbox_plugin::{
@@ -43,7 +42,7 @@ pub(super) struct Swapper {
     root: PathBuf,
     bank: Arc<Bank>,
     chat: Arc<Chat>,
-    ping_remover: Arc<Mutex<SessionCache>>,
+    client_id: u64,
 }
 impl Swapper {
     pub(super) fn new(root: &Path, chat: Arc<Chat>, services: &Services) -> Self {
@@ -51,7 +50,7 @@ impl Swapper {
             root: root.to_owned(),
             bank: services.settings.clone(),
             chat,
-            ping_remover: services.pr_cache.clone(),
+            client_id: services.client.as_ref().map_or(0, |client| client.client_id),
         }
     }
     /// Returns whether another one was on before.
@@ -63,7 +62,9 @@ impl Swapper {
         };
         let swapped = self.chat.control("unload", other, dispatch)?;
         // Ping Remover must not go on with what an earlier character was doing.
-        self.ping_remover.lock().unwrap().forget_character();
+        self.bank
+            .number(&format!("pr-forget-char:{}", self.client_id))
+            .fetch_add(1, Ordering::AcqRel);
         let loaded = self
             .switch_on(emulator)
             .and_then(|()| self.chat.control("load", emulator, dispatch));

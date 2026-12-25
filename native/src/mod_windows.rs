@@ -2,7 +2,7 @@
 use crate::settings::Bank;
 
 /// What to type before "ui", and the mod whose page it opens.
-pub const COMMANDS: [(&str, &str); 14] = [
+pub const COMMANDS: [(&str, &str); 15] = [
     ("al", "auto-ice-lances"),
     ("bcards", "auto-boss-cards"),
     ("bn", "battle-notify"),
@@ -14,6 +14,7 @@ pub const COMMANDS: [(&str, &str); 14] = [
     ("ngsp", "ngsp_100"),
     ("pinger", "pinger.js"),
     ("pr", "ping-remover-legacy"),
+    ("tai", "translate-chat-ai"),
     ("guide", "tera-guide"),
     ("ten", "true-everful-nostrum"),
     ("scythe", "warrior-scythe-counter"),

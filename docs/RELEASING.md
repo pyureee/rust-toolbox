@@ -2,7 +2,8 @@
 
 Run from the repo root on main in PowerShell with Git, Cargo, the Windows SDK
 and authenticated GitHub CLI. Set these paths once per checkout. The inputs
-must include the verified DLL and the mod packs (`mod-packs\mod-*.zip`);
+must include the verified DLL, the mod packs (`mod-packs\mod-*.zip`), and the
+starter plugin files (`plugins\mods.json` and `plugins\ping-remover-legacy-*.dll`);
 `scripts\get-release-inputs.ps1` gets them from the releases that are out.
 Keep the key outside the repository. Use a clean, trusted inputs directory.
 
@@ -46,9 +47,11 @@ To give installed copies other files too, such as `data\data.json`, commit them 
 `release\update-extra`, laid out like the install folder, and delete them again
 after the release.
 
-GitHub's build takes the mod packs and the game DLL from the releases that are
-already out, and only accepts the ones this code names. So always leave one release
-with them on GitHub. When the big files of a mod change, run
+GitHub's build takes the mod packs, the starter plugin files (from the `mods`
+release), and the game DLL from the releases that are already out, and only
+accepts the ones this code names. So always leave one release with them on
+GitHub, and publish the `mods` release before building an app release that needs
+a new kit or starter plugin. When the big files of a mod change, run
 `scripts\make-mod-packs.ps1`, put the new pack where the build finds it
 (`gh release upload mods <pack>`), and commit `release\mod-packs.json`.
 
@@ -79,8 +82,9 @@ People can check the files as described in [CHECK.md](CHECK.md).
 `release.ps1 -Publish` stops when a mod that the app needs isn't published yet.
 The app only runs mods made with the same kit. When the files in `SHARED` of
 `crates/toolbox-plugin/build.rs`, the compiler or a library they share changes,
-the kit gets another name by itself: raise the version of every mod and publish
-them before the app. Older apps keep the last versions that work with them.
+the kit gets another name by itself: publish the mods (`scripts\release-mods.ps1 -Publish`)
+before the app so every mod has a build for the new kit. Older apps keep the
+last versions that work with them.
 
 ## Local verification
 

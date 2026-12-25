@@ -514,7 +514,7 @@ fn current_hp_wire_abnorm_id_is_counted_once_and_pause_waits_for_map_before_resu
         assert!(state.errors.is_empty());
         assert_eq!(state.meter.hits.len(), 1);
         assert_eq!(state.meter.hits[0].skill, 500);
-        assert!(state.meter.hits[0].periodic && state.meter.hits[0].critical);
+        assert!(state.meter.hits[0].periodic() && state.meter.hits[0].critical());
     }
     {
         let mut state = session.state.lock().unwrap();
@@ -819,7 +819,7 @@ fn movement_projectiles_rotations_hit_positions_and_casts_follow_source_tracker(
         .meter
         .hits
         .iter()
-        .any(|hit| hit.kind == toolbox_meter::combat::DamageKind::Counter && hit.skill == 10100));
+        .any(|hit| hit.kind() == toolbox_meter::combat::DamageKind::Counter && hit.skill == 10100));
 }
 
 #[test]

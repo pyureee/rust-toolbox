@@ -10,6 +10,7 @@ GitHub runs this for the files that are published (.github\workflows\app.yml). I
 param(
     [Parameter(Mandatory = $true)][string]$ReleaseInputs,
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
+    [string]$ModsFrom,
     [switch]$Offline
 )
 $ErrorActionPreference = 'Stop'
@@ -22,7 +23,9 @@ $portable = Join-Path $output 'portable'
 $files = Join-Path $output 'files'
 
 & "$PSScriptRoot\build-native-release.ps1" -CompactPrRecords -Offline:$Offline
-& "$PSScriptRoot\assemble-release.ps1" -SkipBuild -ReleaseInputs $ReleaseInputs -OutputDirectory $portable
+$assembleArgs = @{ SkipBuild = $true; ReleaseInputs = $ReleaseInputs; OutputDirectory = $portable }
+if ($ModsFrom) { $assembleArgs.ModsFrom = $ModsFrom }
+& "$PSScriptRoot\assemble-release.ps1" @assembleArgs
 # Files that installed copies should get besides the programs, laid out like the install folder.
 $extra = @{}
 if (Test-Path -LiteralPath (Join-Path $root 'release\update-extra')) { $extra.ExtraFrom = Join-Path $root 'release\update-extra' }

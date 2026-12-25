@@ -353,6 +353,12 @@
                            "version":  "5/1/2022",
                            "settings":  true
                        },
+    "translate-chat-ai":  {
+                              "name":  "translate-chat-ai",
+                              "author":  "hyacinth",
+                              "version":  "11/28/2026",
+                              "settings":  true
+                          },
     "yarm":  {
                  "name":  "Yet Another Relog Mod",
                  "author":  "Hail",

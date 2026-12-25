@@ -8,6 +8,7 @@ non-redistributable binaries and game-derived assets.
 param(
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
     [Parameter(Mandatory = $true)][string]$ReleaseInputs,
+    [string]$ModsFrom,
     [switch]$SkipBuild,
     [switch]$Offline,
     [switch]$NoZip
@@ -72,6 +73,19 @@ if ($profile.checkIntegrity -ne $true) {
 $local = Join-Path $out 'mod-packs'
 $null = New-Item -ItemType Directory -Path $local
 Copy-Item -Path (Join-Path $packs '*.zip') -Destination $local
+$modsDir = if ($ModsFrom) { (Resolve-Path -LiteralPath $ModsFrom).ProviderPath } else { Join-Path $inputs 'plugins' }
+$modsList = Join-Path $modsDir 'mods.json'
+if (!(Test-Path -LiteralPath $modsList -PathType Leaf)) {
+    throw "Missing starter plugin inputs ($modsList). Run scripts\get-release-inputs.ps1 or pass -ModsFrom <folder from scripts\make-mods.ps1>."
+}
+Copy-Item -LiteralPath $modsList -Destination $local
+$modDlls = @(Get-ChildItem -LiteralPath $modsDir -Filter '*.dll' -File)
+if (!$modDlls.Count) {
+    throw "No starter plugin DLLs found in $modsDir."
+}
+foreach ($modDll in $modDlls) {
+    Copy-Item -LiteralPath $modDll.FullName -Destination $local
+}
 & $tool starter-profile $out | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Adding the starter mods failed.' }
 Remove-Item -LiteralPath $local -Recurse -Force
@@ -91,8 +105,14 @@ if ($layout.ExitCode -ne 0) { throw "Launcher --check-layout failed (exit $($lay
 $inspectRaw = & (Join-Path $root 'target\release\toolbox-native.exe') inspect --profile $out
 if ($LASTEXITCODE -ne 0) { throw 'toolbox-native inspect failed.' }
 $inspect = $inspectRaw | ConvertFrom-Json
-if ($inspect.ready_to_start -ne $true -or $inspect.native_game_bridge -ne $true -or $null -ne $inspect.startup_blocker) {
+$incompleteCount = @($inspect.incomplete.PSObject.Properties).Count
+if ($inspect.ready_to_start -ne $true -or $inspect.native_game_bridge -ne $true -or $null -ne $inspect.startup_blocker -or $incompleteCount -ne 0) {
     throw "Profile inspection failed: $inspectRaw"
+}
+$installedPlugins = Join-Path $out 'plugins'
+$prDlls = @(Get-ChildItem -LiteralPath $installedPlugins -Filter 'ping-remover-legacy-*.dll' -File -ErrorAction SilentlyContinue)
+if (!(Test-Path -LiteralPath (Join-Path $installedPlugins 'mods.json') -PathType Leaf) -or $prDlls.Count -ne 1 -or !(Test-Path -LiteralPath ([IO.Path]::ChangeExtension($prDlls[0].FullName, '.json')) -PathType Leaf)) {
+    throw "Starter plugin ping-remover-legacy is missing from $installedPlugins."
 }
 
 # 7. Reject disallowed extensions inside the assembled folder (GPKs only come in mod packs)

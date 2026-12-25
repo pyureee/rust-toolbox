@@ -103,13 +103,13 @@ fn owner_damage_and_projectiles_are_attributed_to_player() {
     let row = &meter.hits[0];
     assert_eq!(row.source, 1);
     assert_eq!(
-        row.source_player,
+        row.source_player(),
         Some(PlayerKey {
             server: 500,
             player: 1
         })
     );
-    assert_eq!(row.pet, Some((99, 42)));
+    assert_eq!(row.pet(), Some((99, 42)));
     assert_eq!(row.direction, geometry::PET);
     meter.entities.get_mut(20).unwrap().owner = Some(21);
     assert_eq!(
@@ -329,7 +329,7 @@ fn missing_direct_actor_on_boss_uses_reserved_unknown_player_and_respects_party_
     meter.skill_hit(hit(999, 10, 100, 10)).unwrap();
     assert_eq!(meter.hits[0].source, u64::MAX);
     assert_eq!(
-        meter.hits[0].source_player,
+        meter.hits[0].source_player(),
         Some(PlayerKey {
             server: 500,
             player: u32::MAX

@@ -36,6 +36,32 @@ fn a_mod_without_its_file_says_so_and_can_be_turned_off_or_removed() {
 }
 
 #[test]
+fn ping_remover_is_a_starter_plugin_that_reports_missing_file_cleanly() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let release = concat!(env!("CARGO_MANIFEST_DIR"), "/../release");
+    for name in ["camera-control.json", "module-catalog.json", "desktop-ui.json", "game-client.json", "fast-connect.json"] {
+        fs::copy(format!("{release}/defaults/{name}"), root.join(name)).unwrap();
+    }
+    let profile = mod_store::starter_profile();
+    fs::write(root.join("profile.json"), serde_json::to_vec(&profile).unwrap()).unwrap();
+    fs::create_dir_all(root.join("modules")).unwrap();
+
+    let mut ui = Controller::open(root).unwrap();
+    let view = ui.snapshot();
+    assert!(view.startup_blocker.is_none(), "Toolbox still starts without Ping Remover DLL");
+    assert!(view.incomplete.contains_key("ping-remover-legacy"));
+    assert_eq!(
+        ui.mod_downloads("ping-remover-legacy"),
+        ["plugin:ping-remover-legacy", "ping-remover-legacy"]
+    );
+    assert!(ui.add_mod("ping-remover-legacy").is_err());
+    let offer = view.offers.iter().find(|offer| offer.id == "ping-remover-legacy").unwrap();
+    assert!(offer.plugin);
+    assert!(!offer.installed);
+}
+
+#[test]
 fn a_game_starts_without_tccs_file_and_says_so() {
     let temp = tempfile::tempdir().unwrap();
     let shipped: Profile = serde_json::from_str(include_str!("../../release/defaults/profile.json")).unwrap();
@@ -189,5 +215,87 @@ mod session {
         let from = std::time::Instant::now();
         toolbox_native::updates::plugins::installed(root, "afker").unwrap().open_checked().unwrap();
         println!("CHECKING the file: {:?}", from.elapsed());
+    }
+
+    #[test]
+    #[ignore = "needs TOOLBOX_MODS"]
+    fn ping_remover_dll_installs_locally_and_runs_in_a_session() {
+        let source = toolbox_native::test_env::reference_dir().unwrap();
+        let mods = std::path::PathBuf::from(std::env::var("TOOLBOX_MODS").unwrap());
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root.join("mod-packs")).unwrap();
+        for file in fs::read_dir(&mods).unwrap().flatten() {
+            fs::copy(file.path(), root.join("mod-packs").join(file.file_name())).unwrap();
+        }
+        toolbox_native::updates::plugins::install_local(root, &["ping-remover-legacy"]).unwrap();
+        // Copy skill tables + default config so Ping Remover starts fully.
+        let pr_dir = root.join("modules/ping-remover-legacy");
+        fs::create_dir_all(&pr_dir).unwrap();
+        let ref_pr = source.join("mods/ping-remover-legacy");
+        fs::copy(ref_pr.join("skills.json"), pr_dir.join("skills.json")).unwrap();
+        fs::create_dir_all(root.join("modules/command")).unwrap();
+        fs::write(
+            root.join("modules/command/config.json"),
+            json!({"version":3,"data":{"silent_mode":false,"login_message":false,"private_channel_name":"Toolbox","public_enable":true,"hide_module_names":false}}).to_string(),
+        )
+        .unwrap();
+        let catalog = Arc::new(ProtocolCatalog::load(&source.join("data"), "pc", 100).unwrap());
+        let padding = source.join("node_modules/tera-network-proxy/lib/connection/integrity/data/padding.json");
+        let padding = Arc::new(PaddingTable::load_from_file(&padding).unwrap());
+        let mut connection = ProxyConnection::new(catalog, padding, 376012, 100, 2, "pc", true);
+        connection.state = 2;
+        let ids = ["command", "tera-game-state", "library", "ping-remover-legacy"];
+        let module = |id: &&str| Module {
+            id: (*id).into(), enabled: true, implementation: "native-fixture".into(), source_hash: String::new(),
+            settings_hash: String::new(), dependencies: vec![], conflicts: vec![], reason: String::new(),
+            command_prefix: String::new(), reloadable: true,
+        };
+        let profile = Profile {
+            format_version: 2, interface_listen: "127.0.0.1:0".parse().unwrap(), protocol_version: 376012,
+            major_patch_version: 100, minor_patch_version: 2, platform: "pc".into(), camera_enabled: false,
+            modules: ids.iter().map(module).collect(), camera_settings: "camera-control.json".into(), check_integrity: true,
+        };
+        let queries = toolbox_native::query::Broker::new(Arc::new(|_, _, _| Ok(())), Arc::new(|| 0));
+        let data = toolbox_native::client_data::ClientData::start(1, 100, queries.clone()).unwrap();
+        let services = toolbox_native::session::ClientServices {
+            shared: None,
+            game_pid: 0,
+            input: None,
+            web: None,
+            external: None,
+            client_id: 1,
+            server_id: json!(1),
+            server_name: "Test".into(),
+            language: "en".into(),
+            queries,
+            data: Some(data),
+            settings: toolbox_native::settings::Bank::new(root),
+            random: Arc::new(|| 0.5),
+        };
+        let mut session = ModSession::new_with_services(
+            root, &profile, connection, Arc::new(|_| Ok(())), "eme", "live", services,
+        )
+        .unwrap();
+        assert!(
+            session.active_modules().iter().any(|id| id == "ping-remover-legacy"),
+            "active={:?} errors={:?}",
+            session.active_modules(),
+            session.runtime_errors()
+        );
+        assert!(
+            session.runtime_errors().is_empty(),
+            "errors={:?}",
+            session.runtime_errors()
+        );
+        assert!(session.execute("pr").unwrap());
+        assert!(session.execute("toolbox unload ping-remover-legacy").unwrap());
+        assert!(session.execute("toolbox load ping-remover-legacy").unwrap());
+        assert!(
+            session.runtime_errors().is_empty() && session.connection().dispatch.hook_errors.is_empty(),
+            "runtime={:?} hooks={:?}",
+            session.runtime_errors(),
+            session.connection().dispatch.hook_errors
+        );
     }
 }

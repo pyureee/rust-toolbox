@@ -2,9 +2,10 @@
 use crate::abnormality::SharedStr;
 use anyhow::{Context, Result};
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     path::Path,
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 #[derive(Clone, Debug)]
 pub struct Npc {
@@ -52,14 +53,369 @@ pub struct SkillKey {
     pub id: u32,
 }
 
+#[inline]
+fn bit_get(bits: &[u8], idx: usize) -> bool {
+    bits.get(idx >> 3).is_some_and(|&b| (b & (1 << (idx & 7))) != 0)
+}
+#[inline]
+fn bit_set(bits: &mut [u8], idx: usize) {
+    bits[idx >> 3] |= 1 << (idx & 7);
+}
+
+fn encode_npc(npc: &Npc, out: &mut Vec<u8>) {
+    use crate::archive::{write_i64, write_str, write_u8};
+    write_str(out, &npc.name);
+    write_str(out, &npc.area);
+    write_u8(out, u8::from(npc.boss));
+    write_i64(out, npc.max_hp);
+}
+
+fn decode_npc(zone: u32, template: u32, data: &[u8]) -> Option<Npc> {
+    let mut r = crate::archive::Reader::new(data);
+    let name = SharedStr::new(r.read_str()?);
+    let area = SharedStr::new(r.read_str()?);
+    let boss = r.read_u8()? != 0;
+    let max_hp = r.read_i64()?;
+    Some(Npc {
+        zone,
+        template,
+        name,
+        area,
+        boss,
+        max_hp,
+    })
+}
+
+#[derive(Default)]
+pub struct NpcTable {
+    unsealed: crate::table::Table<(u32, u32), Npc>,
+    archive: crate::archive::BlockArchive<(u32, u32)>,
+    boss_bits: Box<[u8]>,
+    hot: Mutex<indexmap::IndexMap<(u32, u32), Npc>>,
+}
+
+impl NpcTable {
+    pub fn insert(&mut self, key: (u32, u32), value: Npc) {
+        self.unsealed.insert(key, value);
+    }
+    pub fn get(&self, key: &(u32, u32)) -> Option<Cow<'_, Npc>> {
+        if let Some(npc) = self.unsealed.get(key) {
+            return Some(Cow::Borrowed(npc));
+        }
+        if !self.archive.is_empty() {
+            {
+                let hot = self.hot.lock().unwrap();
+                if let Some(npc) = hot.get(key) {
+                    return Some(Cow::Owned(npc.clone()));
+                }
+            }
+            if let Some(npc) = self
+                .archive
+                .get(key, |bytes| decode_npc(key.0, key.1, bytes))
+            {
+                let mut hot = self.hot.lock().unwrap();
+                if hot.len() >= 64 {
+                    hot.shift_remove_index(0);
+                }
+                hot.insert(*key, npc.clone());
+                return Some(Cow::Owned(npc));
+            }
+        }
+        None
+    }
+    #[inline]
+    pub fn is_boss(&self, key: &(u32, u32)) -> bool {
+        if let Some(npc) = self.unsealed.get(key) {
+            return npc.boss;
+        }
+        self.archive
+            .find(key)
+            .is_some_and(|idx| bit_get(&self.boss_bits, idx))
+    }
+    pub fn get_mut(&mut self, key: &(u32, u32)) -> Option<&mut Npc> {
+        self.unsealed.get_mut(key)
+    }
+    pub fn reserve(&mut self, more: usize) {
+        self.unsealed.reserve(more);
+    }
+    pub fn shrink_to_fit(&mut self) {
+        self.unsealed.shrink_to_fit();
+    }
+    pub fn len(&self) -> usize {
+        if self.archive.is_empty() {
+            self.unsealed.len()
+        } else if self.unsealed.is_empty() {
+            self.archive.len()
+        } else {
+            let extra = self
+                .unsealed
+                .values()
+                .filter(|npc| self.archive.find(&(npc.zone, npc.template)).is_none())
+                .count();
+            self.archive.len() + extra
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.unsealed.is_empty() && self.archive.is_empty()
+    }
+    pub fn seal(&mut self) {
+        if self.unsealed.is_empty() {
+            return;
+        }
+        let mut rows: Vec<((u32, u32), Npc)> = std::mem::take(&mut self.unsealed)
+            .into_values()
+            .map(|npc| ((npc.zone, npc.template), npc))
+            .collect();
+        rows.sort_unstable_by_key(|(k, _)| *k);
+        let mut boss_bits = vec![0u8; rows.len().div_ceil(8)].into_boxed_slice();
+        for (idx, (_, npc)) in rows.iter().enumerate() {
+            if npc.boss {
+                bit_set(&mut boss_bits, idx);
+            }
+        }
+        self.archive = crate::archive::BlockArchive::from_sorted(&rows, encode_npc);
+        self.boss_bits = boss_bits;
+        self.hot.lock().unwrap().clear();
+    }
+    /// Returns every boss NPC, only decompressing blocks that contain at least one boss.
+    pub fn bosses(&self) -> Vec<Npc> {
+        let mut out = Vec::new();
+        if self.archive.is_empty() {
+            out.extend(self.unsealed.values().filter(|npc| npc.boss).cloned());
+            return out;
+        }
+        self.archive.for_each_matching(
+            |idx| bit_get(&self.boss_bits, idx),
+            |bytes| Some(bytes.to_vec()),
+            |_, &(zone, template), raw| {
+                if let Some(override_npc) = self.unsealed.get(&(zone, template)) {
+                    if override_npc.boss {
+                        out.push(override_npc.clone());
+                    }
+                } else if let Some(npc) = decode_npc(zone, template, &raw) {
+                    out.push(npc);
+                }
+            },
+        );
+        for npc in self.unsealed.values() {
+            if npc.boss && self.archive.find(&(npc.zone, npc.template)).is_none() {
+                out.push(npc.clone());
+            }
+        }
+        out
+    }
+    pub fn heap_bytes(&self) -> usize {
+        let (idx_cap, row_cap) = self.unsealed.capacities();
+        let unsealed_bytes = idx_cap * (std::mem::size_of::<((u32, u32), u32)>() + 1)
+            + row_cap * std::mem::size_of::<Npc>()
+            + self
+                .unsealed
+                .values()
+                .map(|npc| npc.name.heap_bytes() + npc.area.heap_bytes())
+                .sum::<usize>();
+        let hot = self.hot.lock().unwrap();
+        let hot_bytes = hot.capacity()
+            * (std::mem::size_of::<(u32, u32)>() + std::mem::size_of::<Npc>() + 16)
+            + hot
+                .values()
+                .map(|npc| npc.name.heap_bytes() + npc.area.heap_bytes())
+                .sum::<usize>();
+        unsealed_bytes + self.archive.heap_bytes() + self.boss_bits.len() + hot_bytes
+    }
+}
+
+fn encode_skill(skill: &Skill, out: &mut Vec<u8>) {
+    use crate::archive::{write_str, write_u8};
+    write_str(out, &skill.name);
+    write_u8(out, u8::from(skill.chained));
+    write_str(out, &skill.detail);
+    write_str(out, &skill.icon);
+}
+
+fn decode_skill(id: u32, data: &[u8]) -> Option<Skill> {
+    let mut r = crate::archive::Reader::new(data);
+    let name = SharedStr::new(r.read_str()?);
+    let chained = r.read_u8()? != 0;
+    let detail = SharedStr::new(r.read_str()?);
+    let icon = SharedStr::new(r.read_str()?);
+    Some(Skill {
+        id,
+        name,
+        chained,
+        detail,
+        icon,
+    })
+}
+
+/// Packed archive key `(class, id, race, gender)` so every skill of one class sits in a
+/// single contiguous range and no separate `skill_by_class` HashMap is needed.
+type PackedSkillKey = (u16, u32, u16, u16);
+
+#[derive(Default)]
+pub struct SkillTable {
+    unsealed: HashMap<SkillKey, Skill>,
+    unsealed_by_class: HashMap<(u16, u32), SkillKey>,
+    archive: crate::archive::BlockArchive<PackedSkillKey>,
+    /// Marks the winning row for `(class, id)` fallback (first inserted per class+id).
+    default_bits: Box<[u8]>,
+    hot: Mutex<indexmap::IndexMap<PackedSkillKey, Skill>>,
+}
+
+impl SkillTable {
+    fn pack(key: SkillKey) -> PackedSkillKey {
+        (key.class, key.id, key.race, key.gender)
+    }
+    pub fn insert(&mut self, key: SkillKey, skill: Skill) {
+        self.unsealed.entry(key).or_insert(skill);
+        self.unsealed_by_class.entry((key.class, key.id)).or_insert(key);
+    }
+    pub fn reserve(&mut self, more: usize) {
+        self.unsealed.reserve(more);
+        self.unsealed_by_class.reserve(more);
+    }
+    pub fn shrink_to_fit(&mut self) {
+        self.unsealed.shrink_to_fit();
+        self.unsealed_by_class.shrink_to_fit();
+    }
+    pub fn len(&self) -> usize {
+        if self.archive.is_empty() {
+            self.unsealed.len()
+        } else {
+            self.archive.len() + self.unsealed.len()
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.unsealed.is_empty() && self.archive.is_empty()
+    }
+    pub fn get(&self, key: &SkillKey) -> Option<Cow<'_, Skill>> {
+        if let Some(skill) = self.unsealed.get(key) {
+            return Some(Cow::Borrowed(skill));
+        }
+        if !self.archive.is_empty() {
+            let packed = Self::pack(*key);
+            return self.get_archived(packed);
+        }
+        None
+    }
+    fn get_archived(&self, packed: PackedSkillKey) -> Option<Cow<'_, Skill>> {
+        {
+            let hot = self.hot.lock().unwrap();
+            if let Some(skill) = hot.get(&packed) {
+                return Some(Cow::Owned(skill.clone()));
+            }
+        }
+        let skill = self
+            .archive
+            .get(&packed, |bytes| decode_skill(packed.1, bytes))?;
+        let mut hot = self.hot.lock().unwrap();
+        if hot.len() >= 128 {
+            hot.shift_remove_index(0);
+        }
+        hot.insert(packed, skill.clone());
+        Some(Cow::Owned(skill))
+    }
+    pub fn get_by_class(&self, class: u16, id: u32) -> Option<Cow<'_, Skill>> {
+        if let Some(key) = self.unsealed_by_class.get(&(class, id)) {
+            return self.unsealed.get(key).map(Cow::Borrowed);
+        }
+        if !self.archive.is_empty() {
+            let keys = self.archive.keys();
+            let start = self
+                .archive
+                .partition_point(|&(c, sid, _, _)| (c, sid) < (class, id));
+            let mut first = None;
+            let mut idx = start;
+            while idx < keys.len() && keys[idx].0 == class && keys[idx].1 == id {
+                if bit_get(&self.default_bits, idx) {
+                    return self.get_archived(keys[idx]);
+                }
+                if first.is_none() {
+                    first = Some(keys[idx]);
+                }
+                idx += 1;
+            }
+            if let Some(packed) = first {
+                return self.get_archived(packed);
+            }
+        }
+        None
+    }
+    pub fn class_skills(&self, class: u16) -> Vec<(u32, Skill)> {
+        let mut out = Vec::new();
+        if self.archive.is_empty() {
+            for (&(of, id), key) in &self.unsealed_by_class {
+                if of == class {
+                    if let Some(skill) = self.unsealed.get(key) {
+                        out.push((id, skill.clone()));
+                    }
+                }
+            }
+            return out;
+        }
+        let start = self.archive.partition_point(|&(c, _, _, _)| c < class);
+        let end = self.archive.partition_point(|&(c, _, _, _)| c <= class);
+        self.archive.for_range(
+            start,
+            end,
+            |bytes| Some(bytes.to_vec()),
+            |idx, &(_, id, _, _), raw| {
+                if bit_get(&self.default_bits, idx) {
+                    if let Some(skill) = decode_skill(id, &raw) {
+                        out.push((id, skill));
+                    }
+                }
+            },
+        );
+        out
+    }
+    pub fn seal(&mut self) {
+        if self.unsealed.is_empty() {
+            return;
+        }
+        let by_class = std::mem::take(&mut self.unsealed_by_class);
+        let mut rows: Vec<(PackedSkillKey, Skill)> = std::mem::take(&mut self.unsealed)
+            .into_iter()
+            .map(|(k, v)| (Self::pack(k), v))
+            .collect();
+        rows.sort_unstable_by_key(|(k, _)| *k);
+        let mut default_bits = vec![0u8; rows.len().div_ceil(8)].into_boxed_slice();
+        for (idx, &(packed, _)) in rows.iter().enumerate() {
+            if by_class.get(&(packed.0, packed.1)).map(|k| Self::pack(*k)) == Some(packed) {
+                bit_set(&mut default_bits, idx);
+            }
+        }
+        self.archive = crate::archive::BlockArchive::from_sorted(&rows, encode_skill);
+        self.default_bits = default_bits;
+        self.hot.lock().unwrap().clear();
+    }
+    pub fn heap_bytes(&self) -> usize {
+        let unsealed_bytes = self.unsealed.capacity()
+            * (std::mem::size_of::<(SkillKey, Skill)>() + 1)
+            + self.unsealed_by_class.capacity()
+                * (std::mem::size_of::<((u16, u32), SkillKey)>() + 1)
+            + self
+                .unsealed
+                .values()
+                .map(|s| s.name.heap_bytes() + s.detail.heap_bytes() + s.icon.heap_bytes())
+                .sum::<usize>();
+        let hot = self.hot.lock().unwrap();
+        let hot_bytes = hot.capacity()
+            * (std::mem::size_of::<PackedSkillKey>() + std::mem::size_of::<Skill>() + 16)
+            + hot
+                .values()
+                .map(|s| s.name.heap_bytes() + s.detail.heap_bytes() + s.icon.heap_bytes())
+                .sum::<usize>();
+        unsealed_bytes + self.archive.heap_bytes() + self.default_bits.len() + hot_bytes
+    }
+}
+
 #[derive(Default)]
 pub struct Catalog {
-    pub npcs: crate::table::Table<(u32, u32), Npc>,
+    pub npcs: NpcTable,
     pub zones: HashMap<u32, String>,
-    pub skills: HashMap<SkillKey, Skill>,
+    pub skills: SkillTable,
     skill_atoms: Vec<String>,
     skill_atom_ids: HashMap<String, u16>,
-    skill_by_class: HashMap<(u16, u32), SkillKey>,
     text_intern: HashSet<Arc<str>>,
     pub hotdots: crate::abnormality::HotDots,
     pub servers: HashMap<u32, String>,
@@ -73,13 +429,13 @@ pub struct Catalog {
 }
 
 impl Catalog {
-    pub fn npc_area(&self, zone: u32, template: u32) -> &str {
+    pub fn npc_area(&self, zone: u32, template: u32) -> Cow<'_, str> {
         if let Some(npc) = self.npcs.get(&(zone, template)) {
             if !npc.area.is_empty() {
-                return &npc.area;
+                return Cow::Owned(npc.area.to_string());
             }
         }
-        self.zones.get(&zone).map(String::as_str).unwrap_or("")
+        Cow::Borrowed(self.zones.get(&zone).map(String::as_str).unwrap_or(""))
     }
     pub fn server_region(&self, server: u32) -> &str {
         self.server_regions
@@ -466,15 +822,14 @@ impl Catalog {
             class,
             id,
         };
-        self.skills.entry(key).or_insert(skill);
-        self.skill_by_class.entry((class, id)).or_insert(key);
+        self.skills.insert(key, skill);
     }
     pub fn skill_index_capacities(&self) -> (usize, usize, usize, usize) {
         (
             self.skill_atoms.capacity(),
             self.skill_atoms.iter().map(String::capacity).sum(),
             self.skill_atom_ids.capacity(),
-            self.skill_by_class.capacity(),
+            0,
         )
     }
     pub fn shrink_to_fit(&mut self) {
@@ -483,7 +838,6 @@ impl Catalog {
         self.skills.shrink_to_fit();
         self.skill_atoms.shrink_to_fit();
         self.skill_atom_ids.shrink_to_fit();
-        self.skill_by_class.shrink_to_fit();
         self.text_intern = HashSet::new();
         self.hotdots.shrink_to_fit();
         self.servers.shrink_to_fit();
@@ -500,14 +854,13 @@ impl Catalog {
         }
     }
     /// Every skill number of a class, with one of its records.
-    pub fn class_skills(&self, class: &str) -> impl Iterator<Item = (u32, &Skill)> {
-        let class = self.skill_atom_ids.get(class).copied();
-        self.skill_by_class
-            .iter()
-            .filter(move |((of, _), _)| Some(*of) == class)
-            .filter_map(|((_, id), key)| Some((*id, self.skills.get(key)?)))
+    pub fn class_skills(&self, class: &str) -> Vec<(u32, Skill)> {
+        let Some(class) = self.skill_atom_ids.get(class).copied() else {
+            return Vec::new();
+        };
+        self.skills.class_skills(class)
     }
-    pub fn skill_for_template(&self, template: u32, skill: u32) -> Option<&Skill> {
+    pub fn skill_for_template(&self, template: u32, skill: u32) -> Option<Cow<'_, Skill>> {
         let class = match template % 100 {
             1 => "Warrior",
             2 => "Lancer",
@@ -572,14 +925,18 @@ impl Catalog {
                     .parse()?;
                 let key = (id, template);
                 let mut value = if overrides {
-                    let mut existing = self.npcs.get(&key).cloned().unwrap_or_else(|| Npc {
-                        zone: id,
-                        template,
-                        name: SharedStr::from(format!("Npc {id} {template}")),
-                        area: custom_area.clone(),
-                        boss: false,
-                        max_hp: 0,
-                    });
+                    let mut existing = self
+                        .npcs
+                        .get(&key)
+                        .map(Cow::into_owned)
+                        .unwrap_or_else(|| Npc {
+                            zone: id,
+                            template,
+                            name: SharedStr::from(format!("Npc {id} {template}")),
+                            area: custom_area.clone(),
+                            boss: false,
+                            max_hp: 0,
+                        });
                     if existing.area.is_empty() && !custom_area.is_empty() {
                         existing.area = custom_area.clone();
                     }
@@ -611,7 +968,6 @@ impl Catalog {
     pub fn skill_tsv(&mut self, text: &str) -> Result<()> {
         let est_lines = text.bytes().filter(|&b| b == b'\n').count();
         self.skills.reserve(est_lines);
-        self.skill_by_class.reserve(est_lines);
         for (line_number, line) in text.lines().enumerate() {
             if line.trim().is_empty() {
                 continue;
@@ -729,21 +1085,16 @@ impl Catalog {
                     .all(|c| c.is_ascii_alphanumeric() || c == '-'),
             "Invalid meter region"
         );
-        // Three separate sets of files, read side by side: logging in waits for this.
-        std::thread::scope(|scope| {
-            let hotdots = scope.spawn(|| Self::load_hotdots(root, region));
-            let skills = scope.spawn(|| Self::load_skills(root, region));
-            let mut value = Self::load_monsters(root, region)?;
-            let joined = |_| anyhow::anyhow!("Meter data reader stopped");
-            value.hotdots = hotdots.join().map_err(joined)??;
-            let skills = skills.join().map_err(joined)??;
-            value.skills = skills.skills;
-            value.skill_atoms = skills.skill_atoms;
-            value.skill_atom_ids = skills.skill_atom_ids;
-            value.skill_by_class = skills.skill_by_class;
-            value.shrink_to_fit();
-            Ok(value)
-        })
+        // Load and seal each large table one at a time so raw XML/TSV buffers and
+        // temporary intern tables are never resident simultaneously.
+        let mut value = Self::load_monsters(root, region)?;
+        value.hotdots = Self::load_hotdots(root, region)?;
+        let skills = Self::load_skills(root, region)?;
+        value.skills = skills.skills;
+        value.skill_atoms = skills.skill_atoms;
+        value.skill_atom_ids = skills.skill_atom_ids;
+        value.shrink_to_fit();
+        Ok(value)
     }
     fn load_monsters(root: &Path, region: &str) -> Result<Self> {
         let mut value = Self::default();
@@ -757,7 +1108,8 @@ impl Catalog {
         }
         // Bosses that are newer than the monster database still get readable names.
         value.boss_names(include_str!("../assets/data/boss-whitelist.json"))?;
-        value.npcs.shrink_to_fit();
+        value.npcs.seal();
+        value.text_intern = HashSet::new();
         value.zones.shrink_to_fit();
         value.load_world_data(root, region);
         Ok(value)
@@ -780,6 +1132,8 @@ impl Catalog {
                 buff.short_name = buff.name.clone();
             }
         }
+        drop(intern);
+        value.seal();
         Ok(value)
     }
     fn load_skills(root: &Path, region: &str) -> Result<Self> {
@@ -792,7 +1146,10 @@ impl Catalog {
             root.join(format!("skills/skills-{region}.tsv")),
         )?)?;
         for base in [51001, 51011, 51021] {
-            if let Some(skill) = value.skill("Common", "Common", "Gunner", base).cloned() {
+            if let Some(skill) = value
+                .skill("Common", "Common", "Gunner", base)
+                .map(Cow::into_owned)
+            {
                 for stacks in 1..=5 {
                     let name = if stacks == 5 {
                         SharedStr::intern(&format!("{}!", skill.name), &mut value.text_intern)
@@ -817,9 +1174,11 @@ impl Catalog {
                 }
             }
         }
+        value.text_intern = HashSet::new();
+        value.skills.seal();
         Ok(value)
     }
-    pub fn skill(&self, race: &str, gender: &str, class: &str, id: u32) -> Option<&Skill> {
+    pub fn skill(&self, race: &str, gender: &str, class: &str, id: u32) -> Option<Cow<'_, Skill>> {
         let race_id = self.skill_atom_ids.get(race).copied();
         let gender_id = self.skill_atom_ids.get(gender).copied();
         let class_id = self.skill_atom_ids.get(class).copied();
@@ -844,8 +1203,7 @@ impl Catalog {
         .or_else(|| {
             (class != "Common").then(|| {
                 let class = class_id?;
-                let key = self.skill_by_class.get(&(class, id))?;
-                self.skills.get(key)
+                self.skills.get_by_class(class, id)
             })?
         })
     }
@@ -872,14 +1230,14 @@ mod tests {
                     {"AreaId":3105,"BossIds":[1000],"BossNames":["Rogash"],"Hp":[6573500000],"Note":"Fusion Laboratory"}]"#,
             )
             .unwrap();
-        let name = |zone, id| catalog.npcs[&(zone, id)].name.as_str().to_owned();
+        let name = |zone, id| catalog.npcs.get(&(zone, id)).unwrap().name.as_str().to_owned();
         assert_eq!(name(710, 1000), "Gorgoth");
         assert_eq!(name(710, 2000), "Molek");
         assert_eq!(name(710, 4000), "Veldeg");
         assert_eq!(name(3105, 1000), "Rogash");
-        assert_eq!(catalog.npcs[&(710, 1000)].max_hp, 5);
-        assert_eq!(catalog.npcs[&(3105, 1000)].max_hp, 6_573_500_000);
-        assert!(catalog.npcs[&(3105, 1000)].boss);
+        assert_eq!(catalog.npcs.get(&(710, 1000)).unwrap().max_hp, 5);
+        assert_eq!(catalog.npcs.get(&(3105, 1000)).unwrap().max_hp, 6_573_500_000);
+        assert!(catalog.npcs.get(&(3105, 1000)).unwrap().boss);
         assert_eq!(catalog.zones[&710], "Broken Prison");
         assert_eq!(catalog.npc_area(3105, 1000), "Fusion Laboratory");
     }
@@ -901,7 +1259,7 @@ mod tests {
         }
         let catalog = Catalog::load_region(&data, "EU-EN").unwrap();
         for (zone, id, boss) in [(3041, 2000, "Harnovog"), (3109, 1000, "Guardian Kethro"), (3401, 3000, "Imperator")] {
-            assert_eq!(catalog.npcs[&(zone, id)].name.as_str(), boss);
+            assert_eq!(catalog.npcs.get(&(zone, id)).unwrap().name.as_str(), boss);
         }
         assert_eq!(catalog.npc_area(3400, 1000), "Catalepticon (Easy)");
         assert_eq!(catalog.hotdots.get(27120).name.as_str(), "Thrall of Protection");

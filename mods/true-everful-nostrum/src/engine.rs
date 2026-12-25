@@ -29,6 +29,19 @@ const NOSTRUM: &[i64] = &[
 /// Multi-Nostrum on Asura. The page picks which one is used.
 const MULTI_POWER: i64 = 89067;
 const MULTI_CRIT: i64 = 207546;
+/// Strong Canephora Potion. Its buff takes the place of the Bravery in Multi-Nostrum.
+const CANEPHORA: i64 = 150534;
+const CANEPHORA_BUFF: u32 = 4955;
+/// Time from the Multi-Nostrum to the potion, and between looks at whether it can be used.
+const CANEPHORA_WAIT: f64 = 350.;
+/// The game may refuse the potion. It is used at most this often after one nostrum...
+const CANEPHORA_TRIES: u8 = 3;
+/// ...with this many waits in between.
+const CANEPHORA_PAUSE: u8 = 3;
+/// A new buff lasts 30 minutes. With less than this left, it is an old one.
+const CANEPHORA_NEW_MS: u128 = 5 * 60_000;
+/// Waits until a nostrum that gave no buff counts as refused.
+const NOSTRUM_WAITS: u8 = 30;
 /// JP.
 const NOCTENIUM: &[i64] = &[100451];
 const NOSTRUM_BUFFS: &[u32] = &[
@@ -45,7 +58,7 @@ const PHOENIX: u32 = 6007;
 const REFRESH_BELOW_MS: u128 = 60_000;
 
 fn our_items() -> impl Iterator<Item = i64> {
-    [NOSTRUM, &[MULTI_POWER, MULTI_CRIT], NOCTENIUM].into_iter().flatten().copied()
+    [NOSTRUM, &[MULTI_POWER, MULTI_CRIT, CANEPHORA], NOCTENIUM].into_iter().flatten().copied()
 }
 
 /// Where one of our items is on the premium item bar.
@@ -55,6 +68,13 @@ struct Slot {
     slot: i64,
     id: i64,
 }
+/// The Strong Canephora Potion that is still to come after a Multi-Nostrum.
+struct Canephora {
+    timer: u64,
+    tries: u8,
+    pause: u8,
+    nostrum_waits: u8,
+}
 #[derive(Default)]
 struct State {
     /// One entry per item, the one seen last at the end.
@@ -63,6 +83,7 @@ struct State {
     /// game answers, and then nothing is used or hidden.
     items: BTreeMap<i64, Option<f64>>,
     timer: Option<u64>,
+    canephora: Option<Canephora>,
 }
 impl State {
     fn slot(&self, items: &[i64]) -> Option<(Slot, Option<f64>)> {
@@ -92,6 +113,12 @@ impl Nostrum {
     fn stop(&self) {
         if let Some(timer) = self.state.lock().unwrap().timer.take() {
             self.runtime.clone().cancel_timer(timer);
+        }
+    }
+    fn stop_canephora(&self) {
+        let canephora = self.state.lock().unwrap().canephora.take();
+        if let Some(canephora) = canephora {
+            self.runtime.clone().cancel_timer(canephora.timer);
         }
     }
     /// Check again and again, first after one full wait.
@@ -157,7 +184,114 @@ impl Nostrum {
             }
         }
     }
-    fn use_items(&self, dispatch: &mut Dispatch) -> Result<()> {
+    /// Whether the settings and the game allow using anything now.
+    fn ready(&self) -> bool {
+        let on = |key| self.settings.enabled(key);
+        let me = &self.model.me;
+        if !on("enabled")
+            || on("dungeon_only") && !me.in_dungeon()
+            || !on("civil_unrest") && me.in_civil_unrest()
+        {
+            return false;
+        }
+        let game = self.game.snapshot();
+        game.state == GameStateKind::Ingame
+            && !game.loading
+            && truthy(&me.snapshot()["alive"])
+            && !me.mounted()
+            && !me.in_battleground()
+            && !self.model.contract.active()
+    }
+    fn left(&self, buff: u32) -> u128 {
+        self.model.me.abnormality(buff).map_or(0, |(_, left)| left)
+    }
+    fn any_above(&self, buffs: &[u32], ms: u128) -> bool {
+        buffs.iter().any(|buff| self.left(*buff) > ms)
+    }
+    /// Returns whether it was sent.
+    fn use_slot(&self, dispatch: &mut Dispatch, item: Option<(Slot, Option<f64>)>) -> Result<bool> {
+        let Some((slot, required)) = item else {
+            return Ok(false);
+        };
+        let level = number(&self.model.me.snapshot()["level"]);
+        if required.is_some_and(|required| level < required) {
+            return Ok(false);
+        }
+        packet::send(
+            dispatch,
+            "C_USE_PREMIUM_SLOT",
+            1,
+            json!({"set":slot.set,"slot":slot.slot,"type":1,"id":slot.id}),
+        )?;
+        Ok(true)
+    }
+    /// A Multi-Nostrum was just used: the potion follows. A nostrum that is tried again
+    /// before its buff is there does not start another one.
+    fn start_canephora(self: &Arc<Self>) -> Result<()> {
+        if let Some(canephora) = self.state.lock().unwrap().canephora.as_mut() {
+            if canephora.tries < CANEPHORA_TRIES {
+                // The potion of the nostrum before this one was used already.
+                canephora.tries = CANEPHORA_TRIES;
+                canephora.pause = 0;
+                canephora.nostrum_waits = NOSTRUM_WAITS;
+            }
+            return Ok(());
+        }
+        let weak = Arc::downgrade(self);
+        let timer = self.runtime.clone().timer(
+            &self.owner,
+            timeout(CANEPHORA_WAIT),
+            Some(timeout(CANEPHORA_WAIT)),
+            move |_, dispatch, _| match weak.upgrade() {
+                Some(this) => this.use_canephora(dispatch),
+                None => Ok(()),
+            },
+        )?;
+        self.state.lock().unwrap().canephora =
+            Some(Canephora { timer, tries: CANEPHORA_TRIES, pause: 0, nostrum_waits: NOSTRUM_WAITS });
+        Ok(())
+    }
+    fn use_canephora(&self, dispatch: &mut Dispatch) -> Result<()> {
+        if !self.settings.enabled("enabled") || !self.settings.enabled("canephora") {
+            self.stop_canephora();
+            return Ok(());
+        }
+        // Only after the nostrum worked, or its Bravery would replace the potion.
+        let nostrum = self.any_above(NOSTRUM_BUFFS, REFRESH_BELOW_MS);
+        // Dead, on a mount and so on: it still comes when that is over.
+        let ready = self.ready();
+        let taken = self.left(CANEPHORA_BUFF) >= CANEPHORA_NEW_MS;
+        let (item, done) = {
+            let mut state = self.state.lock().unwrap();
+            let item = state.slot(&[CANEPHORA]);
+            let Some(canephora) = state.canephora.as_mut() else {
+                return Ok(());
+            };
+            if !nostrum {
+                canephora.nostrum_waits = canephora.nostrum_waits.saturating_sub(1);
+                (None, canephora.nostrum_waits == 0)
+            } else if canephora.tries < CANEPHORA_TRIES && taken {
+                (None, true)
+            } else if !ready {
+                (None, false)
+            } else if canephora.pause > 0 {
+                canephora.pause -= 1;
+                (None, false)
+            } else if canephora.tries == 0 {
+                (None, true)
+            } else {
+                canephora.tries -= 1;
+                canephora.pause = CANEPHORA_PAUSE - 1;
+                (item, item.is_none())
+            }
+        };
+        if done {
+            self.stop_canephora();
+        }
+        self.use_slot(dispatch, item)?;
+        Ok(())
+    }
+    fn use_items(self: &Arc<Self>, dispatch: &mut Dispatch) -> Result<()> {
         let (nostrum, noctenium) = {
             let power = self.settings.data_shared()["multi_nostrum"] == "power";
             let state = self.state.lock().unwrap();
@@ -166,56 +300,29 @@ impl Nostrum {
         if nostrum.is_none() && noctenium.is_none() {
             return Ok(());
         }
-        let on = |key| self.settings.enabled(key);
-        let me = &self.model.me;
-        if !on("enabled")
-            || on("dungeon_only") && !me.in_dungeon()
-            || !on("civil_unrest") && me.in_civil_unrest()
-        {
+        if !self.ready() {
             return Ok(());
         }
-        let game = self.game.snapshot();
-        let character = me.snapshot();
-        if game.state != GameStateKind::Ingame
-            || game.loading
-            || !truthy(&character["alive"])
-            || me.mounted()
-            || me.in_battleground()
-            || self.model.contract.active()
-        {
-            return Ok(());
-        }
-        let left = |buff: u32| me.abnormality(buff).map_or(0, |(_, left)| left);
-        let any_above = |buffs: &[u32], ms| buffs.iter().any(|buff| left(*buff) > ms);
-        let level = number(&character["level"]);
-        let mut use_slot = |item: Option<(Slot, Option<f64>)>| -> Result<()> {
-            let Some((slot, required)) = item else {
-                return Ok(());
-            };
-            if required.is_some_and(|required| level < required) {
-                return Ok(());
-            }
-            packet::send(
-                dispatch,
-                "C_USE_PREMIUM_SLOT",
-                1,
-                json!({"set":slot.set,"slot":slot.slot,"type":1,"id":slot.id}),
-            )?;
-            Ok(())
-        };
         // Taking nostrum would end these. Phoenix is always kept, whatever the setting says.
-        let keep_revive = left(PHOENIX) > 0
-            || on("keep_resurrection_invincibility") && left(REVIVE_PROTECTION) > 0;
-        if !any_above(NOSTRUM_BUFFS, REFRESH_BELOW_MS) && !keep_revive {
-            use_slot(nostrum)?;
+        let keep_revive = self.left(PHOENIX) > 0
+            || self.settings.enabled("keep_resurrection_invincibility") && self.left(REVIVE_PROTECTION) > 0;
+        if !self.any_above(NOSTRUM_BUFFS, REFRESH_BELOW_MS) && !keep_revive {
+            let multi = nostrum.is_some_and(|(slot, _)| [MULTI_POWER, MULTI_CRIT].contains(&slot.id));
+            if self.use_slot(dispatch, nostrum)? && multi && self.settings.enabled("canephora") {
+                self.start_canephora()?;
+            }
         }
-        if !any_above(STRONGER_THAN_NOCTENIUM, 0) && !any_above(NOCTENIUM_BUFFS, REFRESH_BELOW_MS) {
-            use_slot(noctenium)?;
+        if !self.any_above(STRONGER_THAN_NOCTENIUM, 0)
+            && !self.any_above(NOCTENIUM_BUFFS, REFRESH_BELOW_MS)
+        {
+            self.use_slot(dispatch, noctenium)?;
         }
         Ok(())
     }
     /// The game's own message about using one of our items, or having to wait for it.
     fn is_item_message(&self, dispatch: &Dispatch, message: &str) -> bool {
+        // Without the switch, using the potion is up to the player, and so is its message.
+        let canephora = self.settings.enabled("canephora");
         let state = self.state.lock().unwrap();
         !state.items.is_empty()
             && dispatch.parse_system_message(message).is_ok_and(|message| {
@@ -223,7 +330,7 @@ impl Nostrum {
                     message.id.as_str(),
                     "SMT_ITEM_USED" | "SMT_CANT_USE_ITEM_COOLTIME"
                 ) && message.tokens.get("ItemName").is_some_and(|name| {
-                    state.items.keys().any(|id| *name == format!("@item:{id}"))
+                    state.items.keys().any(|id| (canephora || *id != CANEPHORA) && *name == format!("@item:{id}"))
                 })
             })
     }
@@ -321,6 +428,7 @@ pub(crate) fn install(
     let source = this.clone();
     runtime.on(owner, "game.leave_game", false, move |_, _, _| {
         source.stop();
+        source.stop_canephora();
         source.state.lock().unwrap().slots.clear();
         Ok(())
     })?;

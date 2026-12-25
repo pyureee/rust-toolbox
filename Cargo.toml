@@ -4,6 +4,7 @@ default-members = ["crates/toolbox-core", "crates/toolbox-native-gui"]
 members = [
     "native",
     "meter",
+    "crates/toolbox-compact",
     "crates/toolbox-core",
     "crates/toolbox-gpk",
     "crates/toolbox-input",
@@ -29,6 +30,7 @@ roxmltree = "0.21"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["float_roundtrip", "raw_value", "preserve_order"] }
 tempfile = "3"
+toolbox-compact = { path = "crates/toolbox-compact" }
 toolbox-core = { path = "crates/toolbox-core" }
 toolbox-native = { path = "native" }
 toolbox-plugin = { path = "crates/toolbox-plugin" }

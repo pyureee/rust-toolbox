@@ -1,0 +1,19 @@
+[package]
+name = "toolbox-compact"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[features]
+memory-profile = []
+
+[dependencies]
+anyhow.workspace = true
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+indexmap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+toolbox-core.workspace = true

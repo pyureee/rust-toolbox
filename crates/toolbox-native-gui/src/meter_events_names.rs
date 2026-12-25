@@ -44,7 +44,8 @@ impl Names {
     fn new(catalog: &Catalog) -> Self {
         let mut names = Self::default();
         let mut listed: BTreeMap<(String, String), Entry<u32>> = BTreeMap::new();
-        let mut entries: Vec<_> = catalog.hotdots.entries.values().collect();
+        let mut entries: Vec<_> = Vec::with_capacity(catalog.hotdots.len());
+        catalog.hotdots.for_each(|buff| entries.push(buff));
         entries.sort_by_key(|buff| buff.id);
         for buff in entries {
             let name = buff.name.trim().to_owned();
@@ -70,9 +71,10 @@ impl Names {
         for class in 1..=13 {
             let class = toolbox_native::shinra::presentation::class_name(class);
             let mut families: BTreeMap<String, Entry<u32>> = BTreeMap::new();
-            let mut all: Vec<_> = catalog.class_skills(class).into_iter().collect();
+            let mut all: Vec<_> = catalog.class_skills(class);
             all.sort_by_key(|(id, _)| *id);
-            for (id, skill) in all {
+            for (id, skill) in &all {
+                let id = *id;
                 let name = remove_level(skill.name.trim());
                 if name.is_empty() {
                     continue;
@@ -88,7 +90,7 @@ impl Names {
                 }
             }
             names.families.insert(class.to_owned(), families.into_values().collect());
-            for (id, skill) in catalog.class_skills(class) {
+            for (id, skill) in all {
                 let name = skill.name.trim();
                 if name.is_empty() {
                     continue;
@@ -113,7 +115,7 @@ impl Names {
         }
 
         let mut places: BTreeMap<(String, String), Entry<Place>> = BTreeMap::new();
-        let mut bosses: Vec<_> = catalog.npcs.values().filter(|npc| npc.boss).collect();
+        let mut bosses = catalog.npcs.bosses();
         bosses.sort_by_key(|npc| (npc.zone, npc.template));
         for npc in bosses {
             let zone = catalog.zones.get(&npc.zone).map(|name| name.trim()).unwrap_or("");

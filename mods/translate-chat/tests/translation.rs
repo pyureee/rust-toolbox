@@ -226,6 +226,16 @@ impl api::Broker for NoQueries {
     fn request(&self, _: u64, _: &api::Owner, _: api::Request, _: u64) -> Result<Box<dyn api::Ticket>> {
         anyhow::bail!("Not in this test")
     }
+    fn request_streamed(
+        &self,
+        _: u64,
+        _: &api::Owner,
+        _: api::Request,
+        _: u64,
+        _: api::RawParser,
+    ) -> Result<Box<dyn api::StreamTicket>> {
+        anyhow::bail!("Not in this test")
+    }
     fn bind_waker(&self, _: &api::Owner, _: api::WakeSlot) -> Result<Box<dyn api::WakeRegistration>> {
         anyhow::bail!("Not in this test")
     }

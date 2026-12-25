@@ -58,6 +58,8 @@ Source: "{#SourceDir}\modules\shinra-meter-asura\files-version.txt"; DestDir: "{
 ; Everything people can change is only written if it isn't there: the list of mods, settings, events.
 Source: "{#SourceDir}\*.json"; DestDir: "{app}"; Excludes: "game-client.json,module-catalog.json"; Flags: onlyifdoesntexist uninsneveruninstall
 Source: "{#SourceDir}\modules\*"; DestDir: "{app}\modules"; Excludes: "files-version.txt,\ping-remover-legacy\skills\*,\ping-remover-legacy\skills.json,\shinra-meter-asura\resources\data\*,\shinra-meter-asura\resources\icons\*,\shinra-meter-asura\resources\img\*,\shinra-meter-asura\resources\sound\*,\shinra-meter-asura\resources\locales\*,\shinra-meter-asura\resources\artwork-manifest.json"; Flags: onlyifdoesntexist uninsneveruninstall recursesubdirs createallsubdirs
+; Starter downloaded mods (e.g., Ping Remover). App updates never touch plugins\.
+Source: "{#SourceDir}\plugins\*"; DestDir: "{app}\plugins"; Flags: onlyifdoesntexist uninsneveruninstall
 
 [Icons]
 Name: "{autoprograms}\Rust Toolbox"; Filename: "{app}\Rust Toolbox.exe"; WorkingDir: "{app}"

@@ -14,39 +14,34 @@ impl Db {
         let source = &Source { folder, language };
         let mut db = Db { language: language.into(), folder: folder.into(), ..Db::default() };
         let mut problems = vec![];
-        std::thread::scope(|scope| {
-            let abnormalities = scope.spawn(|| source.abnormalities());
-            let items = scope.spawn(|| source.items());
-            let monsters = scope.spawn(|| source.monsters());
-            let skills = scope.spawn(|| source.skills());
-            let quests = scope.spawn(|| (source.names("quests"), source.messages(), source.achievements()));
-            macro_rules! put { ($table:expr => $field:ident) => {{
-                let (table, found) = $table;
-                db.$field = table;
-                problems.extend(found);
-            }} }
-            put!(source.map() => worlds);
-            put!(source.dungeons() => dungeons);
-            put!(source.item_exp() => item_exp);
-            put!(source.names("regions") => regions);
-            put!(source.names("social") => social);
-            put!(source.names("guild_quests") => guild_quests);
-            put!(source.names("acc_benefits") => benefits);
-            put!(source.names("achi_grade") => achievement_grades);
-            put!(source.servers() => servers);
-            put!(abnormalities.join().unwrap_or_default() => abnormalities);
-            put!(items.join().unwrap_or_default() => items);
-            let ((monsters, zones, overrides), found) = monsters.join().unwrap_or_default();
-            (db.monsters, db.zones, db.overrides) = (monsters, zones, overrides);
+        macro_rules! put { ($table:expr => $field:ident) => {{
+            let (table, found) = $table;
+            db.$field = table;
             problems.extend(found);
-            put!(skills.join().unwrap_or_default() => skills);
-            let (names, texts, achievements) = quests.join().unwrap_or_default();
-            put!(names => quests);
-            put!(texts => messages);
-            let ((achievements, achievement_names), found) = achievements;
-            (db.achievements, db.achievement_names) = (achievements, achievement_names);
-            problems.extend(found);
-        });
+        }} }
+        // Load tables sequentially so raw XML/TSV files and XML DOMs are dropped between
+        // tables instead of peaking simultaneously across 5 worker threads.
+        put!(source.map() => worlds);
+        put!(source.dungeons() => dungeons);
+        put!(source.item_exp() => item_exp);
+        put!(source.names("regions") => regions);
+        put!(source.names("social") => social);
+        put!(source.names("guild_quests") => guild_quests);
+        put!(source.names("acc_benefits") => benefits);
+        put!(source.names("achi_grade") => achievement_grades);
+        put!(source.servers() => servers);
+        put!(source.abnormalities() => abnormalities);
+        put!(source.items() => items);
+        let ((monsters, zones, overrides), found) = source.monsters();
+        (db.monsters, db.zones, db.overrides) = (monsters, zones, overrides);
+        problems.extend(found);
+        put!(source.skills() => skills);
+        put!(source.names("quests") => quests);
+        put!(source.messages() => messages);
+        let ((achievements, achievement_names), found) = source.achievements();
+        (db.achievements, db.achievement_names) = (achievements, achievement_names);
+        problems.extend(found);
+        db.shrink_to_fit();
         (db, problems)
     }
 }
@@ -60,15 +55,15 @@ impl Source<'_> {
     fn path(&self, table: &str, extension: &str) -> String { update::table_path(table, self.language, extension) }
     fn read(&self, relative: &str) -> Result<String, String> {
         let bytes = std::fs::read(self.folder.join(relative)).map_err(|error| format!("{relative}: {error}"))?;
-        let text = String::from_utf8(bytes).unwrap_or_else(|broken| String::from_utf8_lossy(broken.as_bytes()).into_owned());
-        Ok(match text.strip_prefix('\u{feff}') { Some(rest) => rest.to_owned(), None => text })
+        Ok(String::from_utf8(bytes).unwrap_or_else(|broken| String::from_utf8_lossy(broken.as_bytes()).into_owned()))
     }
     /// Go through a table line by line; `row` says `None` for a line it can't use.
     fn rows(&self, relative: &str, separator: char, mut row: impl FnMut(&[&str]) -> Option<()>) -> Vec<String> {
         let text = match self.read(relative) { Ok(text) => text, Err(problem) => return vec![problem] };
+        let body = text.strip_prefix('\u{feff}').unwrap_or(&text);
         let (mut broken, mut first) = (0, 0);
         let mut cells = vec![];
-        for (index, line) in text.lines().enumerate() {
+        for (index, line) in body.lines().enumerate() {
             if line.trim().is_empty() { continue; }
             cells.clear();
             cells.extend(line.split(separator));
@@ -79,7 +74,8 @@ impl Source<'_> {
     fn table(&self, table: &str, row: impl FnMut(&[&str]) -> Option<()>) -> Vec<String> { self.rows(&self.path(table, "tsv"), '\t', row) }
     fn xml(&self, relative: &str, read: impl FnOnce(roxmltree::Node)) -> Vec<String> {
         let text = match self.read(relative) { Ok(text) => text, Err(problem) => return vec![problem] };
-        let document = roxmltree::Document::parse(&text);
+        let body = text.strip_prefix('\u{feff}').unwrap_or(&text);
+        let document = roxmltree::Document::parse(body);
         match document { Ok(document) => { read(document.root()); vec![] } Err(error) => vec![format!("{relative}: {error}")] }
     }
 
@@ -90,24 +86,42 @@ impl Source<'_> {
         (all, problems)
     }
     fn abnormalities(&self) -> Loaded<HashMap<u32, Arc<Abnormality>>> {
-        let mut all: HashMap<u32, Abnormality> = HashMap::new();
+        let mut all: HashMap<u32, Arc<Abnormality>> = HashMap::new();
         let problems = self.table("hotdot", |s| {
             if s.len() < 15 { return None; }
             let id = number(s[0])?;
-            let mut effect = Abnormality { id, name: s[8].into(), tooltip: s[11].into(), icon: s[13].to_lowercase(), is_buff: truth(s[3])?, is_show: truth(s[14])?,
-                infinity: s[5] == "0", kind: AbnormalityType::from_name(s[2])?, ..Abnormality::default() };
-            if s[1].contains("Absorb") { (effect.is_shield, effect.shield_size) = (true, number::<f64>(s[7])? as u32); }
+            let is_buff = truth(s[3])?;
+            let kind = AbnormalityType::from_name(s[2])?;
+            let is_shield = s[1].contains("Absorb");
+            let shield_size = if is_shield { number::<f64>(s[7])? as u32 } else { 0 };
             // One line for each thing an effect does: the first counts, but a shield or a debuff among them is kept.
-            match all.get_mut(&id) {
-                Some(known) if known.is_shield || !effect.is_shield => {
-                    if effect.kind == AbnormalityType::Debuff { known.kind = AbnormalityType::Debuff; }
-                    known.is_buff &= effect.is_buff;
+            if let Some(known_arc) = all.get_mut(&id) {
+                if known_arc.is_shield || !is_shield {
+                    if let Some(known) = Arc::get_mut(known_arc) {
+                        if kind == AbnormalityType::Debuff { known.kind = AbnormalityType::Debuff; }
+                        known.is_buff &= is_buff;
+                    }
+                    return Some(());
                 }
-                _ => { all.insert(id, effect); }
             }
+            let is_show = truth(s[14])?;
+            let mut icon = s[13].to_lowercase();
+            icon.shrink_to_fit();
+            let effect = Abnormality {
+                id,
+                name: s[8].into(),
+                tooltip: s[11].into(),
+                icon,
+                is_buff,
+                is_show,
+                infinity: s[5] == "0",
+                kind,
+                shield_size,
+                is_shield,
+            };
+            all.insert(id, Arc::new(effect));
             Some(())
         });
-        let mut all = all.into_iter().map(|(id, effect)| (id, Arc::new(effect))).collect();
         extra::abnormalities(&mut all);
         (all, problems)
     }

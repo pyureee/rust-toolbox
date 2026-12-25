@@ -5670,11 +5670,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
+name = "toolbox-compact"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "flate2",
+ "indexmap",
+ "serde",
+ "serde_json",
+ "toolbox-core",
+]
+
+[[package]]
 name = "toolbox-core"
 version = "0.4.0-beta.11"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "flate2",
  "roxmltree 0.21.2",
  "serde",
  "serde_json",
@@ -5706,6 +5719,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "flate2",
+ "indexmap",
  "roxmltree 0.21.2",
  "rust_xlsxwriter",
  "serde",
@@ -6137,6 +6152,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "toolbox-mod-ping-remover-legacy"
+version = "1.0.0"
+dependencies = [
+ "aes",
+ "anyhow",
+ "chrono",
+ "flate2",
+ "indexmap",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "toolbox-compact",
+ "toolbox-core",
+ "toolbox-input",
+ "toolbox-mod-macro-maker",
+ "toolbox-native",
+ "toolbox-plugin",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "toolbox-mod-pinger-js"
 version = "1.0.1"
 dependencies = [
@@ -6289,8 +6326,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "toolbox-mod-translate-chat-ai"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "regex",
+ "reqwest",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toolbox-core",
+ "toolbox-native",
+ "toolbox-plugin",
+]
+
+[[package]]
 name = "toolbox-mod-true-everful-nostrum"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -6350,6 +6402,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "tokio",
+ "toolbox-compact",
  "toolbox-core",
  "toolbox-gpk",
  "toolbox-input",
@@ -6392,6 +6445,7 @@ dependencies = [
  "toolbox-mod-nomoreinventorylag-master",
  "toolbox-mod-packet-logger",
  "toolbox-mod-party-deaths-notifier",
+ "toolbox-mod-ping-remover-legacy",
  "toolbox-mod-pinger-js",
  "toolbox-mod-preset-switch",
  "toolbox-mod-priest-colors",
@@ -6403,6 +6457,7 @@ dependencies = [
  "toolbox-mod-tera-guide",
  "toolbox-mod-tera-swear-words",
  "toolbox-mod-translate-chat",
+ "toolbox-mod-translate-chat-ai",
  "toolbox-mod-true-everful-nostrum",
  "toolbox-mod-warrior-edge-ui",
  "toolbox-mod-warrior-scythe-counter",

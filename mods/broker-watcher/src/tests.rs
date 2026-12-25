@@ -144,7 +144,7 @@ impl Harness {
             labels: HashMap::from([("broker-watcher".into(), "Broker Watcher".into())]),
             reloadable: HashSet::from(["broker-watcher".into()]),
             lancer_blocks_predicted: Default::default(),
-            pr_cache: Default::default(),
+            ping_cache: Default::default(),
         };
 
         let owner = runtime.load("broker-watcher", Scope::Network(1)).unwrap();

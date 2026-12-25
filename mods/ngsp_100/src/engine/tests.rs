@@ -183,6 +183,7 @@ impl Sandbox {
         assert_eq!(forwarded, Some(sent));
     }
 
+    #[track_caller]
     fn received(&mut self, name: &str, version: u32) -> Packet {
         let packets = std::mem::take(&mut self.dispatch.emitted_packets);
         assert!(packets.iter().all(|packet| !packet.outgoing));
@@ -727,7 +728,7 @@ fn movable_charging_stages_keep_the_players_current_location() {
     assert_eq!(integer(&stage0, "stage"), Some(0));
     assert_at(&stage0, 100.0, 200.0, 300.0, 1.14);
 
-    // Server confirms stage 0 so NGSP continues through stages 1 -> 2 -> 3.
+    // Server confirms stage 0.
     let server0 = json!({
         "skill":280200,"gameId":111,"templateId":10107,"id":42,"stage":0,
         "loc":{"x":100.0,"y":200.0,"z":300.0},"dest":{"x":0.0,"y":0.0,"z":0.0},"w":1.14,
@@ -747,6 +748,13 @@ fn movable_charging_stages_keep_the_players_current_location() {
         let emitted = sandbox.received(STAGE.0, STAGE.1);
         assert_eq!(integer(&emitted, "stage"), Some(stage));
         assert_at(&emitted, x, y, 300.0, w);
+        // The server gets to each stage, too. Without that NGSP ends the charge.
+        let answer = json!({
+            "skill":280200,"gameId":111,"templateId":10107,"id":42,"stage":stage,
+            "loc":{"x":x,"y":y,"z":300.0},"dest":{"x":0.0,"y":0.0,"z":0.0},"w":w,
+            "speed":1.619,"projectileSpeed":1.619,"effectScale":1.0,"animSeq":[]
+        });
+        assert!(sandbox.packet(STAGE.0, STAGE.1, answer, false).1.is_none());
     }
 
     // Walking further on the held final stage and jumping ends at the latest location.

@@ -86,11 +86,27 @@ impl<D: Dialog> Sheet<D> {
             }
             Command::Hide => {
                 let (Some(native), showing) = (self.native, self.showing) else { return };
+                let id = self.id;
+                let handle = window.window_handle();
                 self.opacity.go(0., 150);
                 cx.notify();
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(Duration::from_millis(160)).await;
-                    let _ = this.update(cx, |this, cx| if this.showing == showing { native.show(false, false); this.dialog.closed(cx); });
+                    let should_close = this
+                        .update(cx, |this, cx| {
+                            if this.showing == showing {
+                                native.show(false, false);
+                                this.dialog.closed(cx);
+                                true
+                            } else {
+                                false
+                            }
+                        })
+                        .unwrap_or(false);
+                    if should_close {
+                        cx.update(|cx| hub::forget(id, cx));
+                        let _ = cx.update_window(handle, |_, window, _| window.remove_window());
+                    }
                 }).detach();
             }
             Command::Close => { self.dialog.closed(cx); hub::forget(self.id, cx); window.remove_window(); }

@@ -198,6 +198,10 @@ fn sync_widgets(cx: &mut App) {
     }
 }
 fn open(id: WindowId, cx: &mut App) {
+    // Attach the GPU once when the first real TCC window opens (never detach/reattach in a loop).
+    if !is_fixture(cx) && cx.graphical_environment().is_none() {
+        let _ = cx.request_windowing(WindowingRequest::Windowed(GraphicalEnvironment::detect()));
+    }
     match windows::open(id, cx) {
         Ok(Some(entry)) => { cx.global_mut::<Hub>().windows.insert(id, entry); }
         Ok(None) => {}

@@ -59,6 +59,13 @@ impl Page {
         let view = gpui::VisualTestContext::from_window(window.into(), &app);
         Ok(Self { root, file, window, view, _app: app })
     }
+    pub(super) fn change(&mut self, change: impl FnOnce(&mut SettingsWindow, &mut Context<SettingsWindow>)) {
+        self.window.update(&mut self.view.cx, |view, _, cx| change(view, cx)).unwrap();
+    }
+    /// Where Translate Chat AI keeps its translations.
+    pub(super) fn memory(&self) -> PathBuf {
+        self.window.read_with(&self.view.cx, |view, _| view.controller.lock().unwrap().translate_ai_desk().1).unwrap()
+    }
     /// What is saved on disk now.
     pub(super) fn saved(&self) -> Value {
         let raw = fs::read(&self.file).unwrap();

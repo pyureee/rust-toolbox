@@ -15,20 +15,167 @@ pub enum DamageKind {
     Mana,
     Counter,
 }
+
+const HIT_KIND_MASK: u8 = 0b11;
+const HIT_CRITICAL: u8 = 1 << 2;
+const HIT_PERIODIC: u8 = 1 << 3;
+const HIT_HAS_SOURCE_PLAYER: u8 = 1 << 4;
+const HIT_HAS_TARGET_PLAYER: u8 = 1 << 5;
+const HIT_HAS_PET: u8 = 1 << 6;
+
+#[derive(Serialize, Deserialize)]
+struct HitWire {
+    time: i64,
+    source: EntityId,
+    target: EntityId,
+    source_player: Option<PlayerKey>,
+    target_player: Option<PlayerKey>,
+    amount: i64,
+    skill: u32,
+    kind: DamageKind,
+    critical: bool,
+    periodic: bool,
+    direction: u8,
+    pet: Option<(u32, u32)>,
+}
+
+/// Packed to a single 64-byte cache line (down from 80 bytes) with zero loss of fidelity.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(from = "HitWire", into = "HitWire")]
 pub struct Hit {
     pub time: i64,
     pub source: EntityId,
     pub target: EntityId,
-    pub source_player: Option<PlayerKey>,
-    pub target_player: Option<PlayerKey>,
     pub amount: i64,
+    source_player_raw: PlayerKey,
+    target_player_raw: PlayerKey,
+    pet_raw: (u32, u32),
     pub skill: u32,
-    pub kind: DamageKind,
-    pub critical: bool,
-    pub periodic: bool,
     pub direction: u8,
-    pub pet: Option<(u32, u32)>,
+    flags: u8,
+}
+
+const _: () = assert!(std::mem::size_of::<Hit>() == 64);
+
+impl Hit {
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    pub fn new(
+        time: i64,
+        source: EntityId,
+        target: EntityId,
+        source_player: Option<PlayerKey>,
+        target_player: Option<PlayerKey>,
+        amount: i64,
+        skill: u32,
+        kind: DamageKind,
+        critical: bool,
+        periodic: bool,
+        direction: u8,
+        pet: Option<(u32, u32)>,
+    ) -> Self {
+        let kind_bits = match kind {
+            DamageKind::Damage => 0,
+            DamageKind::Heal => 1,
+            DamageKind::Mana => 2,
+            DamageKind::Counter => 3,
+        };
+        let flags = kind_bits
+            | (u8::from(critical) * HIT_CRITICAL)
+            | (u8::from(periodic) * HIT_PERIODIC)
+            | (u8::from(source_player.is_some()) * HIT_HAS_SOURCE_PLAYER)
+            | (u8::from(target_player.is_some()) * HIT_HAS_TARGET_PLAYER)
+            | (u8::from(pet.is_some()) * HIT_HAS_PET);
+        Self {
+            time,
+            source,
+            target,
+            amount,
+            source_player_raw: source_player.unwrap_or(PlayerKey { server: 0, player: 0 }),
+            target_player_raw: target_player.unwrap_or(PlayerKey { server: 0, player: 0 }),
+            pet_raw: pet.unwrap_or((0, 0)),
+            skill,
+            direction,
+            flags,
+        }
+    }
+    #[inline]
+    pub fn source_player(&self) -> Option<PlayerKey> {
+        ((self.flags & HIT_HAS_SOURCE_PLAYER) != 0).then_some(self.source_player_raw)
+    }
+    #[inline]
+    pub fn target_player(&self) -> Option<PlayerKey> {
+        ((self.flags & HIT_HAS_TARGET_PLAYER) != 0).then_some(self.target_player_raw)
+    }
+    #[inline]
+    pub fn pet(&self) -> Option<(u32, u32)> {
+        ((self.flags & HIT_HAS_PET) != 0).then_some(self.pet_raw)
+    }
+    #[inline]
+    pub fn kind(&self) -> DamageKind {
+        match self.flags & HIT_KIND_MASK {
+            0 => DamageKind::Damage,
+            1 => DamageKind::Heal,
+            2 => DamageKind::Mana,
+            _ => DamageKind::Counter,
+        }
+    }
+    #[inline]
+    pub fn set_kind(&mut self, kind: DamageKind) {
+        let bits = match kind {
+            DamageKind::Damage => 0,
+            DamageKind::Heal => 1,
+            DamageKind::Mana => 2,
+            DamageKind::Counter => 3,
+        };
+        self.flags = (self.flags & !HIT_KIND_MASK) | bits;
+    }
+    #[inline]
+    pub fn critical(&self) -> bool {
+        (self.flags & HIT_CRITICAL) != 0
+    }
+    #[inline]
+    pub fn periodic(&self) -> bool {
+        (self.flags & HIT_PERIODIC) != 0
+    }
+}
+
+impl From<HitWire> for Hit {
+    fn from(w: HitWire) -> Self {
+        Self::new(
+            w.time,
+            w.source,
+            w.target,
+            w.source_player,
+            w.target_player,
+            w.amount,
+            w.skill,
+            w.kind,
+            w.critical,
+            w.periodic,
+            w.direction,
+            w.pet,
+        )
+    }
+}
+
+impl From<Hit> for HitWire {
+    fn from(h: Hit) -> Self {
+        Self {
+            time: h.time,
+            source: h.source,
+            target: h.target,
+            source_player: h.source_player(),
+            target_player: h.target_player(),
+            amount: h.amount,
+            skill: h.skill,
+            kind: h.kind(),
+            critical: h.critical(),
+            periodic: h.periodic(),
+            direction: h.direction,
+            pet: h.pet(),
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct SkillHit {
@@ -457,20 +604,20 @@ impl Meter {
             return;
         }
         self.hit_targets.insert(target);
-        self.hits.push(Hit {
+        self.hits.push(Hit::new(
             time,
             source,
             target,
             source_player,
-            target_player: self.entities.get(target).and_then(Entity::player),
-            amount: 0,
+            self.entities.get(target).and_then(Entity::player),
+            0,
             skill,
-            kind: DamageKind::Counter,
-            critical: false,
-            periodic: false,
-            direction: geometry::DOT,
-            pet: None,
-        });
+            DamageKind::Counter,
+            false,
+            false,
+            geometry::DOT,
+            None,
+        ));
     }
     pub fn periodic(
         &mut self,
@@ -623,9 +770,9 @@ impl Meter {
                 self.hits_monotonic = false;
             }
         }
-        self.hits.push(Hit {
+        self.hits.push(Hit::new(
             time,
-            source: root,
+            root,
             target,
             source_player,
             target_player,
@@ -635,8 +782,8 @@ impl Meter {
             critical,
             periodic,
             direction,
-            pet: pet_info,
-        });
+            pet_info,
+        ));
         self.mutation_seq = self.mutation_seq.wrapping_add(1);
         Ok(())
     }
@@ -719,20 +866,20 @@ impl Meter {
             .iter()
             .filter(|hit| self.hits_monotonic || (begin <= hit.time && hit.time <= end))
         {
-            match hit.kind {
+            match hit.kind() {
                 DamageKind::Heal => {
-                    if let Some(&idx) = hit.source_player.and_then(|k| by_player.get(&k)) {
+                    if let Some(&idx) = hit.source_player().and_then(|k| by_player.get(&k)) {
                         summary.players[idx].healing.add(hit);
                     }
                 }
                 DamageKind::Mana => {
-                    if let Some(&idx) = hit.source_player.and_then(|k| by_player.get(&k)) {
+                    if let Some(&idx) = hit.source_player().and_then(|k| by_player.get(&k)) {
                         summary.players[idx].mana.add(hit);
                     }
                 }
                 DamageKind::Damage => {
                     if target_filter.is_none_or(|target| hit.source == target) {
-                        if let Some(&idx) = hit.target_player.and_then(|k| by_player.get(&k)) {
+                        if let Some(&idx) = hit.target_player().and_then(|k| by_player.get(&k)) {
                             summary.players[idx].damage_received.add(hit);
                         }
                     }

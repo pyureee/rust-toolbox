@@ -998,6 +998,15 @@ impl Launcher {
                 .store(hidden, std::sync::atomic::Ordering::Relaxed);
             if hidden {
                 self.gear.update(cx, |gear, cx| gear.set_running(false, cx));
+                self.mod_filter_cache = None;
+                self.log_rows_cache = None;
+                self.mod_index.take();
+                self.mod_rows.clear();
+                if !self.search_visible {
+                    self.log_matches.clear();
+                    self.log_matches.shrink_to_fit();
+                }
+                toolbox_native::compact_heap();
             }
             self.controller.lock().unwrap().note(
                 "INFO",
@@ -1128,17 +1137,16 @@ impl Launcher {
         let now = (on, self.state.engine.is_some());
         if self.closing || std::mem::replace(&mut self.tcc, now) == now { return; }
         tray::TCC_ON.store(on, std::sync::atomic::Ordering::Relaxed);
-        if !on { return self.tcc_windows.stop(); }
-        // Its tables are read before the game starts, so that they are there in time.
+        // Do not spawn TCC's second GPUI/D3D11 runtime or load its tables while Toolbox is
+        // stopped. Clicking Dashboard/Settings from tray or My Mods still starts it on demand.
+        if !on || !now.1 { return self.tcc_windows.stop(); }
+        // Its tables are read as soon as Toolbox starts, before the game reaches character select.
         match self.tcc_windows.start(&self.controller) {
-            Ok(windows) => (windows.rest)(!now.1),
+            Ok(windows) => (windows.rest)(false),
             Err(error) => {
                 self.tcc_windows.stop();
                 let controller = self.controller.lock().unwrap();
-                // Without its file My Mods says what to do. It only matters once the toolbox runs.
-                if now.1 || toolbox_native::plugins::is_ready(controller.root(), toolbox_native::tcc::ID) {
-                    controller.note("ERR", format!("[TCC] Its windows can't be shown: {error:#}"));
-                }
+                controller.note("ERR", format!("[TCC] Its windows can't be shown: {error:#}"));
             }
         }
     }
@@ -1475,6 +1483,7 @@ impl Launcher {
                 | "broker-watcher"
                 | "ngsp_100"
                 | "translate-chat"
+                | "translate-chat-ai"
                 | "achievement-tracker"
                 | "warrior-scythe-counter"
                 | "warrior-edge-ui"
@@ -1811,11 +1820,12 @@ impl Launcher {
                 "nostrum-error" => ("true-everful-nostrum", ""),
                 _ => page.split_once(':').unwrap_or_default(),
             };
-            if matches!(id, "ngsp_100" | "true-everful-nostrum" | "translate-chat" | "fps-utils" | "tera-guide" | "battle-notify") {
+            if matches!(id, "ngsp_100" | "true-everful-nostrum" | "translate-chat" | "translate-chat-ai" | "fps-utils" | "tera-guide" | "battle-notify") {
                 self.mod_settings(id, cx);
                 if let Some(editor) = self.mod_settings_tab.as_ref().and_then(|tab| tab.editor.clone()) {
                     editor.update(cx, |v, cx| match id {
                         "translate-chat" => v.preview_languages(state, cx),
+                        "translate-chat-ai" => v.preview_translate_ai(state, cx),
                         "fps-utils" => v.preview_fps(state, cx),
                         "tera-guide" => v.preview_guide(state, cx),
                         "battle-notify" => v.preview_notify(state, cx),
@@ -1914,6 +1924,7 @@ mod mod_index_tests {
             "broker-watcher",
             "ngsp_100",
             "translate-chat",
+            "translate-chat-ai",
             "achievement-tracker",
             "warrior-scythe-counter",
             "warrior-edge-ui",

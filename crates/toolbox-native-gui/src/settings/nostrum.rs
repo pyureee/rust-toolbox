@@ -7,6 +7,11 @@ const CHOICES: [(&str, &str); 2] = [("power", "Power"), ("crit", "Crit Factor")]
 
 pub(super) const SWITCHES: &[cards::Switch] = &[
     (
+        "canephora",
+        "Use Strong Canephora Potion",
+        "Takes it right after your Multi-Nostrum, in place of the Bravery that comes with it. The potion has to be on your premium item bar.",
+    ),
+    (
         "dungeon_only",
         "Only in Dungeons",
         "Takes nostrum only in dungeons. It is never taken in battlegrounds.",
@@ -24,7 +29,7 @@ pub(super) const SWITCHES: &[cards::Switch] = &[
     (
         "hide_message",
         "Hide Nostrum Messages",
-        "Hides the game's messages that you used your nostrum, or can't use it again yet.",
+        "Hides the game's messages that you used your nostrum or this potion, or can't use it again yet.",
     ),
 ];
 

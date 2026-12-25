@@ -518,7 +518,10 @@ impl Evaluator {
                 };
                 let skill_info = catalog.skill_for_template(me.template, id);
                 let icon = if rule.trigger == Trigger::Cooldown {
-                    skill_info.map(|skill| skill.icon.to_string()).unwrap_or_default()
+                    skill_info
+                        .as_ref()
+                        .map(|skill| skill.icon.to_string())
+                        .unwrap_or_default()
                 } else if use_type_fallback {
                     "icon_items.q_closedspace_stone_05_tex".to_owned()
                 } else {
@@ -543,6 +546,7 @@ impl Evaluator {
                             (
                                 "skill_name",
                                 skill_info
+                                    .as_ref()
                                     .map(|skill| skill.name.to_string())
                                     .unwrap_or_else(|| id.to_string()),
                             ),

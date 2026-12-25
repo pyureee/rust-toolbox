@@ -103,6 +103,7 @@ fn field_label(module: &str, key: &str) -> String {
         "auto-pot" => auto_pot::saved_label(key),
         "camera-control" => camera::saved_label(key),
         "translate-chat" => translate::saved_label(key),
+        "translate-chat-ai" => translate_ai::saved_label(key),
         "true-everful-nostrum" if key == nostrum::CHOICE => Some(nostrum::CHOICE_TITLE),
         "priest-colors" if key == priest::CHOICE => Some(priest::CHOICE_TITLE),
         "warrior-edge-ui" => edge::saved_label(key),
@@ -152,6 +153,7 @@ const PR_SETTINGS: &[(&str, &str)] = &[
 ];
 const PR_PLUGINS: &[(&str, &str)] = &[
     ("easy_ohs", "Easy OHS"),
+    ("sorc_arcane_pulse", "Sorc Arcane Pulse"),
     ("lancer_auto_block.enabled", "Lancer Auto Block"),
     ("zerk_auto_block.enabled", "Zerk Auto Block"),
     ("lancer_entry_precast.enabled", "Lancer Entry Precast (Experimental, might cause issues)"),
@@ -357,6 +359,7 @@ pub struct SettingsWindow {
     guide: guide::Page,
     edge: edge::Page,
     notify: notify::Page,
+    ai: translate_ai::Page,
     /// The Translate Chat setting whose list of languages is open.
     language_menu: Option<&'static str>,
     boss_cards_bounds: [gpui::Bounds<gpui::Pixels>; 2],
@@ -418,6 +421,7 @@ impl SettingsWindow {
                             fps::SEARCH => view.fps_search(text, cx),
                             guide::SEARCH => view.guide_search(text, cx),
                             notify::SEARCH => view.notify_search(text, cx),
+                            translate_ai::FIND_MODEL => view.ai_find_model(text, cx),
                             _ => {}
                         }
                         if view.error.is_some() {
@@ -471,6 +475,7 @@ impl SettingsWindow {
                 guide: Default::default(),
                 edge: Default::default(),
                 notify: Default::default(),
+                ai: Default::default(),
                 language_menu: None,
                 boss_cards_bounds: Default::default(),
                 colors: Colors {
@@ -487,6 +492,7 @@ impl SettingsWindow {
             view.fps_refresh(cx);
             view.guide_voices(cx);
             view.notify_names(cx);
+            view.ai_refresh(cx);
             view
         }))
     }
@@ -519,6 +525,9 @@ impl SettingsWindow {
         if self.id == "tera-guide" {
             return guide::field(&self.data, key);
         }
+        if self.id == "translate-chat-ai" {
+            return translate_ai::field(&self.data, key);
+        }
         self.class_fields.get(key).or_else(|| self.data.get(key))
     }
 
@@ -548,6 +557,8 @@ impl SettingsWindow {
                     c.fps_action(&action)
                 } else if let Some(action) = guide::switch(key, &value).filter(|_| self.id == "tera-guide") {
                     c.guide_action(&action)
+                } else if self.id == "translate-chat-ai" {
+                    c.edit_translate_ai(key, |data| toolbox_native::translate_ai::options::set(data, key, value))
                 } else {
                     c.set_setting(&self.id, key, value)
                 }
@@ -631,6 +642,8 @@ impl SettingsWindow {
             fps::validate(key, text).err()
         } else if notify::is_box(&self.id, key) {
             notify::validate(key, text).err()
+        } else if translate_ai::is_box(&self.id, key) {
+            translate_ai::validate(key, text).err()
         } else if let Some(dial) = camera::dial(&self.id, key) {
             dial.parse(text).err()
         } else {
@@ -651,6 +664,8 @@ impl SettingsWindow {
             self.fps_commit(key, raw, cx)
         } else if notify::is_box(&self.id, key) {
             self.notify_commit(key, raw, cx)
+        } else if translate_ai::is_box(&self.id, key) {
+            self.ai_commit(key, raw, cx)
         } else if key == guide::SEARCH {
             // Searching saves nothing.
             true
@@ -788,6 +803,7 @@ impl SettingsWindow {
             }
         }
         let before = (self.potions.clone(), self.potions_error.clone());
+        self.ai_refresh(cx);
         self.fps_refresh(cx);
         self.load_potions();
         if (&self.potions, &self.potions_error) != (&before.0, &before.1) {
@@ -804,7 +820,7 @@ impl SettingsWindow {
     ) -> gpui::AnyElement {
         let p = self.colors;
         let skill_key = key.starts_with("macro.key.");
-        let compact = matches!(self.id.as_str(), "ping-remover-legacy" | "fps-utils" | "tera-guide" | "ngsp_100" | "true-everful-nostrum" | "translate-chat" | "achievement-tracker" | "auto-ice-lances" | "warrior-scythe-counter" | "pinger.js")
+        let compact = matches!(self.id.as_str(), "ping-remover-legacy" | "fps-utils" | "tera-guide" | "ngsp_100" | "true-everful-nostrum" | "translate-chat" | "translate-chat-ai" | "achievement-tracker" | "auto-ice-lances" | "warrior-scythe-counter" | "pinger.js")
             || skill_key
             || key.starts_with("macro.repeat.")
             || key.starts_with("macro.active.");
@@ -1133,6 +1149,7 @@ mod page_test;
 mod scrollbar;
 mod swapper;
 mod translate;
+mod translate_ai;
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.blur_registered {
@@ -1162,6 +1179,7 @@ impl Render for SettingsWindow {
             "auto-pot" => keys.extend(auto_pot::focus_keys(&self.potions)),
             "fps-utils" => keys.extend(fps::BOXES.map(str::to_owned)),
             "battle-notify" => keys.extend(notify::BOXES.map(str::to_owned)),
+            "translate-chat-ai" => keys.extend(translate_ai::focus_keys()),
             "tera-guide" => keys.extend([guide::SEARCH, guide::SPEAK].map(str::to_owned)),
             "ping-remover-legacy" => {
                 if self.block_panel.is_some_and(|plugin| self.data[plugin]["enabled"] != true) {
@@ -1307,6 +1325,7 @@ impl Render for SettingsWindow {
                                 "macro-maker" => "Macro Maker".to_string(),
                                 "ngsp_100" => "NGSP".to_string(),
                                 "translate-chat" => "Translate Chat".to_string(),
+                                "translate-chat-ai" => "Translate Chat AI".to_string(),
                                 "achievement-tracker" => "Achievement Tracker".to_string(),
                                 "auto-ice-lances" => "Salchy Auto Ice Lances".to_string(),
                                 "warrior-scythe-counter" => "Warrior Scythe Counter".to_string(),
@@ -1355,6 +1374,7 @@ impl Render for SettingsWindow {
                 "broker-watcher" => "Keeps checking the Trade Broker for items you want, and tells you when one is for sale.",
                 "ngsp_100" => "Shows your skills right away instead of waiting for the server, so the game feels smoother with a high ping.",
                 "translate-chat" => "Translates chat while you play, using Google Translate. The messages are sent to Google for this.",
+                "translate-chat-ai" => "Translates chat while you play, with translation sites or AI. Messages are sent to the service you choose.",
                 "achievement-tracker" => "Tells you each time you get closer to finishing an achievement.",
                 "auto-ice-lances" => "Automatically casts Ice Lances aimed at the boss while casting other Sorcerer skills.",
                 "warrior-scythe-counter" => "Counts how many of your Scythes and Aerial Scythes hit during Deadly Gamble.",
@@ -1387,6 +1407,7 @@ impl Render for SettingsWindow {
             "broker-watcher" => Some(self.broker_section(on, by_chat, cx)),
             "ngsp_100" => Some(self.ngsp_section(on, by_chat, loaded("ping-remover-legacy"), cx)),
             "translate-chat" => Some(self.translate_section(on, cx)),
+            "translate-chat-ai" => Some(self.ai_section(on, cx)),
             "achievement-tracker" => Some(self.achievements_section(on, cx)),
             "auto-ice-lances" => Some(self.auto_ice_lances_section(on, cx)),
             "warrior-scythe-counter" => Some(self.scythe_section(on, cx)),
@@ -1407,6 +1428,7 @@ impl Render for SettingsWindow {
             "fps-utils" => Some(self.fps_tabs(cx)),
             "tera-guide" => Some(self.guide_tabs(cx)),
             "battle-notify" => Some(self.notify_tabs(cx)),
+            "translate-chat-ai" => Some(self.ai_tabs(cx)),
             _ => None,
         };
         // Pages with their own scroll bar.
@@ -1594,14 +1616,15 @@ mod tests {
         );
         assert_eq!(
             PR_PLUGINS.iter().map(|p| p.0).collect::<Vec<_>>(),
-            ["easy_ohs", "lancer_auto_block.enabled", "zerk_auto_block.enabled",
-             "lancer_entry_precast.enabled"]
+            ["easy_ohs", "sorc_arcane_pulse", "lancer_auto_block.enabled",
+             "zerk_auto_block.enabled", "lancer_entry_precast.enabled"]
         );
         assert_eq!(field_label("ping-remover-legacy", "maxAcceptedJitter"), "Max Accepted Jitter");
         for (key, expected) in [
             ("block", "Smooth Block"),
             ("bpr", "Boss Ping Remover"),
             ("easy_ohs", "Easy OHS"),
+            ("sorc_arcane_pulse", "Sorc Arcane Pulse"),
             ("lancer_auto_block.enabled", "Lancer Auto Block"),
             ("zerk_auto_block.enabled", "Zerk Auto Block"),
             ("lancer_entry_precast.enabled", "Lancer Entry Precast (Experimental, might cause issues)"),

@@ -144,6 +144,24 @@ impl api::Broker for Queries {
     fn request(&self, client: u64, owner: &Owner, request: api::Request, timeout_ms: u64) -> Result<Box<dyn api::Ticket>> {
         guarded(|| Ok(Box::new(self.0.request(client, owner, request, timeout_ms)?) as _))
     }
+    fn request_streamed(
+        &self,
+        client: u64,
+        owner: &Owner,
+        request: api::Request,
+        timeout_ms: u64,
+        parser: api::RawParser,
+    ) -> Result<Box<dyn api::StreamTicket>> {
+        guarded(|| {
+            Ok(Box::new(self.0.request_streamed(
+                client,
+                owner,
+                request,
+                timeout_ms,
+                Box::new(move |raw| parser(raw).map(crate::query::Reply::Streamed)),
+            )?) as _)
+        })
+    }
     fn bind_waker(&self, owner: &Owner, wake: WakeSlot) -> Result<Box<dyn api::WakeRegistration>> {
         guarded(|| Ok(Box::new(self.0.bind_waker(owner, wake)?) as _))
     }
@@ -151,6 +169,17 @@ impl api::Broker for Queries {
 impl api::Ticket for crate::query::Ticket {
     fn poll(&self) -> Option<std::result::Result<Value, String>> {
         self.poll()
+    }
+}
+impl api::StreamTicket for crate::query::Ticket {
+    fn poll_stream(&self) -> Option<std::result::Result<api::StreamReply, String>> {
+        self.poll_reply().map(|result| {
+            result.and_then(|reply| match reply {
+                crate::query::Reply::Json(value) => Ok(api::StreamReply::Json(value)),
+                crate::query::Reply::Streamed(payload) => Ok(api::StreamReply::Streamed(payload)),
+                crate::query::Reply::Items(_) => Err("Unexpected item query reply".into()),
+            })
+        })
     }
 }
 impl api::WakeRegistration for crate::query::WakeRegistration {}

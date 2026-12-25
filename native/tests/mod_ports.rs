@@ -294,6 +294,7 @@ fn session_input_settings(
     let needs_model = (matches!(id, "fps-utils" | "broker-watcher" | "pinger.js") && bank.is_some()) || matches!(
         id,
         "translate-chat"
+            | "translate-chat-ai"
             | "battle-notify"
             | "macro-maker"
             | "bugfix"
@@ -351,7 +352,7 @@ fn session_input_settings(
                     }
                 } else if payload["query"] == "/ItemData/Item@id=?/" {
                     if let Some(broker) = weak.lock().unwrap().as_ref().and_then(std::sync::Weak::upgrade) {
-                        broker.receive(client,json!({"id":payload["id"],"success":true,"data":[{"attributes":{"id":152898,"requiredLevel":20}},{"attributes":{"id":184659}},{"attributes":{"id":100451,"requiredLevel":20}},{"attributes":{"id":89067,"requiredLevel":1}},{"attributes":{"id":207546,"requiredLevel":1}}]}))?;
+                        broker.receive(client,json!({"id":payload["id"],"success":true,"data":[{"attributes":{"id":152898,"requiredLevel":20}},{"attributes":{"id":184659}},{"attributes":{"id":100451,"requiredLevel":20}},{"attributes":{"id":89067,"requiredLevel":1}},{"attributes":{"id":207546,"requiredLevel":1}},{"attributes":{"id":150534,"requiredLevel":60}}]}))?;
                     }
                 } else {
                     sent.lock().unwrap().push(payload);
@@ -2196,6 +2197,123 @@ fn nostrum_uses_the_chosen_multi_nostrum() {
     }
 }
 
+const CRIT: Used = [533, 8, 1, 207546];
+const CANEPHORA: Used = [533, 9, 1, 150534];
+
+/// Multi-Nostrum and the potion on the bar, with the switch on.
+fn canephora_game() -> Option<NostrumGame> {
+    let mut game = NostrumGame::open()?;
+    game.bar(&[EU_SLOT, CRIT, CANEPHORA]);
+    game.set("canephora", json!(true));
+    game.session.tick().unwrap();
+    Some(game)
+}
+
+#[test]
+fn canephora_follows_a_multi_nostrum_that_worked() {
+    let Some(mut game) = canephora_game() else { return; };
+    let used = |code: u32| format!("@{code}\u{b}ItemName\u{b}@item:150534");
+    assert_eq!(game.wait(1_000), [CRIT]);
+    // The server answers after 150 ms. The potion comes 350 ms after the nostrum, once.
+    assert_eq!(game.wait(150), NOTHING);
+    game.buff(4042, 1_800_000);
+    assert_eq!(game.wait(150), NOTHING);
+    assert_eq!(game.wait(50), [CANEPHORA]);
+    game.buff(4955, 1_800_000);
+    assert!(!game.shows(&used(123)) && !game.shows(&used(125)));
+    assert_eq!(game.wait(60_000), NOTHING);
+    // It comes with the next nostrum again, even while the old potion still works a little.
+    game.buff(4042, 60_000);
+    game.buff(4955, 62_000);
+    assert_eq!(game.wait(1_000), [CRIT]);
+    game.buff(4042, 1_800_000);
+    assert_eq!(game.wait(350), [CANEPHORA]);
+    game.buff(4955, 1_800_000);
+    assert_eq!(game.wait(60_000), NOTHING);
+    // Nothing is taken for a potion that ends by itself.
+    game.end(4955);
+    assert_eq!(game.wait(10_000), NOTHING);
+    // With the switch off the nostrum comes alone, and the message is the player's own.
+    game.set("canephora", json!(false));
+    game.session.tick().unwrap();
+    game.end(4042);
+    assert_eq!(game.wait(1_000), [CRIT]);
+    game.buff(4042, 1_800_000);
+    assert_eq!(game.wait(10_000), NOTHING);
+    assert!(game.shows(&used(123)));
+}
+
+#[test]
+fn canephora_is_tried_three_times_and_only_when_it_can_be_used() {
+    // Refused each time.
+    let Some(mut game) = canephora_game() else { return; };
+    assert_eq!(game.wait(1_000), [CRIT]);
+    game.buff(4042, 1_800_000);
+    assert_eq!(game.wait(60_000), [CANEPHORA; 3]);
+    // The nostrum itself is refused: no potion until that works.
+    game.end(4042);
+    assert_eq!(game.wait(5_000), [CRIT; 5]);
+    game.buff(4042, 1_800_000);
+    assert_eq!(game.wait(400), [CANEPHORA]);
+    game.buff(4955, 1_800_000);
+    // On a mount or dead right after the nostrum: it waits, and still comes.
+    for dead in [false, true] {
+        game.end(4042);
+        game.end(4955);
+        assert_eq!(game.wait(1_000).last(), Some(&CRIT));
+        game.buff(4042, 1_800_000);
+        if dead {
+            game.alive(false);
+        } else {
+            game.packet("S_MOUNT_VEHICLE", 2, json!({"gameId":111,"id":123,"skill":456}));
+        }
+        assert_eq!(game.wait(60_000), NOTHING, "{dead}");
+        if dead {
+            game.alive(true);
+        } else {
+            game.packet("S_UNMOUNT_VEHICLE", 2, json!({"gameId":111}));
+        }
+        assert_eq!(game.wait(400), [CANEPHORA], "{dead}");
+        game.buff(4955, 1_800_000);
+        assert_eq!(game.wait(5_000), NOTHING, "{dead}");
+    }
+    // Switched off, or back in the lobby, before it came.
+    for lobby in [false, true] {
+        game.end(4042);
+        game.end(4955);
+        assert_eq!(game.wait(1_000), [CRIT]);
+        if lobby {
+            game.packet("S_RETURN_TO_LOBBY", 1, json!({}));
+            game.login(65);
+        } else {
+            game.set("canephora", json!(false));
+        }
+        game.buff(4042, 1_800_000);
+        assert_eq!(game.wait(10_000), NOTHING, "{lobby}");
+        game.set("canephora", json!(true));
+        game.session.tick().unwrap();
+    }
+}
+
+#[test]
+fn canephora_needs_a_multi_nostrum_a_place_on_the_bar_and_the_level() {
+    // Everful Nostrum has no Bravery to replace.
+    for (level, bar, first) in [
+        (65, vec![EU_SLOT, CANEPHORA], EU_SLOT),
+        (65, vec![EU_SLOT, CRIT], CRIT),
+        (59, vec![CRIT, CANEPHORA], CRIT),
+    ] {
+        let Some(mut game) = NostrumGame::start() else { return; };
+        game.login(level);
+        game.bar(&bar);
+        game.set("canephora", json!(true));
+        game.session.tick().unwrap();
+        assert_eq!(game.wait(1_000), [first]);
+        game.buff(4042, 1_800_000);
+        assert_eq!(game.wait(20_000), NOTHING, "{level} {bar:?}");
+    }
+}
+
 #[test]
 fn nostrum_does_nothing_for_players_without_one_on_the_premium_bar() {
     let Some(mut game) = NostrumGame::start() else { return; };
@@ -2335,7 +2453,7 @@ fn nostrum_page_changes_and_chat_commands_reach_the_running_game() {
     assert_eq!(game.saved()["version"].as_f64(), Some(3.));
     assert_eq!(
         game.saved()["data"],
-        json!({"enabled":true,"multi_nostrum":"crit","hide_duration":true,"hide_message":true,
+        json!({"enabled":true,"multi_nostrum":"crit","canephora":false,"hide_duration":true,"hide_message":true,
             "keep_resurrection_invincibility":false,"dungeon_only":false,"civil_unrest":false,"interval":1000})
     );
     // Anything else opens the settings page, and changes nothing.

@@ -1,0 +1,51 @@
+[package]
+name = "toolbox-mod-ping-remover-legacy"
+# Raise this to give people an update of this mod.
+version = "1.0.0"
+edition.workspace = true
+publish = false
+license.workspace = true
+description = "Shows your skills right away instead of after the server's answer. Not together with NGSP."
+
+[features]
+# Without it there is only what the settings page in the app uses.
+default = ["mod"]
+mod = [
+    "dep:aes",
+    "dep:anyhow",
+    "dep:chrono",
+    "dep:flate2",
+    "dep:indexmap",
+    "dep:serde",
+    "dep:tempfile",
+    "dep:toolbox-compact",
+    "dep:toolbox-core",
+    "dep:toolbox-input",
+    "dep:toolbox-mod-macro-maker",
+    "dep:toolbox-plugin",
+    "dep:windows-sys",
+]
+
+[dependencies]
+aes = { version = "0.8", optional = true }
+anyhow = { workspace = true, optional = true }
+chrono = { workspace = true, optional = true }
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"], optional = true }
+indexmap = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, features = ["raw_value"] }
+tempfile = { workspace = true, optional = true }
+toolbox-compact = { workspace = true, optional = true }
+toolbox-core = { workspace = true, optional = true }
+toolbox-input = { path = "../../crates/toolbox-input", optional = true }
+toolbox-mod-macro-maker = { path = "../macro-maker", default-features = false, optional = true }
+toolbox-plugin = { workspace = true, optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Globalization", "Win32_System_Memory"], optional = true }
+
+[dev-dependencies]
+sha2 = "0.10"
+tempfile.workspace = true
+toolbox-core.workspace = true
+toolbox-native.workspace = true

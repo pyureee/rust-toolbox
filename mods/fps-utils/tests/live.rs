@@ -66,7 +66,7 @@ impl Game {
             labels: Default::default(),
             reloadable: Default::default(),
             lancer_blocks_predicted: Default::default(),
-            pr_cache: Default::default(),
+            ping_cache: Default::default(),
         };
         let owner = runtime.load(ID, Scope::Network(1)).unwrap();
         let port = (PLUGIN.install)(

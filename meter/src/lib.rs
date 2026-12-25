@@ -2,6 +2,7 @@
 //! Source contracts: reference/asura, pinned by reference/installed-assemblies.json.
 pub mod abnormality;
 pub mod aggregate;
+mod archive;
 pub mod catalog;
 pub mod chat;
 pub mod combat;

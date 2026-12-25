@@ -385,7 +385,7 @@ pub(crate) fn start(
         .unwrap()
         .clone()
         .context("Measuring the ping requires Library")?;
-    let state = services.pr_cache.lock().unwrap().ping.take().unwrap_or_default();
+    let state = services.ping_cache.lock().unwrap().take().unwrap_or_default();
     let average = if state.samples.is_empty() {
         state.ping
     } else {
@@ -409,7 +409,7 @@ pub(crate) fn start(
     let measuring = Measuring {
         ping: ping.clone(),
         slot: services.ping.clone(),
-        cache: services.pr_cache.clone(),
+        cache: services.ping_cache.clone(),
     };
     for (name, version, key) in [("S_ACTION_STAGE", 9, "stage"), ("S_ACTION_END", 5, "end")] {
         let state = ping.clone();
@@ -499,7 +499,7 @@ pub(crate) fn start(
 pub(crate) struct Measuring {
     ping: Arc<Ping>,
     slot: Arc<Mutex<Option<Arc<Ping>>>>,
-    cache: Arc<Mutex<crate::prediction::app::SessionCache>>,
+    cache: Arc<Mutex<Option<State>>>,
 }
 impl std::ops::Deref for Measuring {
     type Target = Arc<Ping>;
@@ -513,7 +513,7 @@ impl Drop for Measuring {
         *self.slot.lock().unwrap() = None;
         // An answer may come while nothing measures, so the open question isn't kept.
         let state = State { started: None, ..std::mem::take(&mut *self.ping.state.lock().unwrap()) };
-        self.cache.lock().unwrap().ping = Some(state);
+        *self.cache.lock().unwrap() = Some(state);
     }
 }
 /// The `ping` chat command of Ping Remover.

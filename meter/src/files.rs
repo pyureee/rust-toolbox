@@ -115,8 +115,8 @@ pub fn xlsx_with_options(
                     .hits
                     .iter()
                     .filter(|hit| {
-                        hit.kind == DamageKind::Damage
-                            && hit.source_player == Some(player.key)
+                        hit.kind() == DamageKind::Damage
+                            && hit.source_player() == Some(player.key)
                             && hit.time >= time
                             && hit.time <= time + 10_000_000
                     })

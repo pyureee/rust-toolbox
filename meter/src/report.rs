@@ -91,7 +91,7 @@ pub fn encounter_window(
     let mut buffs: Vec<_> = meter
         .buffs
         .iter()
-        .filter(|((actor, id), _)| *actor == target && catalog.hotdots.get(*id).debuff)
+        .filter(|((actor, id), _)| *actor == target && catalog.hotdots.is_debuff_flag(*id))
         .map(|((actor, id), timeline)| {
             let hotdot = catalog.hotdots.get(*id);
             BuffRow {
@@ -172,27 +172,27 @@ pub fn player(
         .iter()
         .filter(|hit| begin <= hit.time && hit.time <= end)
     {
-        let include = match hit.kind {
+        let include = match hit.kind() {
             DamageKind::Damage => {
-                hit.source_player == Some(key) && aggregate::selected(hit, selection, range)
+                hit.source_player() == Some(key) && aggregate::selected(hit, selection, range)
             }
-            DamageKind::Counter => hit.source_player == Some(key),
+            DamageKind::Counter => hit.source_player() == Some(key),
             _ => {
                 if healer {
-                    hit.source_player == Some(key)
+                    hit.source_player() == Some(key)
                 } else {
-                    hit.target_player == Some(key)
+                    hit.target_player() == Some(key)
                 }
             }
         };
         if !include {
             continue;
         }
-        if !hit.periodic && hit.source_player.is_none() {
+        if !hit.periodic() && hit.source_player().is_none() {
             continue;
         }
         let row = variants
-            .entry((hit.kind, hit.skill, hit.periodic, hit.pet, hit.source))
+            .entry((hit.kind(), hit.skill, hit.periodic(), hit.pet(), hit.source))
             .or_insert_with(|| {
                 let (name, detail, icon) = label(meter, catalog, hit);
                 SkillRow {
@@ -200,9 +200,9 @@ pub fn player(
                     name,
                     detail,
                     icon,
-                    periodic: hit.periodic,
-                    kind: hit.kind,
-                    pet: hit.pet,
+                    periodic: hit.periodic(),
+                    kind: hit.kind(),
+                    pet: hit.pet(),
                     stats: Totals::default(),
                 }
             });
@@ -252,10 +252,10 @@ pub fn player(
             if duration <= 0 {
                 continue;
             }
-            let hotdot = catalog.hotdots.get(*id);
-            if !hotdot.buff {
+            if !catalog.hotdots.is_buff_flag(*id) {
                 continue;
             }
+            let hotdot = catalog.hotdots.get(*id);
             buffs.push(BuffRow {
                 id: *id,
                 name: hotdot.name.to_string(),
@@ -293,11 +293,11 @@ pub fn player(
     let mut received_begin = i64::MAX;
     for hit in &meter.hits {
         if in_log(hit, key, selection, begin, end, false) {
-            dealt_types[hit.kind as usize] += 1;
+            dealt_types[hit.kind() as usize] += 1;
             dealt_begin = dealt_begin.min(hit.time);
         }
         if in_log(hit, key, selection, begin, end, true) {
-            received_types[hit.kind as usize] += 1;
+            received_types[hit.kind() as usize] += 1;
             received_begin = received_begin.min(hit.time);
         }
     }
@@ -335,9 +335,9 @@ fn in_log(
     begin <= hit.time
         && hit.time <= end
         && if received {
-            hit.target_player == Some(key)
+            hit.target_player() == Some(key)
         } else {
-            hit.source_player == Some(key)
+            hit.source_player() == Some(key)
                 && match selection {
                     Selection::Target(target) => hit.target == target,
                     _ => true,
@@ -363,7 +363,7 @@ pub fn logs(
         .iter()
         .enumerate()
         .filter(|(_, hit)| {
-            in_log(hit, key, selection, begin, end, received) && mask & (1 << hit.kind as u8) != 0
+            in_log(hit, key, selection, begin, end, received) && mask & (1 << hit.kind() as u8) != 0
         })
         .collect();
     hits.sort_by(|(ai, a), (bi, b)| b.time.cmp(&a.time).then(ai.cmp(bi)));
@@ -372,7 +372,7 @@ pub fn logs(
         .take(limit.min(1000))
         .map(|(_, hit)| LogRow {
             hit: *hit,
-            skill: if !hit.periodic && hit.source_player.is_none() {
+            skill: if !hit.periodic() && hit.source_player().is_none() {
                 hit.skill.to_string()
             } else {
                 label(meter, catalog, hit).0
@@ -392,7 +392,7 @@ pub fn logs(
         .collect()
 }
 fn label(meter: &Meter, catalog: &Catalog, hit: &Hit) -> (String, String, String) {
-    if hit.periodic {
+    if hit.periodic() {
         let hotdot = catalog.hotdots.get(hit.skill);
         return (hotdot.name.to_string(), String::new(), hotdot.icon.to_string());
     }
@@ -412,7 +412,7 @@ fn label(meter: &Meter, catalog: &Catalog, hit: &Hit) -> (String, String, String
         );
     }
     let name = hit
-        .pet
+        .pet()
         .and_then(|pet| catalog.npcs.get(&pet))
         .map(|npc| npc.name.to_string())
         .unwrap_or_else(|| "Unknown".into());

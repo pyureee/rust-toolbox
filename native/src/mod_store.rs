@@ -71,10 +71,11 @@ pub fn starter_profile() -> Profile {
     profile.modules.iter_mut().for_each(|module| module.enabled = true);
     profile
 }
-/// Turns `root` into a new install (for a release). The packs its mods use have to be in
-/// [`packs::LOCAL_FOLDER`] there.
+/// Turns `root` into a new install (for a release). The packs and signed plugin files its mods
+/// use have to be in [`packs::LOCAL_FOLDER`] there.
 pub fn make_starter(root: &Path) -> Result<Profile> {
     let profile = starter_profile();
+    let mut starter_plugins = Vec::new();
     for module in &profile.modules {
         write_built_in(root, &module.id)?;
         if let Some(pack) = pack_of(&module.id) {
@@ -84,6 +85,12 @@ pub fn make_starter(root: &Path) -> Result<Profile> {
             packs::download(root, env!("CARGO_PKG_VERSION"), &pack.id, &mut |_, _| {})?;
             packs::place(root, &pack.id)?;
         }
+        if crate::plugins::is_plugin(&module.id) {
+            starter_plugins.push(module.id.as_str());
+        }
+    }
+    if !starter_plugins.is_empty() {
+        plugins::install_local(root, &starter_plugins)?;
     }
     write_json(&root.join("profile.json"), &profile)?;
     Ok(profile)

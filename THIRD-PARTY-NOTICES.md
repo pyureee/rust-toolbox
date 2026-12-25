@@ -51,6 +51,7 @@ review and removal on request):
 | `tera-guide-core` | HSDN | MIT (file included) |
 | `tera-swear-words` | — | MIT (file included) |
 | `translate-chat` | Prav | bundled `language-detector` MIT; mod license unspecified |
+| `translate-chat-ai` | hyacinth | MIT (file included), with parts of language-detector (MIT) and Efficient Language Detector (Apache-2.0) |
 | `shinra-meter-asura` | Shinra contributors / Asura fork | MIT (base ShinraMeter); fork license unspecified |
 | `anti-bodyblock` | Fruit | Unspecified |
 | `auto-banker` | Snug / Prav / Seraph | Unspecified |

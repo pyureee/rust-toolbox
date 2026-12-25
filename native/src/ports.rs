@@ -70,6 +70,7 @@ pub fn implemented(id: &str) -> bool {
             | "ping"
             | "external-interface"
             | "translate-chat"
+            | "translate-chat-ai"
             | "fps-utils"
             | "macro-maker"
             | "battle-notify"
@@ -193,7 +194,7 @@ pub struct Services {
     /// Ping Remover predicts the Lancer's own blocks. A block that only the server
     /// reports then belongs to a block cancel.
     pub lancer_blocks_predicted: Arc<std::sync::atomic::AtomicBool>,
-    pub pr_cache: Arc<Mutex<crate::prediction::app::SessionCache>>,
+    pub ping_cache: Arc<Mutex<Option<crate::ping::State>>>,
 }
 pub struct Manager {
     runtime: Runtime,
@@ -322,6 +323,9 @@ impl Manager {
         }
     }
     pub fn unload(&self, id: &str, dispatch: &mut Dispatch) -> Result<bool> {
+        self.unload_inner(id, dispatch, false)
+    }
+    fn unload_inner(&self, id: &str, dispatch: &mut Dispatch, shutdown: bool) -> Result<bool> {
         let id = id.to_lowercase();
         let dependents: Vec<_> = self
             .active
@@ -336,15 +340,20 @@ impl Manager {
             .cloned()
             .collect();
         for dependent in dependents {
-            self.unload(&dependent, dispatch)?;
+            self.unload_inner(&dependent, dispatch, shutdown)?;
         }
         let port = self.active.lock().unwrap().shift_remove(&id);
         *self.polls.lock().unwrap() = None;
         let Some(port) = port else { return Ok(false) };
+        let payload = if shutdown {
+            serde_json::json!({ "shutdown": true })
+        } else {
+            Value::Null
+        };
         self.runtime.clone().emit(
             dispatch,
             &format!("toolbox.before_unload.{id}"),
-            &Value::Null,
+            &payload,
         );
         if let Some(cleanup) = port.cleanup {
             cleanup();
@@ -473,7 +482,7 @@ impl Manager {
     pub fn shutdown(&self, dispatch: &mut Dispatch) -> Result<()> {
         let names: Vec<_> = self.active.lock().unwrap().keys().cloned().collect();
         for name in names {
-            self.unload(&name, dispatch)?;
+            self.unload_inner(&name, dispatch, true)?;
         }
         Ok(())
     }

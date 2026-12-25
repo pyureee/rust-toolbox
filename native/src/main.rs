@@ -193,8 +193,9 @@ fn main() -> Result<()> {
             let bridge = toolbox_native::bridge::Config::load(&root);
             let native_game_bridge = bridge.as_ref().is_ok_and(|bridge| bridge.is_some());
             let readiness = profile.ensure_startable().and_then(|_| bridge.map(|_| ()));
+            let incomplete = toolbox_native::mod_store::incomplete(&root, &profile);
             output(
-                json!({"profile":profile,"native_game_bridge":native_game_bridge,"ready_to_start":readiness.is_ok(),"startup_blocker":readiness.err().map(|error|format!("{error:#}"))}),
+                json!({"profile":profile,"native_game_bridge":native_game_bridge,"ready_to_start":readiness.is_ok(),"startup_blocker":readiness.err().map(|error|format!("{error:#}")),"incomplete":incomplete}),
             )?;
         }
         _ => bail!("Unknown native command"),

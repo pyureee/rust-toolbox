@@ -49,6 +49,7 @@ const IDS: &[&str] = &[
     "tcc",
     "tera-guide",
     "translate-chat",
+    "translate-chat-ai",
 ];
 
 use anyhow::{ensure, Context, Result};
@@ -65,7 +66,7 @@ pub fn live_switch(id: &str) -> bool {
     matches!(id, "tera-guide" | "afker" | "auto-banker" | "auto-cutscene" | "auto-ice-lances"
         | "auto-pet" | "auto-vanguard" | "auto-wine" | "true-everful-nostrum" | "justspamf" | "no-more-motes"
         | "salt-remover" | "sorc-arcane-pulse-charge" | "sorc-fusion-counter"
-        | "achievement-tracker" | "party-deaths-notifier" | "emulator-swapper" | "translate-chat"
+        | "achievement-tracker" | "party-deaths-notifier" | "emulator-swapper" | "translate-chat" | "translate-chat-ai"
         | "warrior-scythe-counter")
 }
 pub(super) fn key(id: &str) -> &'static str {

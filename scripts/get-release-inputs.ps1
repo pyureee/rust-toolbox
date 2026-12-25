@@ -1,11 +1,12 @@
 <#
 Gets the files of a release that aren't in this repository: the mod packs listed in
-release\mod-packs.json and the DLL named in release\defaults\game-client.json. They come from the
-releases that are public already, and only the exact files that this code names are accepted.
+release\mod-packs.json, the starter plugins from the "mods" release (ping-remover-legacy),
+and the DLL named in release\defaults\game-client.json. They come from the releases that are
+public already, and only the exact files that this code names are accepted.
 
   scripts\get-release-inputs.ps1 -OutputDirectory <new folder>
 
-Needs GitHub CLI (gh), signed in. A pack that changed has to be on GitHub first: see docs\RELEASING.md.
+Needs GitHub CLI (gh), signed in. A pack or starter mod that changed has to be on GitHub first: see docs\RELEASING.md.
 #>
 param([Parameter(Mandatory = $true)][string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
@@ -34,6 +35,23 @@ foreach ($pack in Get-Content -Raw -LiteralPath (Join-Path $root 'release\mod-pa
     if (!$asset) { throw "This $($pack.archive) isn't on GitHub yet. See docs\RELEASING.md." }
     if (!(Test-Sha256 (Get-Asset $asset $packs) $pack.sha256)) { throw "$($pack.archive) from $($asset.Tag) isn't the right file." }
     Write-Host "$($pack.archive) from $($asset.Tag)"
+}
+
+$plugins = Join-Path $output 'plugins'
+$null = New-Item -ItemType Directory -Path $plugins
+& gh release download mods --repo $repo --pattern mods.json --dir $plugins
+if ($LASTEXITCODE) { throw "Downloading mods.json from the 'mods' release failed. Publish mods first: scripts\release-mods.ps1 -Publish" }
+$modList = ((Get-Content -Raw -LiteralPath (Join-Path $plugins 'mods.json') | ConvertFrom-Json).list | ConvertFrom-Json)
+foreach ($starterId in @('ping-remover-legacy')) {
+    $entries = @($modList.mods | Where-Object { $_.id -eq $starterId })
+    if (!$entries.Count) { throw "$starterId isn't on the 'mods' release yet. Publish mods first: scripts\release-mods.ps1 -Publish" }
+    foreach ($entry in $entries) {
+        $file = "$($entry.id)-$($entry.version)-$($entry.kit).dll"
+        & gh release download mods --repo $repo --pattern $file --dir $plugins
+        if ($LASTEXITCODE) { throw "Downloading $file from the 'mods' release failed." }
+        if (!(Test-Sha256 (Join-Path $plugins $file) $entry.sha256)) { throw "$file from mods doesn't match mods.json." }
+        Write-Host "$file from mods"
+    }
 }
 
 $client = Get-Content -Raw -LiteralPath (Join-Path $root 'release\defaults\game-client.json') | ConvertFrom-Json

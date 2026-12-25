@@ -732,6 +732,23 @@
                         "reloadable":  true
                     },
                     {
+                        "id":  "translate-chat-ai",
+                        "enabled":  false,
+                        "implementation":  "native-fixture",
+                        "sourceHash":  "",
+                        "settingsHash":  "",
+                        "dependencies":  [
+                                             "command",
+                                             "tera-game-state"
+                                         ],
+                        "conflicts":  [
+
+                                      ],
+                        "reason":  "Native port of hyacinth's translate-chat-ai 11/28/2026",
+                        "commandPrefix":  "translate-chat-ai",
+                        "reloadable":  true
+                    },
+                    {
                         "id":  "yarm",
                         "enabled":  false,
                         "implementation":  "native-fixture",

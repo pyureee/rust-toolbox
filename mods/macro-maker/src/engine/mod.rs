@@ -1264,7 +1264,7 @@ mod tests {
             random,
             labels: HashMap::new(),
             reloadable: HashSet::new(),
-            pr_cache: Arc::new(Mutex::new(toolbox_native::prediction::app::SessionCache::default())),
+            ping_cache: Default::default(),
         };
         let engine = Engine::new(
             dir.path(),
