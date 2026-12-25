@@ -254,6 +254,15 @@ impl Evaluate<'_> {
         {
             redirect = None;
         }
+        // Brawler Rhythmic Blows buffs (10153190..=10153195) select the fast
+        // Flying Kick (220130) / One-Inch Punch (240130) variant without
+        // granting a code-666 self-cancel bypass while it is already running.
+        if job == 10
+            && [220130, 240130].contains(&skill)
+            && redirect.is_some_and(|(abnorm_id, _)| (10153190..=10153195).contains(&abnorm_id))
+        {
+            redirect = None;
+        }
         if let Some(derived) = derived.as_deref() {
             if let Some(next) = typed.connect_next_skill.filter(|id| *id != 0) {
                 if !derived.type_334_values.is_empty()

@@ -29,7 +29,7 @@ struct State {
     pending_begins: BTreeMap<u32, Vec<u32>>,
     pending_ends: BTreeMap<u32, Vec<u32>>,
     stage_consumes: BTreeMap<u32, StageConsume>,
-    suppress_speed: Option<u32>,
+    speculative_speed: Option<(u32, bool)>,
 }
 pub struct Abnormalities {
     state: Mutex<State>,
@@ -209,11 +209,13 @@ impl Abnormalities {
                                     continue;
                                 }
                             }
-                            let Some(data) =
-                                host.kernel.record_shared("abnormality", &id.to_string())
-                            else {
-                                continue;
-                            };
+                        }
+                        let Some(data) =
+                            host.kernel.record_shared("abnormality", &id.to_string())
+                        else {
+                            continue;
+                        };
+                        if is_gunner {
                             let target_level = n(&data["level"]);
                             let blocked_by_level = host
                                 .kernel
@@ -543,20 +545,36 @@ impl Abnormalities {
         })?;
         Ok(instance)
     }
-    pub fn speed_suppressed(&self, id: u32) -> bool {
-        self.state.lock().unwrap().suppress_speed == Some(id)
+    pub fn speculative_speed(&self, id: u32, applying: bool) -> bool {
+        self.state.lock().unwrap().speculative_speed == Some((id, applying))
+    }
+    fn with_speculative_speed<T>(
+        &self,
+        id: u32,
+        applying: bool,
+        f: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        let previous = self
+            .state
+            .lock()
+            .unwrap()
+            .speculative_speed
+            .replace((id, applying));
+        let result = f();
+        self.state.lock().unwrap().speculative_speed = previous;
+        result
     }
     fn send_reconciled(
         &self,
         host: &Host,
         dispatch: &mut Dispatch,
         name: &str,
-        id: u32,
+        _id: u32,
         event: &Value,
     ) -> Result<()> {
-        let previous = self.state.lock().unwrap().suppress_speed.replace(id);
+        let previous = self.state.lock().unwrap().speculative_speed.take();
         let result = host.send_ref(dispatch, name, event);
-        self.state.lock().unwrap().suppress_speed = previous;
+        self.state.lock().unwrap().speculative_speed = previous;
         result?;
         Ok(())
     }
@@ -573,20 +591,23 @@ impl Abnormalities {
     fn end(&self, host: &Host, dispatch: &mut Dispatch, id: u32) -> Result<()> {
         let raw_gid = host.kernel.library.game_id();
         let target = if raw_gid == u64::MAX { 0 } else { raw_gid };
-        if host
-            .send_flat(dispatch, "S_ABNORMALITY_END", false, |k, ty| match k {
-                "target" => flat_u64(ty, target),
-                "id" => flat_u64(ty, u64::from(id)),
-                _ => None,
-            })?
-            .is_none()
-        {
-            host.send(
-                dispatch,
-                "S_ABNORMALITY_END",
-                json!({"target": target, "id": id}),
-            )?;
-        }
+        self.with_speculative_speed(id, false, || {
+            if host
+                .send_flat(dispatch, "S_ABNORMALITY_END", false, |k, ty| match k {
+                    "target" => flat_u64(ty, target),
+                    "id" => flat_u64(ty, u64::from(id)),
+                    _ => None,
+                })?
+                .is_none()
+            {
+                host.send(
+                    dispatch,
+                    "S_ABNORMALITY_END",
+                    json!({"target": target, "id": id}),
+                )?;
+            }
+            Ok(())
+        })?;
         self.state
             .lock()
             .unwrap()
@@ -613,10 +634,9 @@ impl Abnormalities {
         if let Some(pending) = self.state.lock().unwrap().pending_begins.get_mut(&skill) {
             pending.retain(|pending| *pending != id);
         }
-        let data = host
-            .kernel
-            .record_shared("abnormality", &id.to_string())
-            .with_context(|| format!("Missing abnormality {id}"))?;
+        let Some(data) = host.kernel.record_shared("abnormality", &id.to_string()) else {
+            return Ok(());
+        };
         let is_gunner = host.kernel.library.job() == 9;
         if is_gunner {
             let target_level = n(&data["level"]);
@@ -644,7 +664,21 @@ impl Abnormalities {
             .map(|a| a.stacks)
             .filter(|&s| s.is_finite() && s != 0.)
             .unwrap_or(1.);
-        host.send(dispatch,if abnormality.is_some(){"S_ABNORMALITY_REFRESH"}else{"S_ABNORMALITY_BEGIN"},json!({"target":host.kernel.library.game_id(),"source":0,"id":id,"duration":duration,"stacks":stacks}))?;
+        let payload = json!({
+            "target": host.kernel.library.game_id(),
+            "source": 0,
+            "id": id,
+            "duration": duration,
+            "stacks": stacks
+        });
+        if abnormality.is_some() {
+            host.send(dispatch, "S_ABNORMALITY_REFRESH", payload)?;
+        } else {
+            self.with_speculative_speed(id, true, || {
+                host.send(dispatch, "S_ABNORMALITY_BEGIN", payload)?;
+                Ok(())
+            })?;
+        }
         self.state
             .lock()
             .unwrap()
@@ -891,7 +925,7 @@ pub fn install_effects(
                 }) else {
                     return Ok(None);
                 };
-                let suppress_speed = abnorms.speed_suppressed(abnorm_id);
+                let suppress_speed = !abnorms.speculative_speed(abnorm_id, applying);
                 let stacks = if applying {
                     if event_stacks.is_finite() && event_stacks > 0. {
                         event_stacks

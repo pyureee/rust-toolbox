@@ -1266,7 +1266,15 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
                     host.now() as f64 - host.action_stage_delay(skill) as f64;
                 let state = shared.clone();
                 let timer = host.timer(delay, move |host, dispatch| {
-                    if n(&cooldown(host, skill / 10000, true)["time"]) > adjusted_action_time {
+                    if host
+                        .kernel
+                        .core
+                        .cooldown_snap(skill / 10000, true)
+                        .is_some_and(|cd| {
+                            cd.time > adjusted_action_time
+                                && cd.source != super::state::CooldownSource::Decrease
+                        })
+                    {
                         return Ok(());
                     }
                     let action = host.kernel.core.action_snap();
@@ -1309,9 +1317,7 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
             };
             shared.lock().unwrap().fight.used.insert(skill, host.now() as f64);
             let action = host.kernel.core.action_snap();
-            let timestamp = host.now() as f64
-                - host.kernel.ping.values().0
-                - host.action_stage_delay(skill) as f64;
+            let timestamp = host.now() as f64 - host.action_stage_delay(skill) as f64;
             let delay = typed.cooldown_delay / action.speed_real;
             let state = shared.clone();
             if is_impact_bomb(host, skill) {
@@ -1326,7 +1332,14 @@ pub fn install_cooldown(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
                 return Ok(None);
             }
             let timer = host.timer(delay, move |host, dispatch| {
-                if n(&cooldown(host, skill / 10000, true)["time"]) > timestamp {
+                if host
+                    .kernel
+                    .core
+                    .cooldown_snap(skill / 10000, true)
+                    .is_some_and(|cd| {
+                        cd.time > timestamp && cd.source != super::state::CooldownSource::Decrease
+                    })
+                {
                     return Ok(());
                 }
                 let action = host.kernel.core.action_snap();

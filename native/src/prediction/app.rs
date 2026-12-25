@@ -31,6 +31,7 @@ pub(super) mod tests {
     mod lifecycle;
     mod point_blank;
     mod archer;
+    mod brawler;
     pub(in crate::prediction) struct NoInput;
     impl crate::input::Factory for NoInput {
         fn open(
