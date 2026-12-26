@@ -25,14 +25,14 @@ struct Palette {
 impl Palette {
     fn slate() -> Self {
         Self {
-            ink: slate::INK,
-            muted: slate::MUTED,
-            faint: slate::MUTED,
-            accent: slate::RUST,
-            on_accent: slate::KNOB_ON,
-            bad: slate::BAD,
-            soft_edge: rgb(slate::RULE).into(),
-            well: rgb(slate::RAISED).into(),
+            ink: slate::ink(),
+            muted: slate::muted(),
+            faint: slate::muted(),
+            accent: slate::rust(),
+            on_accent: slate::knob_on(),
+            bad: slate::bad(),
+            soft_edge: rgb(slate::rule()).into(),
+            well: rgb(slate::raised()).into(),
             slate: true,
         }
     }
@@ -126,7 +126,7 @@ fn app_download(version: &str, transfer: Transfer) -> String {
 }
 /// What is downloaded, how much, how fast, and a bar below. `short` leaves out how much.
 fn download_line(title: String, transfer: Transfer, short: bool) -> gpui::Div {
-    let detail = |text: String| div().flex_shrink_0().text_color(rgb(slate::MUTED)).child(text);
+    let detail = |text: String| div().flex_shrink_0().text_color(rgb(slate::muted())).child(text);
     div()
         .min_w_0()
         .flex()
@@ -208,7 +208,7 @@ impl Launcher {
         let bright = is_bright(tint);
         let transparency = self.preview_transparency.unwrap_or(self.state.transparency);
         let (ink, muted, line) = if bright {
-            (slate::INK, 0x4a4741, slate::alpha(slate::INK, 0.4))
+            (0x272623, 0x4a4741, slate::alpha(0x272623, 0.4))
         } else {
             (0xfaf7ed, 0xc7c3b9, rgb(0x69655e).into())
         };
@@ -354,7 +354,7 @@ impl Launcher {
                         .w(px(264.))
                         .h(px(365.))
                         .flex_shrink_0()
-                        .text_color(if bright { slate::alpha(slate::INK, 0.07) } else { slate::alpha(0xefe5cc, 0.078) }),
+                        .text_color(if bright { slate::alpha(0x272623, 0.07) } else { slate::alpha(0xefe5cc, 0.078) }),
                 ),
             )
             .child(
@@ -482,15 +482,15 @@ impl Launcher {
                 .cursor_pointer()
                 .tab_index(0)
                 .focus_visible(slate::ring)
-                .text_color(rgb(if selected { slate::ON_SELECTED } else { slate::MUTED }))
-                .when(selected, |d| d.bg(rgb(slate::INK)))
+                .text_color(rgb(if selected { slate::on_selected() } else { slate::muted() }))
+                .when(selected, |d| d.bg(rgb(slate::ink())))
                 .when(!selected, |d| d.hover(|s| s.bg(slate::wash())))
                 .on_mouse_down(MouseButton::Left, cx.listener(Self::press_button))
         };
         let mut nav = div().flex().items_center().min_w_0().gap(px(if f.compact { 1. } else { 5. }));
         for (tab, id, label, name) in NAV {
             let selected = self.tab == tab && !self.show_logger;
-            let color = if selected { slate::ON_SELECTED } else { slate::MUTED };
+            let color = if selected { slate::on_selected() } else { slate::muted() };
             nav = nav.child(
                 pill(id, selected)
                     .when(icons, |d| d.child(slate::icon(name, color, 18.)))
@@ -501,7 +501,7 @@ impl Launcher {
         if let Some(page) = editor {
             let selected = self.tab == Tab::ModSettings && !self.show_logger;
             let saving = page.id == "dynamic-day" && self.day_busy;
-            let color = if selected { slate::ON_SELECTED } else { slate::MUTED };
+            let color = if selected { slate::on_selected() } else { slate::muted() };
             nav = nav
                 .child(div().w(px(1.)).h(px(30.)).mx(px(if f.compact { 3. } else { 5. })).flex_shrink_0().bg(slate::hairline()))
                 .child(
@@ -550,15 +550,20 @@ impl Launcher {
                 .on_mouse_down(MouseButton::Left, cx.listener(Self::press_button))
         };
         let maximized = window.is_maximized();
+        let dark = self.state.dark_mode;
         let controls = div()
             .flex()
             .flex_shrink_0()
             .items_center()
             .gap(px(if f.compact { 0. } else { 6. }))
             .child(
-                control("open-discord", "messages", 16., slate::wash())
-                    .on_click(|_, _, cx| cx.open_url("https://discord.gg/CZMYNhXwwS"))
-                    .tooltip(crate::meter_tooltip::text("Open the Discord server")),
+                control("toggle-dark-mode", if dark { "sun" } else { "moon" }, 16., slate::wash())
+                    .on_click(cx.listener(|view, _, _, cx| view.toggle_dark_mode(cx)))
+                    .tooltip(crate::meter_tooltip::text(if dark {
+                        "Switch to light mode"
+                    } else {
+                        "Switch to dark mode"
+                    })),
             )
             .child(div().w(px(1.)).h(px(18.)).flex_shrink_0().bg(slate::hairline()))
             .child(
@@ -572,7 +577,7 @@ impl Launcher {
                     .tooltip(crate::meter_tooltip::text(if maximized { "Restore" } else { "Maximize" })),
             )
             .child(
-                control("close-launcher", "close", 17., slate::alpha(slate::RUST, 0.18))
+                control("close-launcher", "close", 17., slate::alpha(slate::rust(), 0.18))
                     .on_click(cx.listener(|view, _, _, cx| view.request_close(cx)))
                     .tooltip(crate::meter_tooltip::text("Close")),
             );
@@ -588,7 +593,7 @@ impl Launcher {
             .justify_between()
             .gap(px(12.))
             .border_b_1()
-            .border_color(rgb(slate::RULE))
+            .border_color(rgb(slate::rule()))
             .text_size(px(14.))
             .font_weight(FontWeight::SEMIBOLD)
             .child(nav)
@@ -613,8 +618,8 @@ impl Launcher {
             .gap(px(14.))
             .rounded(px(17.))
             .border_1()
-            .border_color(rgb(slate::PEACH_EDGE))
-            .bg(rgb(slate::PEACH_WELL))
+            .border_color(rgb(slate::peach_edge()))
+            .bg(rgb(slate::peach_well()))
             .text_size(px(14.))
             .line_height(px(20.));
         let (latest, page, notes, download) = match &self.update_status {
@@ -634,7 +639,7 @@ impl Launcher {
                     .when(can_restart, |card| {
                         card.child(
                             slate::button("notice-restart-to-update", Kind::Primary, true)
-                                .child(slate::icon("refresh", slate::ON_PRIMARY, 17.))
+                                .child(slate::icon("refresh", slate::on_primary(), 17.))
                                 .child("Restart now")
                                 .on_click(cx.listener(|view, _, _, cx| view.restart_to_update(cx))),
                         )
@@ -643,7 +648,7 @@ impl Launcher {
             }
             UpdateStatus::Failed(error) => {
                 return Some(
-                    card.child(div().flex_1().min_w_0().text_color(rgb(slate::BAD)).child(error.clone())).child(
+                    card.child(div().flex_1().min_w_0().text_color(rgb(slate::bad())).child(error.clone())).child(
                         slate::button("retry-update-check", Kind::Outline, true)
                             .child("Check again")
                             .on_click(cx.listener(|view, _, _, cx| view.check_for_updates(false, cx))),
@@ -682,13 +687,13 @@ impl Launcher {
                                     .tab_index(0)
                                     .focus_visible(slate::ring)
                                     .text_size(px(13.))
-                                    .text_color(rgb(slate::RUST))
+                                    .text_color(rgb(slate::rust()))
                                     .underline()
                                     .child("Full release notes")
                                     .on_click(move |_, _, cx| cx.open_url(&link)),
                             ),
                     )
-                    .child(div().text_size(px(13.)).text_color(rgb(slate::COPY)).child(notes.clone())),
+                    .child(div().text_size(px(13.)).text_color(rgb(slate::copy())).child(notes.clone())),
             )
             .child(slate::button("update-later", Kind::Plain, true).child("Later").on_click(cx.listener(
                 |view, _, _, cx| {
@@ -700,7 +705,7 @@ impl Launcher {
             )))
             .child(
                 slate::button("download-update", Kind::Primary, true)
-                    .child(slate::icon("download", slate::ON_PRIMARY, 17.))
+                    .child(slate::icon("download", slate::on_primary(), 17.))
                     .child(if can_download { "Download update" } else { "Open release page" })
                     .on_click(cx.listener(move |view, _, _, cx| {
                         if can_download {
@@ -733,7 +738,7 @@ impl Launcher {
             .child(
                 slate::heading(title, None).children(tools).child(
                     slate::button("back-to-mods", Kind::Outline, !saving)
-                        .child(slate::icon("arrow-left", slate::INK, 17.))
+                        .child(slate::icon("arrow-left", slate::ink(), 17.))
                         .child(if f.compact { "Back" } else { "Back to My Mods" })
                         .when(!saving, |button| {
                             button.on_click(cx.listener(|view, _, window, cx| {
@@ -756,7 +761,7 @@ impl Launcher {
             .child(
                 slate::heading("Packet Logger", None).child(
                     slate::button("back-from-logger", Kind::Outline, true)
-                        .child(slate::icon("arrow-left", slate::INK, 17.))
+                        .child(slate::icon("arrow-left", slate::ink(), 17.))
                         .child("Back")
                         .on_click(cx.listener(|view, _, _, cx| {
                             view.show_logger = false;
@@ -771,8 +776,8 @@ impl Launcher {
                     .p(px(14.))
                     .rounded(px(17.))
                     .border_1()
-                    .border_color(rgb(slate::LOG_EDGE))
-                    .bg(rgb(slate::LOG))
+                    .border_color(rgb(slate::log_edge()))
+                    .bg(rgb(slate::log()))
                     .overflow_hidden()
                     .child(self.logger.clone()),
             )
@@ -814,6 +819,7 @@ impl Render for Launcher {
             let state = self.controller.lock().unwrap().snapshot();
             self.adopt_state(state);
         }
+        slate::set_dark(self.state.dark_mode);
         self.refresh_view_caches();
         let size = window.viewport_size();
         let f = Frame::new(f32::from(size.width), f32::from(size.height));
@@ -845,7 +851,7 @@ impl Render for Launcher {
             .flex()
             .flex_col()
             .rounded_r(px(round))
-            .bg(rgb(slate::IVORY))
+            .bg(rgb(slate::ivory()))
             .child(self.top_row(f, window, cx))
             .children(self.update_notice(f, cx))
             .child(
@@ -878,7 +884,7 @@ impl Render for Launcher {
             .overflow_hidden()
             .font_family("Segoe UI")
             .text_size(px(14.))
-            .text_color(rgb(slate::INK))
+            .text_color(rgb(slate::ink()))
             .flex()
             .child(self.sidebar(f, round, cx))
             .child(workspace)

@@ -801,6 +801,7 @@ impl Launcher {
             let controller = controller.lock().unwrap();
             (controller.mod_filter(), controller.store_filter())
         };
+        slate::set_dark(state.dark_mode);
         let mut view = Self {
             saved_features,
             live_modules: None,
@@ -925,6 +926,11 @@ impl Launcher {
         {
             self.mod_index.take();
             self.mod_filter_cache = None;
+        }
+        if self.state.dark_mode != state.dark_mode {
+            slate::set_dark(state.dark_mode);
+            self.mod_rows.clear();
+            self.log_rows_cache = None;
         }
         self.state = state;
         if refresh_search {
@@ -1501,6 +1507,7 @@ impl Launcher {
                 | "macro-maker"
                 | "dynamic-day"
                 | "auto-boss-cards"
+                | "aacoin"
                 | "auto-ice-lances"
                 | "camera-control"
                 | "auto-pot"
@@ -1969,7 +1976,7 @@ mod mod_index_tests {
         let state = ViewState {
             details: Arc::new(details), modules: modules.into(), logs: Arc::default(),
             loggers: Arc::default(), engine: None,
-            total_logs: 0, transparency: 0, theme_color: String::new(), clean_start: false, minimize_on_close: false, auto_updates_off: false,
+            total_logs: 0, transparency: 0, theme_color: String::new(), clean_start: false, minimize_on_close: false, dark_mode: false, auto_updates_off: false,
             last_change: None, startup_blocker: None, profile: Default::default(),
             offers: Arc::from([]), incomplete: Default::default(), mod_updates: Default::default(),
         };
@@ -1992,6 +1999,7 @@ mod mod_index_tests {
             "macro-maker",
             "dynamic-day",
             "auto-boss-cards",
+            "aacoin",
             "auto-ice-lances",
             "camera-control",
             "auto-pot",

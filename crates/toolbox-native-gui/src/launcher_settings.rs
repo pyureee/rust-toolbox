@@ -19,7 +19,7 @@ fn settings_band(
                 .when(!stacked, |d| d.max_w(px(252.)))
                 .text_size(px(14.))
                 .line_height(px(20.))
-                .text_color(rgb(slate::MUTED))
+                .text_color(rgb(slate::muted()))
                 .child(detail),
         );
     let controls = controls.min_w_0().flex().flex_col().gap(px(10.));
@@ -31,7 +31,7 @@ fn settings_band(
         .px(px(4.))
         .py(px(20.))
         .border_t_1()
-        .border_color(rgb(slate::RULE))
+        .border_color(rgb(slate::rule()))
         .child(
             div().w(px(47.)).flex_shrink_0().child(
                 div()
@@ -40,8 +40,8 @@ fn settings_band(
                     .items_center()
                     .justify_center()
                     .rounded_full()
-                    .bg(rgb(0xe5e2da))
-                    .child(slate::icon(icon, slate::INK, 21.)),
+                    .bg(rgb(slate::well()))
+                    .child(slate::icon(icon, slate::ink(), 21.)),
             ),
         )
         .map(|d| {
@@ -91,7 +91,7 @@ fn settings_switch(
 }
 /// A smaller line below a setting.
 fn settings_hint(text: impl Into<SharedString>) -> gpui::Div {
-    div().text_size(px(13.)).line_height(px(18.)).text_color(rgb(slate::MUTED)).child(text.into())
+    div().text_size(px(13.)).line_height(px(18.)).text_color(rgb(slate::muted())).child(text.into())
 }
 /// What came of something: an icon and a text.
 fn settings_result(name: Option<&str>, color: u32, text: impl Into<SharedString>) -> gpui::Div {
@@ -232,6 +232,23 @@ impl Launcher {
         }
         cx.notify();
     }
+    fn toggle_dark_mode(&mut self, cx: &mut Context<Self>) {
+        let enabled = !self.state.dark_mode;
+        let result = self.controller.lock().unwrap().set_dark_mode(enabled);
+        match result {
+            Ok(()) => {
+                self.state.dark_mode = enabled;
+                slate::set_dark(enabled);
+                self.mod_rows.clear();
+                self.log_rows_cache = None;
+                if let Some(editor) = self.mod_settings_tab.as_ref().and_then(|tab| tab.editor.clone()) {
+                    editor.update(cx, |editor, cx| editor.set_slate(cx));
+                }
+            }
+            Err(error) => self.appearance_error = Some(format!("{error:#}")),
+        }
+        cx.notify();
+    }
 
     fn appearance_band(&self, stacked: bool, cx: &mut Context<Self>) -> gpui::Div {
         let swatch = div()
@@ -241,7 +258,7 @@ impl Launcher {
             .flex_shrink_0()
             .rounded_full()
             .border_1()
-            .border_color(slate::alpha(slate::INK, 0.25))
+            .border_color(slate::alpha(slate::ink(), 0.25))
             .bg(rgb(self.tint()))
             .cursor_pointer()
             .tab_index(0)
@@ -258,7 +275,7 @@ impl Launcher {
                     .gap(px(7.))
                     .font_family(slate::MONO)
                     .text_size(px(13.))
-                    .text_color(rgb(slate::MUTED))
+                    .text_color(rgb(slate::muted()))
                     .child(label)
                     .child(
                         slate::input()
@@ -301,7 +318,7 @@ impl Launcher {
                     .ml(px(-8.))
                     .size(px(16.))
                     .rounded_full()
-                    .bg(rgb(slate::RUST)),
+                    .bg(rgb(slate::rust())),
             )
             .on_mouse_down(
                 MouseButton::Left,
@@ -344,7 +361,7 @@ impl Launcher {
             div()
                 .child(fields)
                 .child(transparency)
-                .children(self.appearance_error.clone().map(|error| settings_result(Some("alert"), slate::BAD, error))),
+                .children(self.appearance_error.clone().map(|error| settings_result(Some("alert"), slate::bad(), error))),
             stacked,
         )
     }
@@ -410,7 +427,7 @@ impl Launcher {
                     if enabled { "" } else { " · Fast Connect is off" }
                 )))
                 .children(self.fast_connect_message.as_ref().map(|(error, message)| {
-                    let (name, color) = if *error { ("alert", slate::BAD) } else { ("check", slate::GOOD) };
+                    let (name, color) = if *error { ("alert", slate::bad()) } else { ("check", slate::good()) };
                     settings_result(Some(name), color, message.clone())
                 })),
             stacked,
@@ -423,13 +440,13 @@ impl Launcher {
         let status = match &self.update_status {
             UpdateStatus::Idle => return None,
             UpdateStatus::Checking => {
-                settings_result(None, slate::MUTED, "Checking GitHub for a newer version…")
+                settings_result(None, slate::muted(), "Checking GitHub for a newer version…")
             }
             UpdateStatus::NotConfigured => {
-                settings_result(None, slate::MUTED, "Update checks aren't set up in this build yet.")
+                settings_result(None, slate::muted(), "Update checks aren't set up in this build yet.")
             }
             UpdateStatus::UpToDate => {
-                settings_result(Some("check"), slate::GOOD, "You have the latest version.")
+                settings_result(Some("check"), slate::good(), "You have the latest version.")
             }
             UpdateStatus::Available { latest, notes, page, .. } => {
                 let url = page.clone();
@@ -437,7 +454,7 @@ impl Launcher {
                     .flex()
                     .flex_col()
                     .gap(px(3.))
-                    .child(settings_result(None, slate::INK, format!("v{latest} available · {notes}")))
+                    .child(settings_result(None, slate::ink(), format!("v{latest} available · {notes}")))
                     .child(div().flex().child(
                         div()
                             .id("about-release-notes")
@@ -446,7 +463,7 @@ impl Launcher {
                             .tab_index(0)
                             .focus_visible(slate::ring)
                             .text_size(px(13.))
-                            .text_color(rgb(slate::RUST))
+                            .text_color(rgb(slate::rust()))
                             .underline()
                             .child("Full release notes")
                             .on_click(move |_, _, cx| cx.open_url(&url)),
@@ -457,7 +474,7 @@ impl Launcher {
             }
             UpdateStatus::Ready { version } => settings_result(
                 Some("check"),
-                slate::GOOD,
+                slate::good(),
                 if running {
                     format!("v{version} is ready. Stop Toolbox to install and restart.")
                 } else {
@@ -465,13 +482,13 @@ impl Launcher {
                 },
             ),
             UpdateStatus::Failed(error) => {
-                settings_result(Some("alert"), slate::BAD, format!("{}.", error.trim_end_matches('.')))
+                settings_result(Some("alert"), slate::bad(), format!("{}.", error.trim_end_matches('.')))
             }
         };
         let action = match &self.update_status {
             UpdateStatus::Available { download: Some(_), .. } => Some(
                 slate::button("about-download", Kind::Primary, true)
-                    .child(slate::icon("download", slate::ON_PRIMARY, 17.))
+                    .child(slate::icon("download", slate::on_primary(), 17.))
                     .child("Download Update")
                     .on_click(cx.listener(|view, _, _, cx| {
                         view.update_banner = false;
@@ -497,7 +514,7 @@ impl Launcher {
                 let can_restart = !running && self.update_install.is_some();
                 Some(
                     slate::button("restart-to-update", Kind::Primary, can_restart)
-                        .child(slate::icon("refresh", slate::ON_PRIMARY, 17.))
+                        .child(slate::icon("refresh", slate::on_primary(), 17.))
                         .child("Install and Restart")
                         .when(can_restart, |b| {
                             b.on_click(cx.listener(|view, _, _, cx| view.restart_to_update(cx)))
@@ -538,13 +555,13 @@ impl Launcher {
             .gap(px(10.))
             .child(
                 slate::button("check-for-updates", Kind::Outline, !busy)
-                    .child(slate::icon("refresh", slate::INK, 17.))
+                    .child(slate::icon("refresh", slate::ink(), 17.))
                     .child(if checking { "Checking…" } else { "Check for updates" })
                     .when(!busy, |b| b.on_click(cx.listener(|view, _, _, cx| view.check_for_updates(true, cx)))),
             )
             .child(
                 slate::button("show-toolbox-folder", Kind::Outline, true)
-                    .child(slate::icon("folder", slate::INK, 17.))
+                    .child(slate::icon("folder", slate::ink(), 17.))
                     .child("Show Toolbox folder")
                     .on_click(move |_, _, cx| cx.reveal_path(&profile)),
             );
@@ -607,7 +624,7 @@ impl Launcher {
             .child(
                 slate::heading("Settings", None).child(
                     slate::button("reset-appearance", Kind::Outline, true)
-                        .child(slate::icon("reset", slate::INK, 17.))
+                        .child(slate::icon("reset", slate::ink(), 17.))
                         .child("Reset appearance")
                         .on_click(cx.listener(|view, _, _, cx| {
                             let (color, transparency) = toolbox_native::frontend::DEFAULT_LOOK;

@@ -5902,3 +5902,355 @@ fn the_ping_command_and_its_settings_belong_to_ping_remover() {
     game.execute("toolbox load ngsp_100").unwrap();
     assert!(!game.execute("ping").unwrap());
 }
+
+fn release_relog_pet_session(
+    root: &std::path::Path,
+    time: Arc<AtomicU64>,
+    pet_config: Value,
+) -> ModSession {
+    let release = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../release");
+    fs::create_dir_all(root.join("modules/command")).unwrap();
+    fs::write(
+        root.join("modules/command/config.json"),
+        serde_json::to_vec(&command_settings()).unwrap(),
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("modules/auto-pet/defs")).unwrap();
+    fs::write(
+        root.join("modules/auto-pet/config.json"),
+        serde_json::to_vec(&pet_config).unwrap(),
+    )
+    .unwrap();
+    for name in [
+        "C_REQUEST_SPAWN_SERVANT.1.def",
+        "C_REQUEST_SPAWN_SERVANT.2.def",
+        "C_START_SERVANT_ACTIVE_SKILL.1.def",
+        "C_START_SERVANT_ACTIVE_SKILL.2.def",
+        "S_START_COOLTIME_SERVANT_SKILL.1.def",
+        "S_UPDATE_SERVANT_INFO.1.def",
+    ] {
+        fs::copy(
+            release.join("modules/auto-pet/defs").join(name),
+            root.join("modules/auto-pet/defs").join(name),
+        )
+        .unwrap();
+    }
+    let catalog = Arc::new(ProtocolCatalog::load(&release.join("data"), "pc", 100).unwrap());
+    let padding = Arc::new(PaddingTable::load_from_file(&release.join("data/padding.json")).unwrap());
+    let mut conn = ProxyConnection::new(catalog, padding, 376012, 100, 2, "pc", true);
+    conn.state = 2;
+
+    let requests = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let captured = requests.clone();
+    let broker = toolbox_native::query::Broker::new(
+        Arc::new(move |_, _, payload| {
+            captured.lock().unwrap().push(payload);
+            Ok(())
+        }),
+        Arc::new(|| 0),
+    );
+    let data = toolbox_native::client_data::ClientData::start(1, 100, broker.clone()).unwrap();
+    let answers = [
+        json!([{"attributes":{"id":10101,"class":"warrior","race":"human","gender":"male"}}]),
+        json!([]),
+        json!([]),
+        json!([]),
+        json!([]),
+        json!([]),
+        json!([]),
+    ];
+    for (index, answer) in answers.into_iter().enumerate() {
+        let query = requests.lock().unwrap()[index].clone();
+        broker
+            .receive(1, json!({"id":query["id"],"success":true,"data":answer}))
+            .unwrap();
+        data.poll().unwrap();
+    }
+    let bank = toolbox_native::settings::Bank::new(root);
+    let services = client_services(broker, data, bank);
+    let config = profile(vec![
+        module("command"),
+        module("tera-game-state"),
+        module("auto-pet"),
+        module("yarm"),
+    ]);
+    let elapsed = time.clone();
+    let wall_time = time.clone();
+    ModSession::with_clock_services(
+        root,
+        &config,
+        conn,
+        Arc::new(|_| Ok(())),
+        "eme",
+        "live",
+        Arc::new(move || elapsed.load(Ordering::Acquire)),
+        Arc::new(move || 1700000000000 + wall_time.load(Ordering::Acquire)),
+        services,
+    )
+    .unwrap()
+}
+
+fn login_char(session: &mut ModSession, player_id: u32, game_id: u64, name: &str, alive: bool) {
+    packet(
+        session,
+        "S_LOGIN",
+        14,
+        json!({
+            "gameId": game_id,
+            "templateId": 10101,
+            "playerId": player_id,
+            "serverId": 1,
+            "name": name,
+            "level": 70,
+            "status": 0,
+            "alive": alive,
+        }),
+    );
+}
+
+#[test]
+fn auto_pet_resets_state_and_cancels_timers_across_yarm_relog() {
+    let dir = tempfile::tempdir().unwrap();
+    let time = Arc::new(AtomicU64::new(0));
+    let mut game = release_relog_pet_session(
+        dir.path(),
+        time.clone(),
+        json!({
+            "version": 2,
+            "data": {
+                "enabled": true,
+                "petFood": [],
+                "feedWhenBelow": 90,
+                "servantsList": {
+                    "1_10": {"id": "123", "dbid": "456", "name": "PetA"},
+                    "1_20": {"id": "222", "dbid": "888", "name": "PetB"}
+                },
+                "characters": {
+                    "10_1": {"name": "CharA", "enabled": true, "bondSkill": 777},
+                    "20_1": {"name": "CharB", "enabled": true, "bondSkill": 888}
+                }
+            }
+        }),
+    );
+    packet(
+        &mut game,
+        "S_GET_USER_LIST",
+        18,
+        json!({
+            "characters": [
+                {"id": 10, "name": "CharA", "class": 0, "position": 1},
+                {"id": 20, "name": "CharB", "class": 1, "position": 2},
+                {"id": 30, "name": "CharC", "class": 2, "position": 3}
+            ]
+        }),
+    );
+
+    // 1. Log in as CharA, auto-summon PetA, and put its bond skill on cooldown.
+    login_char(&mut game, 10, 1001, "CharA", true);
+    packet(&mut game, "S_VISIT_NEW_SECTION", 1, json!({}));
+    sent(&mut game, "C_REQUEST_SPAWN_SERVANT");
+    time.fetch_add(1500, Ordering::AcqRel);
+    game.tick().unwrap();
+    let spawns = sent(&mut game, "C_REQUEST_SPAWN_SERVANT");
+    assert_eq!(spawns.len(), 1);
+    let parsed = game
+        .connection()
+        .dispatch
+        .parse_packet("C_REQUEST_SPAWN_SERVANT", Some(2), &spawns[0])
+        .unwrap();
+    assert_eq!(parsed["servantId"], FieldValue::Int32(123));
+    assert_eq!(parsed["uniqueId"], FieldValue::Int32(456));
+
+    packet(
+        &mut game,
+        "S_REQUEST_SPAWN_SERVANT",
+        4,
+        json!({"gameId": 9001, "dbid": 456, "ownerId": 1001, "id": 123, "name": "PetA"}),
+    );
+    let skills = sent(&mut game, "C_START_SERVANT_ACTIVE_SKILL");
+    assert_eq!(skills.len(), 1);
+    packet(
+        &mut game,
+        "S_START_COOLTIME_SERVANT_SKILL",
+        1,
+        json!({"cooltime": 5000}),
+    );
+
+    // 2. Relog to CharB via !relog CharB (server does NOT send S_REQUEST_DESPAWN_SERVANT).
+    assert!(game.execute("relog CharB").unwrap());
+    assert_eq!(sent(&mut game, "C_RETURN_TO_LOBBY").len(), 1);
+    packet(&mut game, "S_PREPARE_RETURN_TO_LOBBY", 1, json!({"time": 10}));
+    assert_eq!(sent(&mut game, "S_RETURN_TO_LOBBY").len(), 1);
+
+    // CharA's skill cooldown timer must be cancelled on leave_game (no stale skill packets in lobby).
+    time.fetch_add(6000, Ordering::AcqRel);
+    game.tick().unwrap();
+    assert!(sent(&mut game, "C_START_SERVANT_ACTIVE_SKILL").is_empty());
+    assert!(sent(&mut game, "C_REQUEST_SPAWN_SERVANT").is_empty());
+
+    // Server finishes lobby return -> YARM selects CharB -> CharB enters world.
+    packet(&mut game, "S_RETURN_TO_LOBBY", 1, json!({}));
+    game.tick().unwrap();
+    let selects = sent(&mut game, "C_SELECT_USER");
+    assert_eq!(selects.len(), 1);
+    let select = game
+        .connection()
+        .dispatch
+        .parse_packet("C_SELECT_USER", Some(1), &selects[0])
+        .unwrap();
+    assert_eq!(select["id"], FieldValue::Int32(20));
+
+    login_char(&mut game, 20, 2002, "CharB", true);
+    packet(&mut game, "S_VISIT_NEW_SECTION", 1, json!({}));
+    time.fetch_add(1500, Ordering::AcqRel);
+    game.tick().unwrap();
+    let spawns = sent(&mut game, "C_REQUEST_SPAWN_SERVANT");
+    assert_eq!(spawns.len(), 1, "CharB must auto-summon PetB after !relog");
+    let parsed = game
+        .connection()
+        .dispatch
+        .parse_packet("C_REQUEST_SPAWN_SERVANT", Some(2), &spawns[0])
+        .unwrap();
+    assert_eq!(parsed["servantId"], FieldValue::Int32(222));
+    assert_eq!(parsed["uniqueId"], FieldValue::Int32(888));
+
+    // Spawning PetB fires CharB's bond skill immediately (CharA's cooldown did not leak).
+    packet(
+        &mut game,
+        "S_REQUEST_SPAWN_SERVANT",
+        4,
+        json!({"gameId": 9002, "dbid": 888, "ownerId": 2002, "id": 222, "name": "PetB"}),
+    );
+    let skills = sent(&mut game, "C_START_SERVANT_ACTIVE_SKILL");
+    assert_eq!(skills.len(), 1);
+    let skill = game
+        .connection()
+        .dispatch
+        .parse_packet("C_START_SERVANT_ACTIVE_SKILL", Some(2), &skills[0])
+        .unwrap();
+    assert_eq!(skill["gameId"], FieldValue::UInt64(9002));
+    assert_eq!(skill["skill"], FieldValue::Int32(888));
+
+    // 3. Start an active summon interval on CharB, then !relog CharC (who has NO saved pet).
+    packet(
+        &mut game,
+        "S_REQUEST_DESPAWN_SERVANT",
+        1,
+        json!({"gameId": 9002, "despawnType": 0}),
+    );
+    packet(&mut game, "S_VISIT_NEW_SECTION", 1, json!({}));
+    assert!(game.execute("relog CharC").unwrap());
+    packet(&mut game, "S_PREPARE_RETURN_TO_LOBBY", 1, json!({"time": 0}));
+    packet(&mut game, "S_RETURN_TO_LOBBY", 1, json!({}));
+    game.tick().unwrap();
+    sent(&mut game, "C_SELECT_USER");
+    login_char(&mut game, 30, 3003, "CharC", true);
+    packet(&mut game, "S_VISIT_NEW_SECTION", 1, json!({}));
+    sent(&mut game, "C_REQUEST_SPAWN_SERVANT");
+    for _ in 0..4 {
+        time.fetch_add(1500, Ordering::AcqRel);
+        game.tick().unwrap();
+        assert!(
+            sent(&mut game, "C_REQUEST_SPAWN_SERVANT").is_empty(),
+            "CharC has no saved pet and must never spam CharB's pet"
+        );
+    }
+
+    // Running `pet save` on CharC before summoning a pet must NOT save CharB's stale pet.
+    assert!(game.execute("pet save").unwrap());
+    assert!(
+        game.module_settings("auto-pet").unwrap()["servantsList"]
+            .get("1_30")
+            .is_none()
+    );
+
+    // 4. Direct S_LOGIN without S_RETURN_TO_LOBBY still resets summoned state and summons PetB.
+    login_char(&mut game, 10, 1004, "CharA", true);
+    packet(
+        &mut game,
+        "S_REQUEST_SPAWN_SERVANT",
+        4,
+        json!({"gameId": 9004, "dbid": 456, "ownerId": 1004, "id": 123, "name": "PetA"}),
+    );
+    login_char(&mut game, 20, 2005, "CharB", true);
+    packet(&mut game, "S_VISIT_NEW_SECTION", 1, json!({}));
+    sent(&mut game, "C_REQUEST_SPAWN_SERVANT");
+    time.fetch_add(1500, Ordering::AcqRel);
+    game.tick().unwrap();
+    let spawns = sent(&mut game, "C_REQUEST_SPAWN_SERVANT");
+    assert_eq!(spawns.len(), 1);
+    let parsed = game
+        .connection()
+        .dispatch
+        .parse_packet("C_REQUEST_SPAWN_SERVANT", Some(2), &spawns[0])
+        .unwrap();
+    assert_eq!(parsed["servantId"], FieldValue::Int32(222));
+    assert_eq!(parsed["uniqueId"], FieldValue::Int32(888));
+}
+
+#[test]
+fn yarm_blocks_relog_while_dead_or_in_combat_and_relogs_once_on_next() {
+    let dir = tempfile::tempdir().unwrap();
+    let time = Arc::new(AtomicU64::new(0));
+    let mut game = release_relog_pet_session(
+        dir.path(),
+        time,
+        json!({"version": 2, "data": {"enabled": false, "petFood": [], "feedWhenBelow": 90, "servantsList": {}, "characters": {}}}),
+    );
+    packet(
+        &mut game,
+        "S_GET_USER_LIST",
+        18,
+        json!({
+            "characters": [
+                {"id": 10, "name": "CharA", "class": 0, "position": 1},
+                {"id": 20, "name": "CharB", "class": 1, "position": 2}
+            ]
+        }),
+    );
+    packet(&mut game, "C_SELECT_USER", 1, json!({"id": 10, "unk": 0}));
+    login_char(&mut game, 10, 1001, "CharA", false);
+    sent(&mut game, "C_RETURN_TO_LOBBY");
+
+    // Dead: refuses to relog.
+    assert!(game.execute("relog CharB").unwrap());
+    assert!(sent(&mut game, "C_RETURN_TO_LOBBY").is_empty());
+
+    // Alive, but in combat: refuses to relog.
+    packet(
+        &mut game,
+        "S_CREATURE_LIFE",
+        3,
+        json!({"gameId": 1001, "alive": true, "resurrect": true}),
+    );
+    packet(
+        &mut game,
+        "S_USER_STATUS",
+        3,
+        json!({"gameId": 1001, "status": 1, "bySkill": false}),
+    );
+    assert!(game.execute("relog CharB").unwrap());
+    assert!(sent(&mut game, "C_RETURN_TO_LOBBY").is_empty());
+
+    // Out of combat: `relog nx` sends exactly one C_RETURN_TO_LOBBY and one C_SELECT_USER.
+    packet(
+        &mut game,
+        "S_USER_STATUS",
+        3,
+        json!({"gameId": 1001, "status": 0, "bySkill": false}),
+    );
+    assert!(game.execute("relog nx").unwrap());
+    assert_eq!(sent(&mut game, "C_RETURN_TO_LOBBY").len(), 1);
+    packet(&mut game, "S_PREPARE_RETURN_TO_LOBBY", 1, json!({"time": 0}));
+    assert_eq!(sent(&mut game, "S_RETURN_TO_LOBBY").len(), 1);
+    packet(&mut game, "S_RETURN_TO_LOBBY", 1, json!({}));
+    game.tick().unwrap();
+    let selects = sent(&mut game, "C_SELECT_USER");
+    assert_eq!(selects.len(), 1);
+    let select = game
+        .connection()
+        .dispatch
+        .parse_packet("C_SELECT_USER", Some(1), &selects[0])
+        .unwrap();
+    assert_eq!(select["id"], FieldValue::Int32(20));
+}

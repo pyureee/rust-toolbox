@@ -138,8 +138,14 @@ mod button_tests {
                 screen.click(name);
                 assert!(screen.read(|view| view.tab == tab), "{name} at {width}");
             }
-            screen.click("open-discord");
-            assert_eq!(screen.app.opened_url().as_deref(), Some("https://discord.gg/CZMYNhXwwS"));
+            assert!(!screen.read(|view| view.state.dark_mode));
+            screen.click("toggle-dark-mode");
+            assert!(screen.read(|view| view.state.dark_mode));
+            let saved: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(screen.root.join("desktop-ui.json")).unwrap()).unwrap();
+            assert_eq!(saved["darkMode"], true);
+            screen.click("toggle-dark-mode");
+            assert!(!screen.read(|view| view.state.dark_mode));
 
             // A mod's settings get a page in the top row.
             screen.change(|view, _, cx| view.mod_settings("dynamic-day", cx));
@@ -150,7 +156,7 @@ mod button_tests {
             // Nothing in the row touches its neighbor, or leaves the window.
             let row = [
                 "nav-mods", "nav-store", "nav-log", "nav-settings", "active-mod-settings",
-                "open-discord", "minimize-launcher", "maximize-launcher", "close-launcher",
+                "toggle-dark-mode", "minimize-launcher", "maximize-launcher", "close-launcher",
             ];
             let places = row.map(|name| screen.at(name));
             assert!(places.windows(2).all(|two| two[0].right() <= two[1].left()), "{width}: {places:?}");

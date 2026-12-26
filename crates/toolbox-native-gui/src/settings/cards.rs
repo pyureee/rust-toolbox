@@ -26,7 +26,7 @@ pub(super) fn chip(button: gpui::Stateful<gpui::Div>, on: bool, p: Colors) -> gp
         .border_color(p.choice_edge(on))
         .bg(p.choice(on))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(if on { slate::PEACH_INK } else { slate::INK }))
+        .text_color(rgb(if on { slate::peach_ink() } else { slate::ink() }))
 }
 
 /// GPUI also sends a click when Space or Enter is let go on a focused button.
@@ -105,7 +105,7 @@ impl SettingsWindow {
     /// Shows that a button opens a list.
     pub(super) fn menu_arrow(&self, open: bool) -> gpui::AnyElement {
         if self.colors.slate {
-            return slate::icon(if open { "chevron-up" } else { "chevron-down" }, slate::INK, 16.).into_any_element();
+            return slate::icon(if open { "chevron-up" } else { "chevron-down" }, slate::ink(), 16.).into_any_element();
         }
         div().text_size(px(10.)).child(if open { "▲" } else { "▼" }).into_any_element()
     }

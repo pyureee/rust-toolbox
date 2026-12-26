@@ -251,7 +251,7 @@ impl SettingsWindow {
                     .px(px(10.))
                     .flex_shrink_0()
                     .rounded(px(9.))
-                    .bg(rgb(crate::slate::KEY))
+                    .bg(rgb(crate::slate::key()))
                     .font_family(crate::slate::MONO)
                     .text_size(px(14.))
                     .font_weight(FontWeight::SEMIBOLD)

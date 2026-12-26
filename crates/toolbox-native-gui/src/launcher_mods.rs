@@ -3,9 +3,9 @@
 /// A word beside a mod's name.
 fn tag_chip(tag: &'static str) -> gpui::Div {
     let (fill, ink) = match tag {
-        "Preview" => (rgb(slate::OFFER_WELL).into(), slate::OFFER_INK),
-        "Check config" | "Port pending" => (rgb(slate::WARN_FILL).into(), slate::WARN),
-        _ => (slate::alpha(slate::INK, 0.07), slate::MUTED),
+        "Preview" => (rgb(slate::offer_well()).into(), slate::offer_ink()),
+        "Check config" | "Port pending" => (rgb(slate::warn_fill()).into(), slate::warn()),
+        _ => (slate::alpha(slate::ink(), 0.07), slate::muted()),
     };
     div()
         .flex_shrink_0()
@@ -41,9 +41,9 @@ fn icon_well(name: &str, selected: bool) -> gpui::Div {
         .justify_center()
         .rounded_full()
         .border_1()
-        .border_color(rgb(if selected { slate::PEACH_EDGE } else { 0xc8c5bc }))
-        .when(selected, |d| d.bg(rgb(slate::PEACH_WELL)))
-        .child(slate::icon(name, if selected { slate::PEACH_INK } else { slate::INK }, 21.))
+        .border_color(rgb(if selected { slate::peach_edge() } else { slate::rule() }))
+        .when(selected, |d| d.bg(rgb(slate::peach_well())))
+        .child(slate::icon(name, if selected { slate::peach_ink() } else { slate::ink() }, 21.))
 }
 /// A line of the panel that does something when pressed. Its handler must check `on` itself.
 fn panel_action(id: String, name: &str, text: impl Into<SharedString>, ink: u32, on: bool) -> gpui::Stateful<gpui::Div> {
@@ -218,9 +218,9 @@ impl Launcher {
         }
         let count = self.state.mod_updates.len();
         let (answer, ink) = match &self.store.check {
-            _ if count > 0 && running => ("Stop Toolbox to update mods.".to_owned(), slate::MUTED),
-            Check::UpToDate if count == 0 => ("Your mods are up to date.".to_owned(), slate::MUTED),
-            Check::Failed(error) if count == 0 => (format!("Couldn't check: {error}"), slate::BAD),
+            _ if count > 0 && running => ("Stop Toolbox to update mods.".to_owned(), slate::muted()),
+            Check::UpToDate if count == 0 => ("Your mods are up to date.".to_owned(), slate::muted()),
+            Check::Failed(error) if count == 0 => (format!("Couldn't check: {error}"), slate::bad()),
             _ => return None,
         };
         Some(div().text_size(px(13.)).line_height(px(18.)).text_color(rgb(ink)).child(answer))
@@ -260,12 +260,12 @@ impl Launcher {
             .whitespace_nowrap()
             .text_size(px(13.))
             .font_weight(FontWeight::SEMIBOLD)
-            .when(working, |d| d.bg(slate::alpha(slate::INK, 0.08)).text_color(rgb(slate::MUTED)))
-            .when(!working, |d| d.bg(rgb(slate::PRIMARY)).text_color(rgb(slate::ON_PRIMARY)))
+            .when(working, |d| d.bg(slate::alpha(slate::ink(), 0.08)).text_color(rgb(slate::muted())))
+            .when(!working, |d| d.bg(rgb(slate::primary())).text_color(rgb(slate::on_primary())))
             .child(text)
             .when(!on, |d| d.cursor_default())
             .when(on, |d| {
-                d.cursor_pointer().tab_index(0).focus_visible(slate::ring).hover(|s| s.bg(rgb(slate::PRIMARY_HOVER)))
+                d.cursor_pointer().tab_index(0).focus_visible(slate::ring).hover(|s| s.bg(rgb(slate::primary_hover())))
             })
             .when(running, |d| d.opacity(0.4))
             // What is behind the button can be pressed too.
@@ -307,11 +307,11 @@ impl Launcher {
             slate::icon_button("open-mods-folder", "folder", 18., slate::wash())
                 .size(px(38.))
                 .border_1()
-                .border_color(rgb(slate::RULE))
+                .border_color(rgb(slate::rule()))
                 .tooltip(crate::meter_tooltip::text("Open folder"))
         } else {
             slate::button("open-mods-folder", Kind::Outline, true)
-                .child(slate::icon("folder", slate::INK, 18.))
+                .child(slate::icon("folder", slate::ink(), 18.))
                 .child("Open folder")
         };
         let heading = slate::heading("My Mods", Some(format!("{} of {}", shown.len(), self.state.modules.len())))
@@ -386,7 +386,7 @@ impl Launcher {
                     .hover(|s| s.bg(slate::wash()))
                     .child(icon_well("plus", false))
                     .child(div().flex_1().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child("Get more mods"))
-                    .child(slate::icon("chevron-right", slate::MUTED, 17.))
+                    .child(slate::icon("chevron-right", slate::muted(), 17.))
                     .on_click(cx.listener(|view, _, _, cx| view.go_to(Tab::Store, cx))),
             );
         }
@@ -401,7 +401,7 @@ impl Launcher {
             .child(toolbar)
             .children(self.mod_updates_answer(f.compact, running).map(|answer| answer.flex_shrink_0().mt(px(12.))))
             .children(self.mod_settings_error.clone().map(|message| {
-                div().flex_shrink_0().mt(px(12.)).text_size(px(13.)).text_color(rgb(slate::BAD)).child(message)
+                div().flex_shrink_0().mt(px(12.)).text_size(px(13.)).text_color(rgb(slate::bad())).child(message)
             }))
             .when(running, |d| {
                 d.child(
@@ -428,7 +428,7 @@ impl Launcher {
     fn mod_row(&self, module: &Module, selected: bool, cx: &mut Context<Self>) -> AnyElement {
         let facts = self.mod_facts(module);
         let ModFacts { id, active, locked, gets_files, day, .. } = facts;
-        let ink = if selected { slate::PEACH_INK } else { slate::INK };
+        let ink = if selected { slate::peach_ink() } else { slate::ink() };
         let toggle = slate::switch_button(format!("toggle-{id}"), active, locked)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener({
@@ -474,7 +474,7 @@ impl Launcher {
             )
             // Only its start: the panel has all of it.
             .children(facts.error.map(|error| {
-                div().truncate().text_size(px(13.)).line_height(px(18.)).text_color(rgb(slate::BAD)).child(error)
+                div().truncate().text_size(px(13.)).line_height(px(18.)).text_color(rgb(slate::bad())).child(error)
             }));
         let row = div()
             .debug_selector({
@@ -491,7 +491,7 @@ impl Launcher {
             .cursor_pointer()
             .tab_index(0)
             .focus_visible(slate::ring)
-            .when(selected, |d| d.bg(rgb(slate::PEACH)))
+            .when(selected, |d| d.bg(rgb(slate::peach())))
             .when(!selected, |d| d.hover(|s| s.bg(slate::wash())))
             .child(icon_well(slate::mod_icon(&id), selected))
             .child(name)
@@ -499,7 +499,7 @@ impl Launcher {
                 self.get_button(&id, &label, size, self.state.engine.is_some(), cx)
             }))
             .child(toggle)
-            .child(slate::icon("chevron-right", if selected { ink } else { slate::MUTED }, 17.))
+            .child(slate::icon("chevron-right", if selected { ink } else { slate::muted() }, 17.))
             .on_click(cx.listener({
                 let id = id.clone();
                 move |view, _, _, cx| view.inspect(&id, cx)
@@ -540,7 +540,7 @@ impl Launcher {
             gpui::img("slate/keys.png").w(px(288. * scale)).h(px(157. * scale)).flex_shrink_0()
                 .when(scale == 1., |d| d.mr(px(-14.))).into_any_element()
         } else {
-            slate::icon(slate::mod_icon(&id), slate::OFF, 92.).into_any_element()
+            slate::icon(slate::mod_icon(&id), slate::off(), 92.).into_any_element()
         };
 
         let mut actions = div().mt(px(14.)).flex().flex_col();
@@ -548,7 +548,7 @@ impl Launcher {
             let (text, working) = self.get_text(&id, label, *size);
             let id = id.clone();
             actions = actions.child(
-                panel_action(format!("panel-get-{id}"), "download", text, slate::INK, !running && !working)
+                panel_action(format!("panel-get-{id}"), "download", text, slate::ink(), !running && !working)
                     .on_click(cx.listener(move |view, _, _, cx| view.get_mods(vec![id.clone()], cx))),
             );
         }
@@ -562,7 +562,7 @@ impl Launcher {
         if can_reload {
             let id = id.clone();
             actions = actions.child(
-                panel_action(format!("reload-{id}"), "refresh", "Reload", slate::INK, true).on_click(cx.listener(
+                panel_action(format!("reload-{id}"), "refresh", "Reload", slate::ink(), true).on_click(cx.listener(
                     move |view, _, _, cx| {
                         let id = id.clone();
                         view.perform(move |controller| controller.reload_module(&id), cx);
@@ -572,7 +572,7 @@ impl Launcher {
         }
         if id == "packet-logger" || id == "packet-logger-legacy" {
             actions = actions.child(
-                panel_action("open-packet-logger".into(), "terminal-box", "Open Packet Logger", slate::INK, true).on_click(
+                panel_action("open-packet-logger".into(), "terminal-box", "Open Packet Logger", slate::ink(), true).on_click(
                     cx.listener(|view, _, _, cx| {
                         view.show_logger = true;
                         cx.notify();
@@ -583,14 +583,14 @@ impl Launcher {
         #[cfg(feature = "shinra-preview")]
         if id == "shinra-meter-asura" {
             actions = actions.child(
-                panel_action("open-native-shinra".into(), "chart", "Open Shinra Meter", slate::INK, true)
+                panel_action("open-native-shinra".into(), "chart", "Open Shinra Meter", slate::ink(), true)
                     .on_click(cx.listener(|view, _, _, cx| view.show_shinra(cx))),
             );
         }
         let settings_open = self.mod_settings_tab.as_ref().is_some_and(|tab| tab.id == id);
         let remove_locked = self.busy || running || facts.core || settings_open || (facts.day && self.day_busy);
         actions = actions.child(
-            panel_action(format!("remove-{id}"), "trash", "Remove", slate::RUST, !remove_locked).on_click(cx.listener({
+            panel_action(format!("remove-{id}"), "trash", "Remove", slate::rust(), !remove_locked).on_click(cx.listener({
                 let id = id.clone();
                 move |view, _, _, cx| {
                     if !remove_locked {
@@ -611,17 +611,17 @@ impl Launcher {
             .child(div().text_size(px(26.)).line_height(px(32.)).font_weight(FontWeight::BOLD).child(facts.name))
             .when(!origin.is_empty(), |d| {
                 d.child(
-                    div().mt(px(7.)).text_size(px(14.)).line_height(px(19.)).text_color(rgb(slate::MUTED)).child(origin.join(" · ")),
+                    div().mt(px(7.)).text_size(px(14.)).line_height(px(19.)).text_color(rgb(slate::muted())).child(origin.join(" · ")),
                 )
             })
             .children(about.filter(|about| !about.is_empty()).map(|about| {
-                div().mt(px(19.)).text_size(px(15.)).line_height(px(23.)).text_color(rgb(slate::COPY)).child(about)
+                div().mt(px(19.)).text_size(px(15.)).line_height(px(23.)).text_color(rgb(slate::copy())).child(about)
             }))
             .children(facts.error.map(|error| {
-                div().mt(px(14.)).text_size(px(13.)).line_height(px(19.)).text_color(rgb(slate::BAD)).child(error)
+                div().mt(px(14.)).text_size(px(13.)).line_height(px(19.)).text_color(rgb(slate::bad())).child(error)
             }))
             .children(facts.notes.into_iter().map(|note| {
-                div().mt(px(14.)).text_size(px(13.)).line_height(px(19.)).text_color(rgb(slate::MUTED)).child(note)
+                div().mt(px(14.)).text_size(px(13.)).line_height(px(19.)).text_color(rgb(slate::muted())).child(note)
             }))
             .when(facts.has_settings, |d| {
                 d.child(
@@ -630,7 +630,7 @@ impl Launcher {
                         .w_full()
                         .h(px(44.))
                         .text_size(px(15.))
-                        .child(slate::icon("sliders", slate::ON_PRIMARY, 17.))
+                        .child(slate::icon("sliders", slate::on_primary(), 17.))
                         .child("Mod settings")
                         .on_click(cx.listener(move |view, _, _, cx| view.mod_settings(&id, cx))),
                 )
@@ -643,8 +643,8 @@ impl Launcher {
             .flex()
             .flex_col()
             .border_l_1()
-            .border_color(rgb(0xcdc9c0))
-            .bg(rgb(slate::PARCHMENT))
+            .border_color(rgb(slate::panel_edge()))
+            .bg(rgb(slate::parchment()))
             .when(!window.is_maximized(), |d| d.rounded_br(px(14.)))
             .child(
                 div()
@@ -676,8 +676,8 @@ impl Launcher {
             .flex()
             .child(div().w(px(26.)).h_full().bg(linear_gradient(
                 90.,
-                linear_color_stop(slate::alpha(slate::INK, 0.), 0.),
-                linear_color_stop(slate::alpha(slate::INK, 0.13), 1.),
+                linear_color_stop(slate::alpha(slate::ink(), 0.), 0.),
+                linear_color_stop(slate::alpha(slate::ink(), 0.13), 1.),
             )))
             .child(panel.occlude())
             .into_any_element()

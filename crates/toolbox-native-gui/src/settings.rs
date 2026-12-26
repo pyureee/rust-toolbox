@@ -29,38 +29,38 @@ impl Colors {
         if self.slate { slate } else { game }
     }
     fn edge(self) -> gpui::Hsla {
-        self.pick(tint(self.ink, 0x32), rgb(slate::RULE).into())
+        self.pick(tint(self.ink, 0x32), rgb(slate::rule()).into())
     }
     fn line(self) -> gpui::Hsla {
         self.pick(tint(self.ink, 0x20), slate::hairline())
     }
     /// The edge and fill of a box that is typed in.
     fn field(self, game: u32) -> gpui::Hsla {
-        self.pick(tint(self.ink, game), rgb(slate::INPUT).into())
+        self.pick(tint(self.ink, game), rgb(slate::input_bg()).into())
     }
     fn field_edge(self) -> gpui::Hsla {
-        self.pick(tint(self.ink, 0x32), rgb(slate::INPUT_EDGE).into())
+        self.pick(tint(self.ink, 0x32), rgb(slate::input_edge()).into())
     }
     /// The edge and fill of a card. In the launcher its switch tells whether it is on.
     fn card_edge(self, on: bool, game: u32) -> gpui::Hsla {
         let game = if on { tint(self.accent, game) } else { tint(self.ink, 0x32) };
-        self.pick(game, rgb(slate::RAISED_EDGE).into())
+        self.pick(game, rgb(slate::raised_edge()).into())
     }
     fn card(self, on: bool, game: u32) -> gpui::Hsla {
-        self.pick(tint(if on { self.accent } else { self.ink }, game), rgb(slate::RAISED).into())
+        self.pick(tint(if on { self.accent } else { self.ink }, game), rgb(slate::raised()).into())
     }
     /// The edge and fill of something that can be chosen.
     fn choice_edge(self, on: bool) -> gpui::Hsla {
         let game = if on { tint(self.accent, 0xa8) } else { tint(self.ink, 0x32) };
-        self.pick(game, rgb(if on { slate::PEACH_EDGE } else { slate::RULE }).into())
+        self.pick(game, rgb(if on { slate::peach_edge() } else { slate::rule() }).into())
     }
     fn choice(self, on: bool) -> gpui::Hsla {
         let game = if on { tint(self.accent, 0x30) } else { tint(self.ink, 0x06) };
-        self.pick(game, if on { rgb(slate::PEACH).into() } else { gpui::transparent_black() })
+        self.pick(game, if on { rgb(slate::peach()).into() } else { gpui::transparent_black() })
     }
     /// What the mouse is over.
     fn hover(self, on: bool, game: u32) -> gpui::Hsla {
-        self.pick(tint(self.accent, game), if on { rgb(slate::PEACH_WELL).into() } else { slate::wash() })
+        self.pick(tint(self.accent, game), if on { rgb(slate::peach_well()).into() } else { slate::wash() })
     }
     /// What the keyboard is on.
     fn focus(self, style: gpui::StyleRefinement) -> gpui::StyleRefinement {
@@ -68,7 +68,7 @@ impl Colors {
     }
     fn error(self) -> u32 {
         if self.slate {
-            slate::BAD
+            slate::bad()
         } else if self.ink > 0x808080 {
             0xffac9c
         } else {
@@ -554,6 +554,7 @@ impl SettingsWindow {
     fn use_colors(&mut self, next: Colors, cx: &mut Context<Self>) {
         if self.colors != next {
             self.colors = next;
+            self.guide.rows.clear();
             cx.notify();
         }
     }
@@ -1084,7 +1085,7 @@ impl SettingsWindow {
             .rounded(px(p.pick(11., 14.)))
             .border_1()
             .border_color(if (editing || recording) && p.slate {
-                rgb(slate::PEACH_EDGE).into()
+                rgb(slate::peach_edge()).into()
             } else {
                 p.card_edge(editing || recording || value.as_bool() == Some(true), 0x86)
             })
@@ -1196,6 +1197,7 @@ impl SettingsWindow {
         row.into_any_element()
     }
 }
+mod aacoin;
 mod achievements;
 mod auto_ice_lances;
 mod edge;
@@ -1228,6 +1230,7 @@ impl SettingsWindow {
     pub fn title(&self) -> String {
         match self.id.as_str() {
             "macro-maker" => "Macro Maker".to_string(),
+            "aacoin" => "Auto Adventure Coin".to_string(),
             "ngsp_100" => "NGSP".to_string(),
             "translate-chat" => "Translate Chat".to_string(),
             "translate-chat-ai" => "Translate Chat AI".to_string(),
@@ -1256,6 +1259,7 @@ impl SettingsWindow {
             "translate-chat" => "Translates chat while you play, using Google Translate. The messages are sent to Google for this.",
             "translate-chat-ai" => "Translates chat while you play, with translation sites or AI. Messages are sent to the service you choose.",
             "achievement-tracker" => "Tells you each time you get closer to finishing an achievement.",
+            "aacoin" => "Automatically uses 400-point Adventure Coin items when your Adventure Coins drop below your threshold.",
             "auto-ice-lances" => "Automatically casts Ice Lances aimed at the boss while casting other Sorcerer skills.",
             "warrior-scythe-counter" => "Counts how many of your Scythes and Aerial Scythes hit during Deadly Gamble.",
             "battle-notify" => "Tells you in game when a skill is ready, a buff runs out, and more. Changes work right away.",
@@ -1312,7 +1316,7 @@ impl SettingsWindow {
             let id = self.id.clone();
             let controller = self.controller.clone();
             let button = if p.slate {
-                slate::button("settings-reload-mod", slate::Kind::Outline, true).child(slate::icon("refresh", slate::INK, 16.))
+                slate::button("settings-reload-mod", slate::Kind::Outline, true).child(slate::icon("refresh", slate::ink(), 16.))
             } else {
                 div()
                     .id("settings-reload-mod")
@@ -1382,7 +1386,7 @@ impl SettingsWindow {
     }
     /// What stands beside the mod's name in the launcher.
     pub fn heading_tools(&mut self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
-        let ink = if self.error.is_some() { slate::BAD } else { slate::MUTED };
+        let ink = if self.error.is_some() { slate::bad() } else { slate::muted() };
         let status = div()
             .min_w_0()
             .truncate()
@@ -1394,7 +1398,7 @@ impl SettingsWindow {
     }
     /// Shows the page the way the launcher looks. The launcher draws the name itself.
     pub fn set_slate(&mut self, cx: &mut Context<Self>) {
-        self.use_colors(Colors { ink: slate::INK, muted: slate::MUTED, accent: slate::RUST, slate: true }, cx);
+        self.use_colors(Colors { ink: slate::ink(), muted: slate::muted(), accent: slate::rust(), slate: true }, cx);
     }
 }
 impl Render for SettingsWindow {
@@ -1542,6 +1546,7 @@ impl SettingsWindow {
             "translate-chat" => Some(self.translate_section(on, cx)),
             "translate-chat-ai" => Some(self.ai_section(on, cx)),
             "achievement-tracker" => Some(self.achievements_section(on, cx)),
+            "aacoin" => Some(self.aacoin_section(loaded(&self.id), cx)),
             "auto-ice-lances" => Some(self.auto_ice_lances_section(on, cx)),
             "warrior-scythe-counter" => Some(self.scythe_section(on, cx)),
             "warrior-edge-ui" => Some(self.edge_section(loaded(&self.id), cx)),

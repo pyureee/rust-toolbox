@@ -579,10 +579,10 @@ impl SettingsWindow {
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(p.accent))
                             .when(p.slate, |b| {
-                                b.h(px(34.)).rounded_full().border_0().bg(rgb(slate::PRIMARY)).text_color(rgb(slate::ON_PRIMARY))
+                                b.h(px(34.)).rounded_full().border_0().bg(rgb(slate::primary())).text_color(rgb(slate::on_primary()))
                             })
                             .cursor_pointer()
-                            .hover(move |d| d.bg(p.pick(tint(p.accent, 0x35), rgb(slate::PRIMARY_HOVER).into())))
+                            .hover(move |d| d.bg(p.pick(tint(p.accent, 0x35), rgb(slate::primary_hover()).into())))
                             .child("Apply to all skills")
                             .on_click(cx.listener(|view, _, _, cx| view.ninja_apply_all(cx))),
                     )

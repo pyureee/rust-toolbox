@@ -137,8 +137,20 @@ pub(super) const LANCES_DISTANCE: Dial = Dial {
     hint: "Try 500 – 1500",
     presets: &[("Close", 500.), ("Default", 1000.), ("Far", 1500.)],
 };
+pub(super) const AACOIN_THRESHOLD: Dial = Dial {
+    key: "threshold",
+    label: "Use Coin When Below",
+    min: 1.,
+    max: 2400.,
+    step: 100.,
+    saved: Saved::Whole,
+    unit: "",
+    hint: "Try 400 – 1200",
+    presets: &[("Low", 400.), ("Default", 500.), ("Medium", 1000.), ("High", 1600.)],
+};
 /// Every number and the mod it belongs to.
-const DIALS: [(&str, &Dial); 10] = [
+const DIALS: [(&str, &Dial); 11] = [
+    ("aacoin", &AACOIN_THRESHOLD),
     ("warrior-edge-ui", &EDGE_SIZE),
     ("auto-ice-lances", &LANCES_DISTANCE),
     ("camera-control", &DISTANCE),

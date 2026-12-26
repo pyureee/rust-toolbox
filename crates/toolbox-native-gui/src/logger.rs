@@ -387,8 +387,8 @@ impl Panel {
             .p(px(6.))
             .rounded(px(11.))
             .border_1()
-            .border_color(rgb(slate::INPUT_EDGE))
-            .bg(rgb(slate::INPUT))
+            .border_color(rgb(slate::input_edge()))
+            .bg(rgb(slate::input_bg()))
             .text_size(px(13.))
             .line_height(px(19.))
     }
@@ -522,7 +522,7 @@ impl Render for Panel {
                             .whitespace_nowrap()
                             .cursor_pointer()
                             .map(|d| if selected == Some(id) {
-                                d.bg(rgb(slate::PEACH)).text_color(rgb(slate::PEACH_INK))
+                                d.bg(rgb(slate::peach())).text_color(rgb(slate::peach_ink()))
                             } else {
                                 d.hover(|s| s.bg(slate::wash()))
                             })
@@ -1067,7 +1067,7 @@ impl Render for Panel {
                     div()
                         .flex_shrink_0()
                         .text_size(px(13.))
-                        .text_color(rgb(slate::WARN))
+                        .text_color(rgb(slate::warn()))
                         .child(SharedString::from(self.message.clone())),
                 )
             })

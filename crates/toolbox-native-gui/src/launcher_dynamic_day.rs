@@ -100,7 +100,7 @@ impl Launcher {
         let keyboard_action = action.clone();
         let clear = gpui::transparent_black();
         let (edge, fill, hover, press) = match (p.slate, selected) {
-            (true, true) => (rgb(slate::PEACH_EDGE).into(), rgb(slate::PEACH).into(), rgb(slate::PEACH_WELL).into(), rgb(slate::PEACH_WELL).into()),
+            (true, true) => (rgb(slate::peach_edge()).into(), rgb(slate::peach()).into(), rgb(slate::peach_well()).into(), rgb(slate::peach_well()).into()),
             (true, false) => (p.soft_edge, clear, slate::wash(), slate::hairline()),
             (_, true) => (tint_alpha(p.accent, 0.72), tint_alpha(p.accent, 0.13), tint_alpha(p.accent, 0.19), tint_alpha(p.accent, 0.25)),
             _ => (p.soft_edge, tint_alpha(p.ink, 0.035), tint_alpha(p.accent, 0.075), tint_alpha(p.accent, 0.25)),
@@ -449,7 +449,7 @@ impl Launcher {
                                 .text_size(px(15.))
                                 .text_color(rgb(if roll_ready { p.accent } else { p.muted }))
                                 .child(if p.slate {
-                                    slate::icon("refresh", slate::INK, 16.).into_any_element()
+                                    slate::icon("refresh", slate::ink(), 16.).into_any_element()
                                 } else {
                                     "\u{21bb}".into_any_element()
                                 }),

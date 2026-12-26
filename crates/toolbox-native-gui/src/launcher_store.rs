@@ -55,7 +55,7 @@ impl Launcher {
         let complete = self.state.offers.iter().all(|offer| offer.installed);
         let message = match self.mod_download() {
             Some((title, transfer)) => download_line(title, transfer, f.compact),
-            None => div().flex().items_center().text_size(px(13.)).text_color(rgb(slate::MUTED)).child(
+            None => div().flex().items_center().text_size(px(13.)).text_color(rgb(slate::muted())).child(
                 div().min_w_0().truncate().child(if complete {
                     "You have every mod."
                 } else {
@@ -77,7 +77,7 @@ impl Launcher {
                 |d| {
                     d.child(
                         slate::button("get-all-mods", Kind::Primary, !running)
-                            .child(slate::icon("download", slate::ON_PRIMARY, 18.))
+                            .child(slate::icon("download", slate::on_primary(), 18.))
                             .child(all)
                             .tooltip(crate::meter_tooltip::text(
                                 "Installs every mod you don't have yet, also ones hidden by the search.",
@@ -114,10 +114,10 @@ impl Launcher {
         // An installed one can be getting an update.
         let installed = offer.installed && !matches!(progress, Progress::Waiting | Progress::Downloading(_));
         let (about, ink) = match &progress {
-            Progress::Failed(error) if !installed => (error.clone(), slate::BAD),
-            _ => (offer.about.clone(), slate::MUTED),
+            Progress::Failed(error) if !installed => (error.clone(), slate::bad()),
+            _ => (offer.about.clone(), slate::muted()),
         };
-        let (well, icon_ink) = if installed { (0xe5e2da, slate::INK) } else { (slate::OFFER_WELL, slate::OFFER_INK) };
+        let (well, icon_ink) = if installed { (slate::well(), slate::ink()) } else { (slate::offer_well(), slate::offer_ink()) };
         let action = if installed {
             let name = format!("installed-{}", offer.id);
             div()
@@ -128,8 +128,8 @@ impl Launcher {
                 .gap(px(5.))
                 .text_size(px(13.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(slate::INSTALLED))
-                .child(slate::icon("check", slate::INSTALLED, 16.))
+                .text_color(rgb(slate::installed()))
+                .child(slate::icon("check", slate::installed(), 16.))
                 .child("Installed")
                 .into_any_element()
         } else {
@@ -146,8 +146,8 @@ impl Launcher {
             .gap(px(12.))
             .rounded(px(17.))
             .border_1()
-            .border_color(rgb(slate::RAISED_EDGE))
-            .bg(rgb(slate::RAISED))
+            .border_color(rgb(slate::raised_edge()))
+            .bg(rgb(slate::raised()))
             .child(
                 div()
                     .flex_shrink_0()

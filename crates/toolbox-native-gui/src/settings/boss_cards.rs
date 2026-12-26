@@ -526,7 +526,7 @@ impl SettingsWindow {
             .border_1()
             .border_color(p.pick(tint(p.accent, 0x90), p.field_edge()))
             .bg(rgb(if p.slate {
-                slate::INPUT
+                slate::input_bg()
             } else if p.ink > 0x808080 {
                 0x171717
             } else {
@@ -574,7 +574,7 @@ impl SettingsWindow {
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .when(is_selected, |el| el.bg(p.pick(tint(p.accent, 0x44), rgb(slate::PEACH).into())))
+                .when(is_selected, |el| el.bg(p.pick(tint(p.accent, 0x44), rgb(slate::peach()).into())))
                 .when(taken_by_other, |el| el.opacity(0.45))
                 .when(!is_selected && !taken_by_other, |el| {
                     el.cursor_pointer().hover(move |s| s.bg(p.hover(false, 0x24)))
@@ -669,7 +669,7 @@ impl SettingsWindow {
                 div()
                     .text_size(px(self.colors.pick(15., 17.)))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(self.colors.pick(self.colors.accent, slate::INK)))
+                    .text_color(rgb(self.colors.pick(self.colors.accent, slate::ink())))
                     .child(title),
             )
     }

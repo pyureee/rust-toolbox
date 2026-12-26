@@ -447,7 +447,7 @@ impl Render for TextField {
                                             point(left + cursor_x, bounds.top()),
                                             size(px(1.), bounds.size.height),
                                         ),
-                                        rgb(if light { crate::slate::INK } else { 0x80bdf0 }),
+                                        rgb(if light { crate::slate::ink() } else { 0x80bdf0 }),
                                     ));
                                 } else {
                                     window.paint_quad(fill(

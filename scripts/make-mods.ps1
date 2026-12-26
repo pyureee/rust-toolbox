@@ -12,6 +12,7 @@ param(
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
     [string]$From,
     [string]$Published,
+    [switch]$PruneOldKits,
     [switch]$Offline
 )
 $ErrorActionPreference = 'Stop'
@@ -32,6 +33,7 @@ try {
     if ($LASTEXITCODE) { throw 'Building the tool failed.' }
     $arguments = @('mod-list', '--from', $From, '--key', $KeyFile, '--out', $output)
     if ($Published) { $arguments += '--published', $Published }
+    if ($PruneOldKits) { $arguments += '--prune-old-kits' }
     # Loads every mod to read its version, so a file that Windows can't load stops here.
     & target\release\toolbox-native.exe @arguments
     if ($LASTEXITCODE) { throw 'Making the mod list failed.' }

@@ -5683,7 +5683,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-core"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5846,7 +5846,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-mod-auto-pet"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -6377,7 +6377,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-mod-yarm"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -6471,7 +6471,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-native-gui"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "anyhow",
  "async-channel",

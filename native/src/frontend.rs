@@ -32,6 +32,7 @@ pub struct ViewState {
     pub theme_color: String,
     pub clean_start: bool,
     pub minimize_on_close: bool,
+    pub dark_mode: bool,
     pub auto_updates_off: bool,
     pub last_change: Option<String>,
     #[serde(serialize_with = "serialize_arc")]
@@ -147,6 +148,8 @@ struct Preferences {
     clean_start: bool,
     #[serde(rename = "minimizeOnClose")]
     minimize_on_close: bool,
+    #[serde(rename = "darkMode")]
+    dark_mode: bool,
     #[serde(rename = "turnOffAutoUpdates")]
     auto_updates_off: bool,
     #[serde(rename = "modFilter")]
@@ -161,6 +164,7 @@ impl Default for Preferences {
             transparency: DEFAULT_LOOK.1,
             clean_start: true,
             minimize_on_close: false,
+            dark_mode: false,
             auto_updates_off: false,
             mod_filter: ModFilter::All,
             store_filter: StoreFilter::All,
@@ -454,6 +458,7 @@ impl Controller {
             theme_color: self.preferences.theme_color.clone(),
             clean_start: self.preferences.clean_start,
             minimize_on_close: self.preferences.minimize_on_close,
+            dark_mode: self.preferences.dark_mode,
             auto_updates_off: self.preferences.auto_updates_off,
             last_change: self.last_change.clone(),
             loggers,
@@ -964,6 +969,17 @@ impl Controller {
         }
         let mut preferences = self.preferences.clone();
         preferences.minimize_on_close = enabled;
+        crate::desktop::write_json(&self.root.join("desktop-ui.json"), &preferences)?;
+        self.preferences = preferences;
+        self.touch();
+        Ok(())
+    }
+    pub fn set_dark_mode(&mut self, enabled: bool) -> Result<()> {
+        if self.preferences.dark_mode == enabled {
+            return Ok(());
+        }
+        let mut preferences = self.preferences.clone();
+        preferences.dark_mode = enabled;
         crate::desktop::write_json(&self.root.join("desktop-ui.json"), &preferences)?;
         self.preferences = preferences;
         self.touch();
@@ -1497,6 +1513,10 @@ impl Controller {
                         raw[key] = value.clone();
                         crate::broker_watcher::validate_settings_value(raw)
                     })?;
+                } else if id == crate::aacoin::ID && key == "threshold" {
+                    let threshold = crate::aacoin::parse_threshold_value(&value)
+                        .context("Threshold must be a whole number from 1 to 2400.")?;
+                    settings.change(key, json!(threshold), true)?;
                 } else {
                     settings.change(key, value, true)?;
                 }
@@ -1526,6 +1546,10 @@ impl Controller {
                         raw[key] = value.clone();
                         crate::broker_watcher::validate_settings_value(raw)
                     })?;
+                } else if id == crate::aacoin::ID && key == "threshold" {
+                    let threshold = crate::aacoin::parse_threshold_value(&value)
+                        .context("Threshold must be a whole number from 1 to 2400.")?;
+                    settings.change(key, json!(threshold), true)?;
                 } else {
                     settings.change(key, value, true)?;
                 }
@@ -1843,13 +1867,16 @@ mod tests {
         assert_eq!(ui.mod_filter(), ModFilter::All);
         assert_eq!(ui.store_filter(), StoreFilter::All);
         assert!(!ui.snapshot().minimize_on_close);
+        assert!(!ui.snapshot().dark_mode);
         ui.set_mod_filter(ModFilter::Enabled).unwrap();
         ui.set_store_filter(StoreFilter::NotInstalled).unwrap();
         ui.set_minimize_on_close(true).unwrap();
+        ui.set_dark_mode(true).unwrap();
         drop(ui);
         let ui = Controller::open(&root).unwrap();
         assert!(!ui.snapshot().auto_updates_off);
         assert!(ui.snapshot().minimize_on_close);
+        assert!(ui.snapshot().dark_mode);
         assert_eq!(ui.mod_filter(), ModFilter::Enabled);
         assert_eq!(ui.store_filter(), StoreFilter::NotInstalled);
         drop(ui);

@@ -119,7 +119,7 @@ fn styled_log_ranges(
 }
 /// Behind selected text and the match a search is at.
 fn log_mark() -> gpui::Hsla {
-    slate::alpha(slate::RUST, 0.27)
+    slate::alpha(slate::rust(), 0.27)
 }
 /// About how many letters wide a text is; Chinese, Japanese and Korean letters count double.
 fn log_letters(text: &str) -> usize {
@@ -345,14 +345,14 @@ impl Launcher {
             .gap(px(14.))
             .child(
                 slate::button("copy-log", Kind::Outline, true)
-                    .child(slate::icon("copy", slate::INK, 17.))
+                    .child(slate::icon("copy", slate::ink(), 17.))
                     .child("Copy")
                     .tooltip(crate::meter_tooltip::text("Copy the lines shown (Ctrl+C copies a selection)"))
                     .on_click(cx.listener(|view, _, _, cx| view.copy_logs(false, cx))),
             )
             .child(
                 slate::button("clear-logs", Kind::Outline, true)
-                    .child(slate::icon("trash", slate::INK, 17.))
+                    .child(slate::icon("trash", slate::ink(), 17.))
                     .child("Clear")
                     .on_click(cx.listener(|view, _, _, cx| {
                         view.controller.lock().unwrap().clear_logs();
@@ -554,7 +554,7 @@ impl Launcher {
                         .flex_shrink_0()
                         .text_size(px(13.))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(if count == 0 { slate::BAD } else { slate::MUTED }))
+                        .text_color(rgb(if count == 0 { slate::bad() } else { slate::muted() }))
                         .child(match self.current_match {
                             Some(at) => format!("{} of {count}", at + 1),
                             None => "No match".into(),
@@ -641,8 +641,8 @@ impl Launcher {
                     .flex_col()
                     .rounded(px(17.))
                     .border_1()
-                    .border_color(rgb(slate::LOG_EDGE))
-                    .bg(rgb(slate::LOG))
+                    .border_color(rgb(slate::log_edge()))
+                    .bg(rgb(slate::log()))
                     .child(
                         div()
                             .h(px(41.))
@@ -652,9 +652,9 @@ impl Launcher {
                             .px(px(widths.inset))
                             // The table's own corners, because clipping is rectangular.
                             .rounded_t(px(16.))
-                            .bg(rgb(slate::BAR))
+                            .bg(rgb(slate::bar_bg()))
                             .border_b_1()
-                            .border_color(rgb(slate::LOG_RULE))
+                            .border_color(rgb(slate::log_rule()))
                             .child(head(widths.time, "TIME"))
                             .child(head(widths.level, "LEVEL"))
                             .child(head(widths.source, "SOURCE"))
@@ -671,12 +671,12 @@ impl Launcher {
                             .pl(px(widths.inset))
                             .pr(px(widths.inset - 4.))
                             .rounded_b(px(16.))
-                            .bg(rgb(slate::BAR))
+                            .bg(rgb(slate::bar_bg()))
                             .border_t_1()
-                            .border_color(rgb(slate::LOG_RULE))
+                            .border_color(rgb(slate::log_rule()))
                             .text_size(px(13.))
-                            .text_color(rgb(slate::MUTED))
-                            .child(slate::icon("terminal", slate::MUTED, 16.))
+                            .text_color(rgb(slate::muted()))
+                            .child(slate::icon("terminal", slate::muted(), 16.))
                             .child("Session log")
                             .child(div().flex_1())
                             .child(
@@ -684,8 +684,8 @@ impl Launcher {
                                     .h(px(31.))
                                     .text_size(px(13.))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(slate::MUTED))
-                                    .child(slate::icon("arrow-down", slate::MUTED, 16.))
+                                    .text_color(rgb(slate::muted()))
+                                    .child(slate::icon("arrow-down", slate::muted(), 16.))
                                     .child("Latest")
                                     .tooltip(crate::meter_tooltip::text("Go to the newest line and follow new ones"))
                                     .on_click(cx.listener(|view, _, _, cx| {
@@ -725,9 +725,9 @@ impl Launcher {
                             let columns = log_columns(&text);
                             let level = LogLevel::of(&entry.level);
                             let (fill, ink) = match level {
-                                LogLevel::Error => (Some(slate::BAD_FILL), slate::BAD),
-                                LogLevel::Warn => (Some(slate::WARN_FILL), slate::WARN),
-                                _ => (None, slate::INK),
+                                LogLevel::Error => (Some(slate::bad_fill()), slate::bad()),
+                                LogLevel::Warn => (Some(slate::warn_fill()), slate::warn()),
+                                _ => (None, slate::ink()),
                             };
                             let drag_range = mouse_selection
                                 .filter(|((first, _), (last, _))| *first <= row && row <= *last)
@@ -776,7 +776,7 @@ impl Launcher {
                                 .flex()
                                 .items_center()
                                 .border_b_1()
-                                .border_color(rgb(slate::LOG_RULE))
+                                .border_color(rgb(slate::log_rule()))
                                 .whitespace_nowrap()
                                 .text_size(px(LOG_TEXT))
                                 .line_height(px(20.))
@@ -809,12 +809,12 @@ impl Launcher {
                                 }))
                                 // Also shows the line of a match that is in none of the columns.
                                 .when(hit.is_some(), |d| {
-                                    d.child(div().absolute().left(shift).top_0().h_full().w(px(3.)).bg(rgb(slate::RUST)))
+                                    d.child(div().absolute().left(shift).top_0().h_full().w(px(3.)).bg(rgb(slate::rust())))
                                 })
                                 .child(
                                     cell(columns.time.as_ref(), widths.time, columns.display_time(&text, entry.received_at))
                                         .font_family(slate::MONO)
-                                        .text_color(rgb(slate::LOG_TIME)),
+                                        .text_color(rgb(slate::log_time())),
                                 )
                                 .child({
                                     let mark = marked
@@ -827,7 +827,7 @@ impl Launcher {
                                         .font_family(slate::MONO)
                                         .text_size(px(12.))
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .when(level == LogLevel::Info, |d| d.text_color(rgb(slate::GOOD)))
+                                        .when(level == LogLevel::Info, |d| d.text_color(rgb(slate::good())))
                                         .child(div().when(mark, |d| d.bg(log_mark())).child(match level {
                                             LogLevel::Error => "ERROR".to_owned(),
                                             LogLevel::Warn => "WARNING".to_owned(),

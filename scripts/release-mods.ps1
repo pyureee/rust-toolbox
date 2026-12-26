@@ -11,7 +11,7 @@ What people download is never built here: GitHub builds every pushed commit in p
 That release is a pre-release, so app updates never see it. Files that the new list doesn't
 name any more are deleted from it.
 #>
-param([switch]$Publish, [switch]$GitHub, [string]$KeyFile, [switch]$Offline)
+param([switch]$Publish, [switch]$GitHub, [switch]$PruneOldKits, [string]$KeyFile, [switch]$Offline)
 $ErrorActionPreference = 'Stop'
 $tag = 'mods'
 $workflow = '.github/workflows/mods.yml'
@@ -21,7 +21,7 @@ if (!$KeyFile) { $KeyFile = git -C $root config --local --get toolbox.signingKey
 if (!$KeyFile -or !(Test-Path -LiteralPath $KeyFile -PathType Leaf)) { throw 'Set toolbox.signingKey or pass -KeyFile.' }
 $run = Join-Path $root ('dist\mods-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 
-$arguments = @{ KeyFile = $KeyFile; OutputDirectory = (Join-Path $run 'new'); Offline = $Offline }
+$arguments = @{ KeyFile = $KeyFile; OutputDirectory = (Join-Path $run 'new'); Offline = $Offline; PruneOldKits = $PruneOldKits }
 if ($Publish -or $GitHub) {
     # The tool that signs has to be the same version as the mods.
     if (git -C $root status --porcelain -- mods crates native tcc meter Cargo.toml Cargo.lock rust-toolchain.toml .cargo .github) { throw 'Commit the changes first.' }
@@ -46,8 +46,8 @@ if ($exists) {
 }
 & "$PSScriptRoot\make-mods.ps1" @arguments
 $files = @(Get-ChildItem -LiteralPath (Join-Path $run 'new') -Filter *.dll | ForEach-Object FullName)
-if (!$files.Count) { Write-Host 'No mod has a new version. Nothing to publish.'; return }
-Write-Host "New: $(($files | Split-Path -Leaf) -join ', ')"
+if (!$files.Count -and !$PruneOldKits) { Write-Host 'No mod has a new version. Nothing to publish.'; return }
+if ($files.Count) { Write-Host "New: $(($files | Split-Path -Leaf) -join ', ')" }
 if (!$Publish) { Write-Host "Checks passed. No upload. $run"; return }
 
 $notes = @"
@@ -63,8 +63,10 @@ if (!$exists) {
 }
 # The list goes last: it must never name a file that isn't there yet. A file that is there already
 # isn't on the list, so it is from an upload that stopped halfway.
-& gh release upload $tag @files --repo $repo --clobber
-if ($LASTEXITCODE) { throw 'Uploading the mods failed. The list was not changed. Run this again.' }
+if ($files.Count) {
+    & gh release upload $tag @files --repo $repo --clobber
+    if ($LASTEXITCODE) { throw 'Uploading the mods failed. The list was not changed. Run this again.' }
+}
 & gh release upload $tag (Join-Path $run 'new\mods.json') --repo $repo --clobber
 if ($LASTEXITCODE) { throw 'Uploading the mod list failed. Run this again.' }
 # Apps only download what the list names, so the page needn't show two versions of a mod.

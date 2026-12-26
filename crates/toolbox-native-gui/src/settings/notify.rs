@@ -419,9 +419,9 @@ fn picture(icon: &str, pixels: f32, light: bool) -> gpui::Div {
         .items_center()
         .justify_center()
         .rounded_full()
-        .bg(if light { rgb(slate::INSET) } else { gpui::rgba(0xffffff1c) })
+        .bg(if light { rgb(slate::inset()) } else { gpui::rgba(0xffffff1c) })
         .text_size(px(pixels * 0.55))
-        .text_color(rgb(if light { slate::MUTED } else { 0xf4f6f9 }))
+        .text_color(rgb(if light { slate::muted() } else { 0xf4f6f9 }))
         .child("!")
 }
 fn ready_messages(alert: &Value, things: &[(Sort, Thing)]) -> Vec<String> {
@@ -1072,8 +1072,8 @@ impl SettingsWindow {
                         .items_center()
                         .justify_center()
                         .rounded_full()
-                        .bg(p.pick(tint(p.accent, 0x40), rgb(slate::PEACH).into()))
-                        .when(p.slate, |circle| circle.text_color(rgb(slate::PEACH_INK)))
+                        .bg(p.pick(tint(p.accent, 0x40), rgb(slate::peach()).into()))
+                        .when(p.slate, |circle| circle.text_color(rgb(slate::peach_ink())))
                         .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(number),

@@ -109,13 +109,13 @@ impl SettingsWindow {
             .p_3()
             .border_1()
             .rounded(px(p.pick(11., 14.)))
-            .border_color(p.pick(tint(p.accent, 0x55), rgb(slate::PANEL_EDGE).into()))
-            .bg(p.pick(tint(p.accent, 0x08), rgb(slate::PANEL).into()))
+            .border_color(p.pick(tint(p.accent, 0x55), rgb(slate::panel_edge()).into()))
+            .bg(p.pick(tint(p.accent, 0x08), rgb(slate::panel()).into()))
             .child(
                 div()
                     .text_sm()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(p.pick(p.accent, slate::INK)))
+                    .text_color(rgb(p.pick(p.accent, slate::ink())))
                     .child(title),
             )
             .when(entry, |panel| {

@@ -86,7 +86,7 @@ fn section(icon: &'static str, title: &'static str) -> Div {
         .text_size(px(19.))
         .line_height(px(26.))
         .font_weight(FontWeight::SEMIBOLD)
-        .child(slate::icon(icon, slate::RUST, 18.))
+        .child(slate::icon(icon, slate::rust(), 18.))
         .child(title)
 }
 fn rule() -> Div {
@@ -158,7 +158,7 @@ impl SettingsWindow {
             .flex()
             .gap(px(if narrow { 20. } else { 30. }))
             .font_family("Segoe UI")
-            .text_color(rgb(slate::INK))
+            .text_color(rgb(slate::ink()))
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" && view.picker_open {
                     view.close_menus(cx);
@@ -206,8 +206,8 @@ impl SettingsWindow {
             .py(px(space))
             .rounded(px(18.))
             .border_1()
-            .border_color(rgb(slate::PANEL_EDGE))
-            .bg(rgb(slate::PANEL))
+            .border_color(rgb(slate::panel_edge()))
+            .bg(rgb(slate::panel()))
             .overflow_y_scroll()
             .on_scroll(cx.listener(|view, _, _, cx| {
                 if view.picker_open {
@@ -318,8 +318,8 @@ impl SettingsWindow {
                     .pt(px(12.))
                     .text_size(px(13.))
                     .line_height(px(18.))
-                    .text_color(rgb(slate::MUTED))
-                    .child(slate::icon("keyboard", slate::MUTED, 18.))
+                    .text_color(rgb(slate::muted()))
+                    .child(slate::icon("keyboard", slate::muted(), 18.))
                     .child(div().min_w_0().child(self.about())),
             )
             .into_any_element()
@@ -384,7 +384,7 @@ impl SettingsWindow {
             .focus_visible(slate::ring)
             .hover(|s| s.bg(slate::wash()))
             .tooltip(crate::meter_tooltip::text("Macro Settings"))
-            .child(slate::icon("sliders", if configured { slate::RUST } else { slate::MUTED }, 18.))
+            .child(slate::icon("sliders", if configured { slate::rust() } else { slate::muted() }, 18.))
             .on_click(cx.listener(move |view, _, window, cx| {
                 if view.finish_edit(cx) {
                     view.discard_action(cx);
@@ -433,8 +433,8 @@ impl SettingsWindow {
             .rounded(px(8.))
             .border_1()
             .border_b_2()
-            .border_color(rgb(slate::KEY_EDGE))
-            .bg(rgb(slate::KEY))
+            .border_color(rgb(slate::key_edge()))
+            .bg(rgb(slate::key()))
             .font_family(slate::MONO)
             .text_size(px(15.))
             .font_weight(FontWeight::SEMIBOLD)
@@ -445,7 +445,7 @@ impl SettingsWindow {
                 b.track_focus(&self.focus[key].clone().tab_index(0).tab_stop(true))
                     .cursor_pointer()
                     .focus_visible(slate::ring)
-                    .hover(|s| s.border_color(rgb(slate::MUTED)))
+                    .hover(|s| s.border_color(rgb(slate::muted())))
                     .on_click(cx.listener(move |view, _, window, cx| view.activate(&press, window, cx)))
             })
             .into_any_element()
@@ -466,7 +466,7 @@ impl SettingsWindow {
                             .min_w_0()
                             .text_size(px(13.))
                             .line_height(px(18.))
-                            .text_color(rgb(slate::BAD))
+                            .text_color(rgb(slate::bad()))
                             .child(format!("Not saved: {message}")),
                     )
                     .child(
@@ -507,7 +507,7 @@ impl SettingsWindow {
             .h(px(height))
             .gap(px(8.))
             .when(open, |b| {
-                b.border_color(rgb(slate::RUST)).child(
+                b.border_color(rgb(slate::rust())).child(
                     canvas(
                         move |bounds, _, cx| entity.update(cx, |view, _| view.picker_bounds = bounds),
                         |_, _, _, _| {},
@@ -544,11 +544,11 @@ impl SettingsWindow {
             .flex_col()
             .rounded(px(12.))
             .border_1()
-            .border_color(rgb(slate::INPUT_EDGE))
-            .bg(rgb(slate::INPUT))
+            .border_color(rgb(slate::input_edge()))
+            .bg(rgb(slate::input_bg()))
             .shadow_lg()
             .text_size(px(14.))
-            .text_color(rgb(slate::INK))
+            .text_color(rgb(slate::ink()))
             .on_mouse_down_out(cx.listener(|view, event: &gpui::MouseDownEvent, _, cx| {
                 // The box itself closes the list when it is let go.
                 if !view.picker_bounds.contains(&event.position) {
@@ -583,19 +583,19 @@ impl SettingsWindow {
                     .rounded(px(8.))
                     .cursor_pointer()
                     .tab_index(0)
-                    .focus_visible(|s| s.bg(slate::alpha(slate::INK, 0.1)))
+                    .focus_visible(|s| s.bg(slate::alpha(slate::ink(), 0.1)))
                     .hover(|s| s.bg(slate::wash()))
                     .child(label)
                     .when(picked, |item| {
                         item.font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(slate::RUST))
-                            .child(slate::icon("check", slate::RUST, 15.))
+                            .text_color(rgb(slate::rust()))
+                            .child(slate::icon("check", slate::rust(), 15.))
                     })
                     .on_click(cx.listener(move |view, _, _, cx| pick(view, index, cx))),
             );
         }
         if let Some((_, message)) = self.error.as_ref().filter(|(key, _)| key == "class") {
-            list = list.child(div().p(px(8.)).text_size(px(13.)).text_color(rgb(slate::BAD)).child(message.clone()));
+            list = list.child(div().p(px(8.)).text_size(px(13.)).text_color(rgb(slate::bad())).child(message.clone()));
         }
         let popup = anchored().snap_to_window_with_margin(px(8.)).child(list);
         div().absolute().top(px(top)).left_0().child(deferred(popup).with_priority(2))
@@ -609,7 +609,7 @@ impl SettingsWindow {
             .px(px(13.))
             .gap(px(13.))
             .child(slate::caption("CLASS"))
-            .child(div().w(px(1.)).h(px(23.)).bg(rgb(slate::INPUT_EDGE)))
+            .child(div().w(px(1.)).h(px(23.)).bg(rgb(slate::input_edge())))
             .child(
                 div()
                     .flex_1()
@@ -617,10 +617,10 @@ impl SettingsWindow {
                     .truncate()
                     .text_size(px(16.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(slate::INK))
+                    .text_color(rgb(slate::ink()))
                     .child(self.selected_class.clone().unwrap_or_else(|| "Select class".into())),
             )
-            .child(slate::icon(if open { "chevron-up" } else { "chevron-down" }, slate::INK, 16.))
+            .child(slate::icon(if open { "chevron-up" } else { "chevron-down" }, slate::ink(), 16.))
             .on_click(cx.listener(|view, _, window, cx| {
                 view.toggle_class_picker(cx);
                 if view.picker_open {
@@ -658,7 +658,7 @@ impl SettingsWindow {
         let button = self
             .menu_box(group, open, locked, 37., cx)
             .child(div().flex_1().min_w_0().truncate().child(options[selected]))
-            .child(slate::icon(if open { "chevron-up" } else { "chevron-down" }, slate::INK, 15.))
+            .child(slate::icon(if open { "chevron-up" } else { "chevron-down" }, slate::ink(), 15.))
             .when(!locked, |b| {
                 b.on_click(cx.listener(move |view, _, window, cx| {
                     if view.macros.menu == Some(group) {
@@ -707,7 +707,7 @@ impl SettingsWindow {
                         div()
                             .min_w_0()
                             .truncate()
-                            .when(empty, |d| d.text_color(rgb(slate::MUTED)))
+                            .when(empty, |d| d.text_color(rgb(slate::muted())))
                             .when(!empty, |d| d.font_family(slate::MONO).font_weight(FontWeight::SEMIBOLD))
                             .child(label),
                     )
@@ -715,7 +715,7 @@ impl SettingsWindow {
                         b.track_focus(&self.focus[ACTION_KEY].clone().tab_index(0).tab_stop(true))
                             .cursor_pointer()
                             .focus_visible(slate::ring)
-                            .hover(|s| s.border_color(rgb(slate::MUTED)))
+                            .hover(|s| s.border_color(rgb(slate::muted())))
                             .on_click(cx.listener(move |view, _, window, cx| {
                                 if view.finish_edit(cx) {
                                     if let Some(editor) = &mut view.action_editor {
@@ -734,7 +734,7 @@ impl SettingsWindow {
             slate::input()
                 .debug_selector(move || INPUTS[index].0.into())
                 .cursor_text()
-                .when(focus.is_focused(window), |b| b.border_color(rgb(slate::RUST)))
+                .when(focus.is_focused(window), |b| b.border_color(rgb(slate::rust())))
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     focus.focus(window, cx);
                     window.prevent_default();
@@ -770,7 +770,7 @@ impl SettingsWindow {
                             .truncate()
                             .text_size(px(14.))
                             .line_height(px(22.))
-                            .text_color(rgb(slate::MUTED))
+                            .text_color(rgb(slate::muted()))
                             .child(format!("{class} · {skill}")),
                     ),
             )
@@ -796,7 +796,7 @@ impl SettingsWindow {
         let mut form = div().flex().flex_col().flex_shrink_0().gap(px(20.)).when(locked, |d| d.opacity(0.45));
         let actions = self.class_fields[format!("macro.actions.{}", editor.skill)].as_array();
         if let Some(rows) = actions.filter(|rows| rows.len() > 1) {
-            let mut tabs = div().flex().flex_wrap().p(px(3.)).gap(px(2.)).rounded(px(20.)).bg(rgb(slate::INSET));
+            let mut tabs = div().flex().flex_wrap().p(px(3.)).gap(px(2.)).rounded(px(20.)).bg(rgb(slate::inset()));
             for (index, action) in rows.iter().enumerate() {
                 let row = action.clone();
                 let tab = slate::segment(SharedString::from(format!("rule-{index}")), action == &editor.original)
@@ -906,8 +906,8 @@ impl SettingsWindow {
                         .gap(px(6.))
                         .text_size(px(14.))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(slate::GOOD))
-                        .child(slate::icon("check", slate::GOOD, 15.))
+                        .text_color(rgb(slate::good()))
+                        .child(slate::icon("check", slate::good(), 15.))
                         .child("Saved"),
                 )
             })
@@ -918,7 +918,7 @@ impl SettingsWindow {
             )
             .child(
                 slate::button("action-save", Kind::Primary, !locked)
-                    .child(slate::icon("check", slate::ON_PRIMARY, 17.))
+                    .child(slate::icon("check", slate::on_primary(), 17.))
                     .child("Save Macro")
                     .when(!locked, |b| b.on_click(cx.listener(|view, _, _, cx| view.save_action(false, cx)))),
             );
@@ -933,7 +933,7 @@ impl SettingsWindow {
             .flex_col()
             .gap(px(20.))
             .rounded(px(20.))
-            .bg(rgb(slate::IVORY))
+            .bg(rgb(slate::ivory()))
             .shadow(vec![BoxShadow {
                 color: rgba(0x15131250).into(),
                 offset: point(px(0.), px(24.)),
@@ -960,7 +960,7 @@ impl SettingsWindow {
                         .flex_shrink_0()
                         .text_size(px(13.))
                         .line_height(px(18.))
-                        .text_color(rgb(slate::BAD))
+                        .text_color(rgb(slate::bad()))
                         .child(message),
                 )
             })
@@ -975,7 +975,7 @@ impl SettingsWindow {
             .w(size.width)
             .h(size.height)
             .rounded(px(if window.is_maximized() { 0. } else { 14. }))
-            .bg(rgba(slate::SCRIM))
+            .bg(rgba(slate::scrim()))
             .flex()
             .items_center()
             .justify_center()

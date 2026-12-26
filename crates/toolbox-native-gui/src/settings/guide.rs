@@ -32,7 +32,7 @@ pub(super) struct Page {
     dungeons: bool,
     search: String,
     voice: Arc<Voice>,
-    rows: crate::lazy_row::Rows,
+    pub(super) rows: crate::lazy_row::Rows,
     /// False when Windows has only one voice, so there is nothing to choose.
     both_voices: bool,
 }

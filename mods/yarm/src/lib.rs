@@ -182,16 +182,16 @@ impl Relog {
     fn command(self: &Arc<Self>, dispatch: &mut Dispatch, args: &[String]) -> Result<()> {
         let me = self.model.me.snapshot();
         if me["alive"] != true {
-            self.message(
+            return self.message(
                 dispatch,
                 "<font color=\"#ff8080\">You cannot YARM while dead.</font>",
-            )?;
+            );
         }
         if self.model.me.in_combat() {
-            self.message(
+            return self.message(
                 dispatch,
                 "<font color=\"#ff8080\">You cannot YARM while in combat.</font>",
-            )?;
+            );
         }
         let Some(arg) = args.first().filter(|arg| !arg.is_empty()) else {
             return self.print(dispatch);
@@ -212,7 +212,6 @@ impl Relog {
                 state.index = 0;
             }
             drop(state);
-            self.relog(dispatch)?;
             return self.relog(dispatch);
         }
         let number = toolbox_plugin::js_number::parse_int(arg, None);

@@ -466,12 +466,21 @@ fn tidy_with(root: &Path, keep: &dyn Fn(&str) -> bool, key: &str) {
 /// Makes the signed list for a release out of built DLLs (`<folder>/<id>.dll`) and the list that
 /// is published now. Versions that are published already stay as they are; the files of the
 /// others are written to `out`. Returns their names.
-pub fn make(folder: &Path, published: Option<&Path>, private_key: &str, out: &Path) -> Result<Vec<String>> {
+pub fn make(
+    folder: &Path,
+    published: Option<&Path>,
+    private_key: &str,
+    out: &Path,
+    prune_old_kits: bool,
+) -> Result<Vec<String>> {
     let key = super::public_key_of(private_key)?;
     let mut mods = match published {
         Some(path) => read(&fs::read(path)?, &key).context("The published mod list")?.mods,
         None => Vec::new(),
     };
+    if prune_old_kits {
+        mods.retain(|entry| entry.kit == KIT);
+    }
     fs::create_dir_all(out)?;
     let mut new = Vec::new();
     for id in IDS {

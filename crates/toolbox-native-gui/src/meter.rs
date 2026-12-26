@@ -233,8 +233,8 @@ impl MeterWindow {
                 ..Default::default()
             },
             move |window, cx| {
-                window.set_window_title(&format!("Shinra Meter Native {}", std::process::id()));
-                apply_native_window(true);
+                window.set_window_title("Shinra Meter");
+                let _ = crate::meter_window::apply_capturable(window, &preferences, false);
                 cx.new(|cx: &mut Context<Self>| {
                     let bounds = cx.observe_window_bounds(window, |view, window, _| {
                         if crate::meter_geometry::is_moving(window) {
@@ -452,7 +452,6 @@ impl MeterWindow {
                                             interval = refresh_interval(
                                                 view.preferences.updates_per_second,
                                             );
-                                            apply_native_window(true);
                                         }
                                         let graph_changed = if let Some(active) = view.views.first()
                                         {
@@ -919,7 +918,7 @@ impl Render for MeterWindow {
         let click_allowed = self.keyboard.is_some()
             && self.views.iter().any(|view| view.game_pid != 0)
             && p.hotkeys.click_through.code() != 0;
-        if let Err(error) = crate::meter_window::apply(window, &p, click_allowed) {
+        if let Err(error) = crate::meter_window::apply_capturable(window, &p, click_allowed) {
             self.error = Some(format!("{error:#}"));
         }
         let a = &p.appearance;
@@ -1725,58 +1724,6 @@ impl Render for MeterWindow {
                 }
             }),
         )
-    }
-}
-fn apply_native_window(topmost: bool) {
-    #[cfg(windows)]
-    unsafe {
-        use windows_sys::Win32::{
-            System::Threading::GetCurrentProcessId, UI::WindowsAndMessaging::*,
-        };
-        let title: Vec<u16> = format!("Shinra Meter Native {}", std::process::id())
-            .encode_utf16()
-            .chain(Some(0))
-            .collect();
-        let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
-        let mut process = 0;
-        if hwnd.is_null() {
-            return;
-        }
-        GetWindowThreadProcessId(hwnd, &mut process);
-        if process != GetCurrentProcessId() {
-            return;
-        }
-        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        let desired = (style
-            | WS_EX_NOACTIVATE as isize
-            | if topmost {
-                WS_EX_TOOLWINDOW as isize
-            } else {
-                WS_EX_APPWINDOW as isize
-            })
-            & !(if topmost {
-                WS_EX_APPWINDOW as isize
-            } else {
-                WS_EX_TOOLWINDOW as isize
-            });
-        if desired != style {
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired);
-        }
-        if (style & WS_EX_TOPMOST as isize != 0) != topmost {
-            SetWindowPos(
-                hwnd,
-                if topmost {
-                    HWND_TOPMOST
-                } else {
-                    HWND_NOTOPMOST
-                },
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-            );
-        }
     }
 }
 #[cfg(test)]

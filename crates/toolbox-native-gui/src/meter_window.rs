@@ -44,10 +44,15 @@ pub fn foreground_pid() -> u32 {
     }
 }
 #[cfg(windows)]
-fn applied_cache() -> &'static std::sync::Mutex<std::collections::HashMap<isize, (bool, bool)>>
-{
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WindowMode {
+    Overlay { click: bool, capturable: bool },
+    Interactive,
+}
+#[cfg(windows)]
+fn applied_cache() -> &'static std::sync::Mutex<std::collections::HashMap<isize, WindowMode>> {
     static CACHE: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashMap<isize, (bool, bool)>>,
+        std::sync::Mutex<std::collections::HashMap<isize, WindowMode>>,
     > = std::sync::OnceLock::new();
     CACHE.get_or_init(Default::default)
 }
@@ -58,6 +63,18 @@ pub fn apply(
     click_allowed: bool,
 ) -> anyhow::Result<()> {
     apply_overlay(window, preferences.click_through && click_allowed)?;
+    register(window, preferences.topmost);
+    Ok(())
+}
+/// Like `apply`, but keeps `WS_EX_TOOLWINDOW` off and uses a hidden owner window so
+/// OBS Window Capture can list and record the meter while Windows still hides it from
+/// the taskbar and Alt+Tab.
+pub fn apply_capturable(
+    window: &gpui::Window,
+    preferences: &toolbox_native::shinra::Preferences,
+    click_allowed: bool,
+) -> anyhow::Result<()> {
+    apply_overlay_mode(window, preferences.click_through && click_allowed, true)?;
     register(window, preferences.topmost);
     Ok(())
 }
@@ -234,12 +251,124 @@ mod follow_tests {
 }
 /// Keeps an overlay over the game, and lets clicks fall through it if `click` is set.
 pub fn apply_overlay(window: &gpui::Window, click: bool) -> anyhow::Result<()> {
+    apply_overlay_mode(window, click, false)
+}
+#[cfg(windows)]
+fn hidden_owner() -> anyhow::Result<windows_sys::Win32::Foundation::HWND> {
+    use std::cell::Cell;
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    thread_local! {
+        static OWNER: Cell<isize> = const { Cell::new(0) };
+    }
+    OWNER.with(|slot| {
+        let existing = slot.get() as windows_sys::Win32::Foundation::HWND;
+        if !existing.is_null() && unsafe { IsWindow(existing) } != 0 {
+            return Ok(existing);
+        }
+        let class: Vec<u16> = "STATIC".encode_utf16().chain(Some(0)).collect();
+        let owner = unsafe {
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                class.as_ptr(),
+                std::ptr::null(),
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        };
+        if owner.is_null() {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        slot.set(owner as isize);
+        Ok(owner)
+    })
+}
+#[cfg(windows)]
+unsafe fn apply_overlay_hwnd(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    click: bool,
+    capturable: bool,
+) -> anyhow::Result<()> {
+    use windows_sys::Win32::{
+        System::Threading::GetCurrentProcessId, UI::WindowsAndMessaging::*,
+    };
+    let mut pid = 0;
+    GetWindowThreadProcessId(hwnd, &mut pid);
+    anyhow::ensure!(
+        pid == GetCurrentProcessId(),
+        "Meter window ownership changed"
+    );
+    let old = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    let old_owner = GetWindow(hwnd, GW_OWNER);
+    let target_owner = if capturable {
+        Some(hidden_owner()?)
+    } else {
+        None
+    };
+    let mut style = old | WS_EX_NOACTIVATE as isize;
+    if click {
+        style |= (WS_EX_LAYERED | WS_EX_TRANSPARENT) as isize;
+    } else {
+        style &= !((WS_EX_LAYERED | WS_EX_TRANSPARENT) as isize);
+    }
+    if capturable {
+        style &= !((WS_EX_TOOLWINDOW | WS_EX_APPWINDOW) as isize);
+    } else {
+        style = (style | WS_EX_TOOLWINDOW as isize) & !(WS_EX_APPWINDOW as isize);
+    }
+    let owner_changed = target_owner.is_some_and(|owner| old_owner != owner);
+    let shell_changed = owner_changed
+        || ((old ^ style) & ((WS_EX_TOOLWINDOW | WS_EX_APPWINDOW) as isize)) != 0;
+    let was_visible = shell_changed && IsWindowVisible(hwnd) != 0;
+    if was_visible {
+        ShowWindow(hwnd, SW_HIDE);
+    }
+    if let Some(owner) = target_owner.filter(|_| owner_changed) {
+        SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner as isize);
+    }
+    if style != old {
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
+        if click && SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA) == 0 {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, old);
+            if owner_changed {
+                SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, old_owner as isize);
+            }
+            if was_visible {
+                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            }
+            return Err(std::io::Error::last_os_error().into());
+        }
+    }
+    suppress_dwm_frame(hwnd);
+    if old & WS_EX_TOPMOST as isize == 0 || shell_changed {
+        SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE
+                | SWP_NOSIZE
+                | SWP_NOACTIVATE
+                | if shell_changed { SWP_FRAMECHANGED } else { 0 },
+        );
+    }
+    if was_visible {
+        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    }
+    Ok(())
+}
+fn apply_overlay_mode(window: &gpui::Window, click: bool, capturable: bool) -> anyhow::Result<()> {
     #[cfg(windows)]
     unsafe {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        use windows_sys::Win32::{
-            System::Threading::GetCurrentProcessId, UI::WindowsAndMessaging::*,
-        };
         let RawWindowHandle::Win32(handle) = HasWindowHandle::window_handle(window)
             .map_err(|error| anyhow::anyhow!("{error:?}"))?
             .as_raw()
@@ -248,49 +377,19 @@ pub fn apply_overlay(window: &gpui::Window, click: bool) -> anyhow::Result<()> {
         };
         let hwnd = handle.hwnd.get() as _;
         let hwnd_key = handle.hwnd.get();
-        let desired_state = (click, false);
+        let desired_state = WindowMode::Overlay { click, capturable };
         if applied_cache().lock().unwrap().get(&hwnd_key) == Some(&desired_state) {
             return Ok(());
         }
-        let mut pid = 0;
-        GetWindowThreadProcessId(hwnd, &mut pid);
-        anyhow::ensure!(
-            pid == GetCurrentProcessId(),
-            "Meter window ownership changed"
-        );
-        let old = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        let mut style = old | WS_EX_NOACTIVATE as isize;
-        if click {
-            style |= (WS_EX_LAYERED | WS_EX_TRANSPARENT) as isize;
-        } else {
-            style &= !((WS_EX_LAYERED | WS_EX_TRANSPARENT) as isize);
-        }
-        style = (style | WS_EX_TOOLWINDOW as isize) & !(WS_EX_APPWINDOW as isize);
-        if style != old {
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
-            if click && SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA) == 0 {
-                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, old);
-                return Err(std::io::Error::last_os_error().into());
-            }
-        }
-        suppress_dwm_frame(hwnd);
-        if old & WS_EX_TOPMOST as isize == 0 {
-            SetWindowPos(
-                hwnd,
-                HWND_TOPMOST,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-            );
-        }
+        apply_overlay_hwnd(hwnd, click, capturable)?;
         let mut cache = applied_cache().lock().unwrap();
         if cache.len() > 32 {
             cache.clear();
         }
         cache.insert(hwnd_key, desired_state);
     }
+    #[cfg(not(windows))]
+    let _ = (window, click, capturable);
     Ok(())
 }
 pub fn apply_interactive(window: &gpui::Window) -> anyhow::Result<()> {
@@ -308,7 +407,7 @@ pub fn apply_interactive(window: &gpui::Window) -> anyhow::Result<()> {
         };
         let hwnd = handle.hwnd.get() as _;
         let hwnd_key = handle.hwnd.get();
-        let desired_state = (false, true);
+        let desired_state = WindowMode::Interactive;
         if applied_cache().lock().unwrap().get(&hwnd_key) == Some(&desired_state) {
             return Ok(());
         }
@@ -640,5 +739,68 @@ mod frame_tests {
             !windows_draws_frame(hwnd),
             "The Windows frame edge would cover the meter card's top row"
         );
+    }
+    #[test]
+    fn capturable_overlay_uses_hidden_owner_without_toolwindow_while_other_overlays_stay_toolwindows()
+    {
+        let class: Vec<u16> = "STATIC".encode_utf16().chain(Some(0)).collect();
+        let make = || unsafe {
+            let hwnd = CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+                class.as_ptr(),
+                std::ptr::null(),
+                WS_POPUP,
+                -32000,
+                -32000,
+                64,
+                64,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            );
+            assert!(!hwnd.is_null(), "{}", std::io::Error::last_os_error());
+            hwnd
+        };
+        struct Guard(HWND);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                unsafe {
+                    DestroyWindow(self.0);
+                }
+            }
+        }
+        let meter = Guard(make());
+        let boss = Guard(make());
+
+        unsafe { super::apply_overlay_hwnd(meter.0, false, true) }.unwrap();
+        let style = unsafe { GetWindowLongPtrW(meter.0, GWL_EXSTYLE) };
+        assert_eq!(style & WS_EX_TOOLWINDOW as isize, 0);
+        assert_eq!(style & WS_EX_APPWINDOW as isize, 0);
+        assert_ne!(style & WS_EX_NOACTIVATE as isize, 0);
+        assert_ne!(style & WS_EX_TOPMOST as isize, 0);
+        assert_eq!(style & WS_EX_TRANSPARENT as isize, 0);
+        let owner = unsafe { GetWindow(meter.0, GW_OWNER) };
+        assert!(!owner.is_null());
+        assert_eq!(unsafe { IsWindowVisible(owner) }, 0);
+        assert_ne!(
+            unsafe { GetWindowLongPtrW(owner, GWL_EXSTYLE) } & WS_EX_TOOLWINDOW as isize,
+            0
+        );
+
+        // Toggling click-through preserves hidden ownership and keeps WS_EX_TOOLWINDOW off.
+        unsafe { super::apply_overlay_hwnd(meter.0, true, true) }.unwrap();
+        let click_style = unsafe { GetWindowLongPtrW(meter.0, GWL_EXSTYLE) };
+        assert_eq!(click_style & WS_EX_TOOLWINDOW as isize, 0);
+        assert_ne!(click_style & WS_EX_TRANSPARENT as isize, 0);
+        assert_ne!(click_style & WS_EX_LAYERED as isize, 0);
+        assert_eq!(unsafe { GetWindow(meter.0, GW_OWNER) }, owner);
+
+        // Non-capturable overlays (e.g. Boss HP) remain WS_EX_TOOLWINDOW with no hidden owner.
+        unsafe { super::apply_overlay_hwnd(boss.0, false, false) }.unwrap();
+        let boss_style = unsafe { GetWindowLongPtrW(boss.0, GWL_EXSTYLE) };
+        assert_ne!(boss_style & WS_EX_TOOLWINDOW as isize, 0);
+        assert_eq!(boss_style & WS_EX_APPWINDOW as isize, 0);
+        assert!(unsafe { GetWindow(boss.0, GW_OWNER) }.is_null());
     }
 }

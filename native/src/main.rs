@@ -124,14 +124,23 @@ fn main() -> Result<()> {
         // mod-list --published-check
         return match args[1..].iter().map(String::as_str).collect::<Vec<_>>()[..] {
             ["--from", from, "--key", key, "--out", out, ref rest @ ..] => {
-                let published = match rest {
-                    [] => None,
-                    ["--published", list] => Some(PathBuf::from(list)),
-                    _ => bail!("Use --published <mods.json>"),
+                let (published, prune_old_kits) = match rest {
+                    [] => (None, false),
+                    ["--prune-old-kits"] => (None, true),
+                    ["--published", list] => (Some(PathBuf::from(list)), false),
+                    ["--published", list, "--prune-old-kits"]
+                    | ["--prune-old-kits", "--published", list] => {
+                        (Some(PathBuf::from(list)), true)
+                    }
+                    _ => bail!("Use --published <mods.json> [--prune-old-kits]"),
                 };
                 let key = std::fs::read_to_string(key)?;
                 output(json!(toolbox_native::updates::plugins::make(
-                    &PathBuf::from(from), published.as_deref(), &key, &PathBuf::from(out)
+                    &PathBuf::from(from),
+                    published.as_deref(),
+                    &key,
+                    &PathBuf::from(out),
+                    prune_old_kits,
                 )?))
             }
             ["--published-check"] => output(json!(toolbox_native::updates::plugins::all_published(env!("CARGO_PKG_VERSION"))?)),

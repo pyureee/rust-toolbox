@@ -135,16 +135,26 @@ fn install(
         major,
     });
     let pet = source.clone();
+    let login_version = if major >= 114 { 15 } else { 14 };
     runtime.hook_parsed(
         owner,
         dispatch,
         "S_LOGIN",
-        14,
+        login_version,
         HookOptions::default(),
         move |_, event, _, _| {
             let values = toolbox_plugin::game_model::packet(event);
             let key = format!("{}_{}", values["playerId"], values["serverId"]);
-            pet.state.lock().unwrap().character = Some(key.clone());
+            let servant_key = pet.key();
+            let saved_main = pet.settings.data()["servantsList"]
+                .get(&servant_key)
+                .map(Servant::new);
+            pet.reset_session(true);
+            {
+                let mut state = pet.state.lock().unwrap();
+                state.character = Some(key.clone());
+                state.main = saved_main;
+            }
             let _ = pet.settings.mutate(false, |data| {
                 if data["characters"].get(&key).is_none() {
                     data["characters"][key] =
@@ -241,7 +251,56 @@ fn install(
         },
     )?;
     let pet = source.clone();
-    runtime.hook_parsed(owner,dispatch,"S_REQUEST_SPAWN_SERVANT",4,HookOptions::default(),move|dispatch,event,_,_|{let event=Value::Object(toolbox_plugin::game_model::packet(event));if !event["ownerId"].as_u64().is_some_and(|id|pet.model.me.is(id)){return ParsedHookOutcome::Pass;}let notify={let mut state=pet.state.lock().unwrap();if let Some(timer)=state.summon_interval{pet.runtime.clone().cancel_timer(timer);}state.first=false;let servant=Servant::new(&event);let notify=state.main.as_ref().is_none_or(|main|main.id!=servant.id);state.new=Some(servant);state.summoned=true;state.game_id=event["gameId"].clone();notify};if notify{let _=pet.message(dispatch,&format!("Use 'pet save' to save <font color=\"#30e785\">\"{}\"</font> as your default pet",event["name"].as_str().unwrap_or("undefined")));}if pet.allowed(){let _=pet.use_skill(dispatch);}ParsedHookOutcome::Pass})?;
+    runtime.hook_parsed(
+        owner,
+        dispatch,
+        "S_REQUEST_SPAWN_SERVANT",
+        4,
+        HookOptions::default(),
+        move |dispatch, event, _, _| {
+            let event = Value::Object(toolbox_plugin::game_model::packet(event));
+            if !event["ownerId"]
+                .as_u64()
+                .is_some_and(|id| pet.model.me.is(id))
+            {
+                return ParsedHookOutcome::Pass;
+            }
+            let key = pet.key();
+            let saved_main = pet.settings.data()["servantsList"]
+                .get(&key)
+                .map(Servant::new);
+            let (notify, old_timer) = {
+                let mut state = pet.state.lock().unwrap();
+                let old_timer = state.summon_interval.take();
+                state.first = false;
+                if state.main.is_none() {
+                    state.main = saved_main;
+                }
+                let servant = Servant::new(&event);
+                let notify = state.main.as_ref().is_none_or(|main| main.id != servant.id);
+                state.new = Some(servant);
+                state.summoned = true;
+                state.game_id = event["gameId"].clone();
+                (notify, old_timer)
+            };
+            if let Some(timer) = old_timer {
+                pet.runtime.clone().cancel_timer(timer);
+            }
+            if notify {
+                let _ = pet.message(
+                    dispatch,
+                    &format!(
+                        "Use 'pet save' to save <font color=\"#30e785\">\"{}\"</font> as your default pet",
+                        event["name"].as_str().unwrap_or("undefined")
+                    ),
+                );
+            }
+            if pet.allowed() {
+                let _ = pet.use_skill(dispatch);
+            }
+            ParsedHookOutcome::Pass
+        },
+    )?;
     let pet = source.clone();
     runtime.hook_parsed(
         owner,
@@ -305,8 +364,14 @@ fn install(
                     None,
                     move |_, dispatch, _| {
                         if let Some(pet) = weak.upgrade() {
-                            pet.state.lock().unwrap().cooldown = false;
-                            pet.use_skill(dispatch)?;
+                            {
+                                let mut state = pet.state.lock().unwrap();
+                                state.cooldown = false;
+                                state.skill_timeout = None;
+                            }
+                            if pet.allowed() {
+                                pet.use_skill(dispatch)?;
+                            }
                         }
                         Ok(())
                     },
@@ -320,7 +385,10 @@ fn install(
     for (name, first) in [("game.enter_game", true), ("game.leave_game", false)] {
         let pet = source.clone();
         runtime.on(owner, name, false, move |_, _, _| {
-            pet.state.lock().unwrap().first = first;
+            pet.reset_session(first);
+            if !first {
+                pet.state.lock().unwrap().character = None;
+            }
             Ok(())
         })?;
     }
@@ -457,48 +525,71 @@ impl AutoPet {
             me["playerId"]
         )
     }
+    fn reset_session(&self, first: bool) {
+        let (skill_timeout, summon_interval) = {
+            let mut state = self.state.lock().unwrap();
+            state.location = None;
+            state.direction = None;
+            state.game_id = Value::Null;
+            state.summoned = false;
+            state.new = None;
+            state.main = None;
+            state.cooldown = false;
+            state.first = first;
+            (state.skill_timeout.take(), state.summon_interval.take())
+        };
+        if let Some(timer) = skill_timeout {
+            self.runtime.clone().cancel_timer(timer);
+        }
+        if let Some(timer) = summon_interval {
+            self.runtime.clone().cancel_timer(timer);
+        }
+    }
     fn summon(self: &Arc<Self>, _dispatch: &mut Dispatch) -> Result<()> {
         let key = self.key();
         let settings = self.settings.data();
-        let main = {
+        let (should_start, old_timer) = {
             let mut state = self.state.lock().unwrap();
-            if let Some(servant) = settings["servantsList"].get(&key) {
-                state.main = Some(Servant::new(servant));
-            }
-            if state.main.is_none() || state.summoned || !self.settings.enabled("enabled") {
-                return Ok(());
-            }
-            if let Some(timer) = state.summon_interval {
-                self.runtime.clone().cancel_timer(timer);
-            }
-            state.main.clone().unwrap()
+            state.main = settings["servantsList"].get(&key).map(Servant::new);
+            let old = state.summon_interval.take();
+            let should_start =
+                state.main.is_some() && !state.summoned && self.settings.enabled("enabled");
+            (should_start, old)
         };
+        if let Some(timer) = old_timer {
+            self.runtime.clone().cancel_timer(timer);
+        }
+        if !should_start {
+            return Ok(());
+        }
         let weak = Arc::downgrade(self);
         let timer =
             self.runtime
                 .clone()
                 .timer(&self.owner, 1500, Some(1500), move |_, dispatch, _| {
                     if let Some(pet) = weak.upgrade() {
-                        if !pet.settings.enabled("enabled") {
-                            let timer = pet.state.lock().unwrap().summon_interval.take();
-                            if let Some(timer) = timer {
-                                pet.runtime.clone().cancel_timer(timer);
+                        let (cancel, current) = {
+                            let mut state = pet.state.lock().unwrap();
+                            if !pet.settings.enabled("enabled")
+                                || state.summoned
+                                || state.main.is_none()
+                            {
+                                (state.summon_interval.take(), None)
+                            } else {
+                                (None, state.main.clone())
                             }
-                            return Ok(());
+                        };
+                        if let Some(timer) = cancel {
+                            pet.runtime.clone().cancel_timer(timer);
                         }
-                        let main = pet
-                            .state
-                            .lock()
-                            .unwrap()
-                            .main
-                            .clone()
-                            .unwrap_or(main.clone());
-                        packet::send(
-                            dispatch,
-                            "C_REQUEST_SPAWN_SERVANT",
-                            if pet.major >= 100 { 2 } else { 1 },
-                            json!({"servantId":main.id,"uniqueId":main.unique,"unk":0}),
-                        )?;
+                        if let Some(main) = current {
+                            packet::send(
+                                dispatch,
+                                "C_REQUEST_SPAWN_SERVANT",
+                                if pet.major >= 100 { 2 } else { 1 },
+                                json!({"servantId":main.id,"uniqueId":main.unique,"unk":0}),
+                            )?;
+                        }
                     }
                     Ok(())
                 })?;

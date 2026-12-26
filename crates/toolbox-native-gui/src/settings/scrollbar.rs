@@ -68,7 +68,7 @@ impl SettingsWindow {
                             window
                                 .paint_quad(fill(track, tint(colors.muted, 0x40)).corner_radii(px(1.)));
                         }
-                        let ink = colors.pick(colors.accent, slate::OFF);
+                        let ink = colors.pick(colors.accent, slate::off());
                         window.paint_quad(fill(thumb, rgb(ink)).corner_radii(px(4.)));
                     },
                 )

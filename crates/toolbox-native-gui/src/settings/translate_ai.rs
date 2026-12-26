@@ -849,7 +849,7 @@ impl SettingsWindow {
             let press = move |view: &mut Self, _: &mut Context<Self>| view.ai.forget = Some(forget.clone());
             card.child(div().flex().child(self.push_button("ai.own.remove".into(), "Remove This Service".into(), false, false, press, cx)))
         };
-        card.border_color(p.pick(tint(p.accent, 0x86), rgb(slate::PEACH_EDGE).into())).into_any_element()
+        card.border_color(p.pick(tint(p.accent, 0x86), rgb(slate::peach_edge()).into())).into_any_element()
     }
     fn ai_own_models(&self, service: &Service, cx: &mut Context<Self>) -> gpui::Div {
         let name = service.name.clone();
