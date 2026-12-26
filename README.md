@@ -1,5 +1,9 @@
 personal project
 
+toolbox made in Rust by AI
+
+may have issues. suggestion are welcome in discord dms #friedsoba
+
 ## Where do the downloads come from?
 
 The programs and mods on the [release page](https://github.com/pyureee/rust-toolbox/releases)
