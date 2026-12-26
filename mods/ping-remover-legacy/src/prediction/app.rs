@@ -1556,7 +1556,9 @@ pub(crate) fn install(
             }));
     }
     let game_id = library.game_id();
-    if game_id != u64::MAX {
+    let in_game = !matches!(game_id, 0 | u64::MAX)
+        && services.game.snapshot().state != toolbox_plugin::game::State::CharacterLobby;
+    if in_game {
         let (cached_core, cached_effects) = {
             let caches = SESSION_CACHES.lock().unwrap();
             if let Some(cache) = caches.get(&cache_key) {
@@ -1575,10 +1577,10 @@ pub(crate) fn install(
         if let Some(effects_state) = cached_effects {
             let _ = kernel.effects.restore(effects_state);
         }
-    }
-    if let Err(error) = kernel.hydrate_if_logged_in(dispatch) {
-        let _ = graph.close(dispatch);
-        return Err(error);
+        if let Err(error) = kernel.hydrate_if_logged_in(dispatch) {
+            let _ = graph.close(dispatch);
+            return Err(error);
+        }
     }
     let close = graph.clone();
     let pending = loader.clone();
@@ -1587,6 +1589,7 @@ pub(crate) fn install(
     let gunner_loader_unload = gunner_loader.clone();
     let records_for_unload = records.clone();
     let library_for_unload = library.clone();
+    let game_for_unload = services.game.clone();
     let kernel_for_unload = kernel.clone();
     let forget_for_unload = forget.clone();
     let session_for_unload = Arc::downgrade(&services.lancer_blocks_predicted);
@@ -1620,7 +1623,10 @@ pub(crate) fn install(
                     cache.records = Some(records_for_unload.clone());
                 }
                 let game_id = library_for_unload.game_id();
-                if game_id != u64::MAX {
+                if !matches!(game_id, 0 | u64::MAX)
+                    && game_for_unload.snapshot().state
+                        != toolbox_plugin::game::State::CharacterLobby
+                {
                     let core_state = kernel_for_unload.core.export_reload_state();
                     let effects_state = kernel_for_unload.effects.snapshot();
                     cache.character_game_id = game_id;

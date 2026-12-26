@@ -1346,9 +1346,12 @@ impl Launcher {
         let updated = result.as_ref().is_some_and(|result| result.installed);
         if !verification && (updated || !self.state.auto_updates_off) {
             // Mods that are on can't work without their files. An app update may have changed those.
-            let on = self.state.modules.iter()
-                .filter(|module| module.enabled || self.mod_active(module)).map(|module| &module.id);
-            let missing: Vec<_> = on.filter(|id| self.state.incomplete.contains_key(*id)).cloned().collect();
+            // When Emulator Swapper is on, keep both installed emulators downloaded even though only one is enabled.
+            let missing = startup_missing_mods(
+                &self.state.modules,
+                &self.state.incomplete,
+                |module| module.enabled || self.mod_active(module),
+            );
             if missing.is_empty() {
                 self.check_mods(false, cx);
             } else {
@@ -1955,6 +1958,40 @@ impl Launcher {
         cx.notify();
     }
 }
+/// Mods whose missing files should be downloaded on startup. Includes any installed
+/// emulator (`ngsp_100` / `ping-remover-legacy`) when Emulator Swapper is on, since
+/// only one emulator can be enabled in `profile.json` at a time.
+fn startup_missing_mods(
+    modules: &[Module],
+    incomplete: &std::collections::BTreeMap<String, u64>,
+    mut is_on: impl FnMut(&Module) -> bool,
+) -> Vec<String> {
+    let mut swapper_on = false;
+    let mut missing = Vec::new();
+    for module in modules {
+        let on = is_on(module);
+        if module.id == toolbox_native::emulator_swapper::ID && on {
+            swapper_on = true;
+        }
+        if on && incomplete.contains_key(&module.id) {
+            missing.push(module.id.clone());
+        }
+    }
+    if swapper_on {
+        for id in [
+            toolbox_native::emulator_swapper::PING_REMOVER,
+            toolbox_native::emulator_swapper::NGSP,
+        ] {
+            if modules.iter().any(|module| module.id == id)
+                && incomplete.contains_key(id)
+                && !missing.iter().any(|queued| queued == id)
+            {
+                missing.push(id.to_owned());
+            }
+        }
+    }
+    missing
+}
 #[cfg(test)]
 mod mod_index_tests {
     use super::*;
@@ -2044,6 +2081,76 @@ mod mod_index_tests {
         assert!(!StoreFilter::Installed.shows(false));
         assert!(!StoreFilter::NotInstalled.shows(true));
         assert!(StoreFilter::NotInstalled.shows(false));
+    }
+
+    #[test]
+    fn startup_missing_mods_includes_inactive_emulator_when_swapper_is_on() {
+        let mk = |id: &str, enabled: bool| Module {
+            id: id.to_string(),
+            enabled,
+            implementation: String::new(),
+            source_hash: String::new(),
+            settings_hash: String::new(),
+            dependencies: vec![],
+            conflicts: vec![],
+            reason: String::new(),
+            command_prefix: String::new(),
+            reloadable: false,
+        };
+        let incomplete: std::collections::BTreeMap<String, u64> = [
+            ("ngsp_100".to_owned(), 100),
+            ("afker".to_owned(), 50),
+        ]
+        .into_iter()
+        .collect();
+        // Swapper on, Ping Remover on, NGSP off + missing files: NGSP is queued, unrelated disabled afker is not.
+        let modules = vec![
+            mk("ping-remover-legacy", true),
+            mk("ngsp_100", false),
+            mk("emulator-swapper", true),
+            mk("afker", false),
+        ];
+        assert_eq!(
+            startup_missing_mods(&modules, &incomplete, |m| m.enabled),
+            vec!["ngsp_100"]
+        );
+        // Reverse: NGSP on, Ping Remover off + missing files.
+        let incomplete_pr: std::collections::BTreeMap<String, u64> = [
+            ("ping-remover-legacy".to_owned(), 200),
+            ("afker".to_owned(), 50),
+        ]
+        .into_iter()
+        .collect();
+        let modules_pr = vec![
+            mk("ping-remover-legacy", false),
+            mk("ngsp_100", true),
+            mk("emulator-swapper", true),
+            mk("afker", false),
+        ];
+        assert_eq!(
+            startup_missing_mods(&modules_pr, &incomplete_pr, |m| m.enabled),
+            vec!["ping-remover-legacy"]
+        );
+        // Swapper off: disabled inactive emulator is not auto-downloaded.
+        let modules_off = vec![
+            mk("ping-remover-legacy", true),
+            mk("ngsp_100", false),
+            mk("emulator-swapper", false),
+            mk("afker", false),
+        ];
+        assert!(startup_missing_mods(&modules_off, &incomplete, |m| m.enabled).is_empty());
+        // Both emulators and swapper incomplete: each appears once.
+        let all_missing: std::collections::BTreeMap<String, u64> = [
+            ("ping-remover-legacy".to_owned(), 200),
+            ("ngsp_100".to_owned(), 100),
+            ("emulator-swapper".to_owned(), 30),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(
+            startup_missing_mods(&modules, &all_missing, |m| m.enabled),
+            vec!["ping-remover-legacy", "emulator-swapper", "ngsp_100"]
+        );
     }
 }
 

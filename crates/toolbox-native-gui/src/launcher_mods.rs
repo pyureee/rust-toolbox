@@ -124,13 +124,22 @@ impl Launcher {
             None
         };
         let progress = self.store.of(&id);
+        let swapper_emulator = matches!(
+            id.as_str(),
+            toolbox_native::emulator_swapper::NGSP | toolbox_native::emulator_swapper::PING_REMOVER
+        ) && self
+            .state
+            .modules
+            .iter()
+            .any(|module| module.id == toolbox_native::emulator_swapper::ID);
         let get = match missing {
-            Some(size) => (active || progress != store::Progress::Idle).then(|| ("Install".to_owned(), size)),
+            Some(size) => (active || swapper_emulator || progress != store::Progress::Idle)
+                .then(|| ("Install".to_owned(), size)),
             None => self.state.mod_updates.get(&id).map(|update| (format!("Update to {}", update.version), 0)),
         };
         let reason = if core {
             Some("Core module: always on.")
-        } else if gets_files {
+        } else if gets_files && !swapper_emulator {
             Some("Its files aren't here yet. Turning it on downloads them first.")
         } else if missing.is_some() {
             Some("This mod needs its files first. Press Install.")
@@ -766,6 +775,24 @@ mod mods_page_tests {
         search(&mut view, "nothing is called this");
         click(&mut view, "open-get-mods");
         assert!(window.update(&mut view.cx, |view, _, _| view.tab == Tab::Store)?);
+        // When Emulator Swapper is installed, an inactive incomplete emulator still offers Install,
+        // while an unrelated disabled incomplete mod keeps its toggle-to-install behavior.
+        window.update(&mut view.cx, |view, _, _| {
+            view.state.incomplete = std::sync::Arc::new(
+                [("ngsp_100".to_owned(), 1234), ("afker".to_owned(), 567)]
+                    .into_iter()
+                    .collect(),
+            );
+            let ngsp = view.state.modules.iter().find(|m| m.id == "ngsp_100").expect("ngsp_100");
+            let afker = view.state.modules.iter().find(|m| m.id == "afker").expect("afker");
+            let ngsp_facts = view.mod_facts(ngsp);
+            let afker_facts = view.mod_facts(afker);
+            assert!(!ngsp_facts.active);
+            assert_eq!(ngsp_facts.get, Some(("Install".to_owned(), 1234)));
+            assert!(ngsp_facts.notes.contains(&"This mod needs its files first. Press Install."));
+            assert!(!afker_facts.active);
+            assert_eq!(afker_facts.get, None);
+        })?;
         drop(view);
         drop(app);
         std::fs::remove_dir_all(root)?;

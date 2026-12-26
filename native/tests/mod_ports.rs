@@ -6254,3 +6254,69 @@ fn yarm_blocks_relog_while_dead_or_in_combat_and_relogs_once_on_next() {
         .unwrap();
     assert_eq!(select["id"], FieldValue::Int32(20));
 }
+
+#[test]
+fn yarm_relog_swaps_between_ngsp_and_ping_remover_in_both_directions() {
+    let picks = json!({"enabled":true,"classes":{"warrior":PING_REMOVER,"lancer":NGSP}});
+    let Some(games) = EmulatorGames::new(PING_REMOVER, Some(picks)) else { return };
+    let mut game = games.open(&[
+        "command",
+        "library",
+        "tera-game-state",
+        "yarm",
+        NGSP,
+        PING_REMOVER,
+        SWAPPER,
+    ]);
+    // Register character list with YARM before first login.
+    packet(
+        &mut game,
+        "S_GET_USER_LIST",
+        18,
+        json!({
+            "characters": [
+                {"id": 101, "name": "WarOne", "class": 0, "position": 1},
+                {"id": 202, "name": "LanceTwo", "class": 1, "position": 2}
+            ]
+        }),
+    );
+    // Log into Warrior (Ping Remover).
+    games.login(&mut game, 0);
+    assert_eq!(EmulatorGames::on(&game), [PING_REMOVER]);
+    assert!(!games.cast(&mut game, 10100).is_empty(), "Ping Remover predicts Warrior skill");
+
+    // Trigger YARM relog while out of combat and verify the full lobby -> C_SELECT_USER handshake.
+    let yarm_relog = |games: &EmulatorGames, game: &mut ModSession, current_id: u64, target: &str, expected_id: i32, next_class: u32| {
+        packet(game, "S_USER_STATUS", 3, json!({"gameId": current_id, "status": 0, "bySkill": false}));
+        game.connection().dispatch.emitted_packets.clear();
+        assert!(game.execute(&format!("relog {target}")).unwrap());
+        assert_eq!(sent(game, "C_RETURN_TO_LOBBY").len(), 1, "YARM sends C_RETURN_TO_LOBBY");
+        packet(game, "S_PREPARE_RETURN_TO_LOBBY", 1, json!({"time": 0}));
+        assert_eq!(sent(game, "S_RETURN_TO_LOBBY").len(), 1, "YARM sends fake S_RETURN_TO_LOBBY");
+        games.lobby(game);
+        game.tick().unwrap();
+        let selects = sent(game, "C_SELECT_USER");
+        assert_eq!(selects.len(), 1, "YARM selects {target}");
+        let parsed = game.connection().dispatch.parse_packet("C_SELECT_USER", Some(1), &selects[0]).unwrap();
+        assert_eq!(parsed["id"], FieldValue::Int32(expected_id));
+        games.login(game, next_class);
+    };
+
+    // YARM relog: Warrior (Ping Remover) -> Lancer (NGSP).
+    yarm_relog(&games, &mut game, 1000, "LanceTwo", 202, 1);
+    assert_eq!(EmulatorGames::on(&game), [NGSP]);
+    assert!(!games.cast(&mut game, 10100).is_empty(), "NGSP predicts Lancer skill after YARM relog");
+
+    // YARM relog: Lancer (NGSP) -> Warrior (Ping Remover).
+    yarm_relog(&games, &mut game, 1001, "WarOne", 101, 0);
+    assert_eq!(EmulatorGames::on(&game), [PING_REMOVER]);
+    assert!(!games.cast(&mut game, 10100).is_empty(), "Ping Remover predicts Warrior skill after YARM relog");
+
+    // Swapping back to Ping Remover also succeeds if Ping Remover's config.json is absent.
+    yarm_relog(&games, &mut game, 1000, "LanceTwo", 202, 1);
+    assert_eq!(EmulatorGames::on(&game), [NGSP]);
+    fs::remove_file(games.file(PING_REMOVER)).unwrap();
+    yarm_relog(&games, &mut game, 1001, "WarOne", 101, 0);
+    assert_eq!(EmulatorGames::on(&game), [PING_REMOVER]);
+    assert!(!games.cast(&mut game, 10100).is_empty(), "Ping Remover works even when config.json was absent");
+}

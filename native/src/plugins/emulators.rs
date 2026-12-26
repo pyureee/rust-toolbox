@@ -88,7 +88,18 @@ impl Swapper {
         }
         // Ping Remover reads its file by itself.
         let path = crate::desktop::settings_path(&self.root, emulator)?;
-        let mut saved = crate::frontend::Controller::read_separate_mod_config(&path)?;
+        let mut saved = match crate::frontend::Controller::read_separate_mod_config(&path) {
+            Ok(saved) => saved,
+            Err(error)
+                if error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                // Missing config defaults to enabled inside Ping Remover.
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
         if saved["enabled"] == false {
             saved["enabled"] = json!(true);
             crate::desktop::write_json(&path, &saved)?;

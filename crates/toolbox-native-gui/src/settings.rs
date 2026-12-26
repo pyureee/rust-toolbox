@@ -1466,7 +1466,7 @@ impl SettingsWindow {
     fn page(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = self.colors;
         let state = self.controller.lock().unwrap().snapshot();
-        let (running, modules) = (state.engine.is_some(), state.modules);
+        let (running, modules, incomplete) = (state.engine.is_some(), state.modules, state.incomplete);
         let loaded = |id: &str| modules.iter().any(|module| module.id == id && module.enabled);
         let is_macro = self.id == "macro-maker";
         let is_ninja = self.id == "ninja-skill-effects";
@@ -1553,8 +1553,16 @@ impl SettingsWindow {
             "battle-notify" => Some(self.notify_section(loaded(&self.id), cx)),
             "pinger.js" => Some(self.pinger_section(on, by_chat, cx)),
             "emulator-swapper" => {
-                let installed = |id: &str| modules.iter().any(|module| module.id == id);
-                Some(self.swapper_section(on, installed, cx))
+                let status = |id: &str| {
+                    if !modules.iter().any(|module| module.id == id) {
+                        swapper::EmulatorStatus::Removed
+                    } else if incomplete.contains_key(id) {
+                        swapper::EmulatorStatus::MissingFiles
+                    } else {
+                        swapper::EmulatorStatus::Ready
+                    }
+                };
+                Some(self.swapper_section(on, status, cx))
             }
             "camera-control" => Some(self.camera_section(cx)),
             "priest-colors" => Some(self.priest_section(loaded(&self.id), cx)),

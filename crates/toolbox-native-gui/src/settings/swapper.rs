@@ -8,6 +8,13 @@ fn name(emulator: &str) -> &'static str {
     if emulator == NGSP { "NGSP" } else { "Ping Remover" }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum EmulatorStatus {
+    Ready,
+    MissingFiles,
+    Removed,
+}
+
 impl SettingsWindow {
     /// The class that is being set.
     fn swap_class(&self) -> &'static str {
@@ -26,11 +33,11 @@ impl SettingsWindow {
         }
     }
 
-    /// `installed` tells whether a mod is still in My Mods.
+    /// `status` tells whether each emulator is ready, missing its downloaded files, or removed from My Mods.
     pub(super) fn swapper_section(
         &self,
         on: bool,
-        installed: impl Fn(&str) -> bool,
+        status: impl Fn(&str) -> EmulatorStatus,
         cx: &mut Context<Self>,
     ) -> Vec<gpui::AnyElement> {
         let p = self.colors;
@@ -71,7 +78,7 @@ impl SettingsWindow {
                     format!("swapper.use.{emulator}"),
                     label.into(),
                     emulator == current,
-                    !installed(emulator),
+                    status(emulator) == EmulatorStatus::Removed,
                     move |view, cx| view.pick_emulator(chosen, emulator, cx),
                     cx,
                 )
@@ -106,7 +113,35 @@ impl SettingsWindow {
             .child(self.fps_small("My Mods shows which emulator is on."))
             .into_any_element(),
         ];
-        if let Some((_, missing)) = EMULATORS.into_iter().find(|(emulator, _)| !installed(emulator)) {
+        let missing_files: Vec<_> = EMULATORS
+            .into_iter()
+            .filter(|(emulator, _)| status(emulator) == EmulatorStatus::MissingFiles)
+            .map(|(_, label)| label)
+            .collect();
+        if !missing_files.is_empty() {
+            let notice = match missing_files.as_slice() {
+                ["Ping Remover", "NGSP"] => {
+                    "Ping Remover and NGSP are missing their files, so they can't be swapped in yet. Press Install on them in My Mods."
+                }
+                ["NGSP"] => {
+                    "NGSP is missing its files, so it can't be swapped in yet. Press Install on it in My Mods."
+                }
+                _ => {
+                    "Ping Remover is missing its files, so it can't be swapped in yet. Press Install on it in My Mods."
+                }
+            };
+            cards.insert(
+                0,
+                div()
+                    .debug_selector(|| "swapper.missing-files".into())
+                    .child(self.mod_off(notice))
+                    .into_any_element(),
+            );
+        }
+        if let Some((_, missing)) = EMULATORS
+            .into_iter()
+            .find(|(emulator, _)| status(emulator) == EmulatorStatus::Removed)
+        {
             cards.insert(0, self.mod_off(if missing == "NGSP" {
                 "NGSP was removed from My Mods, so it can't be used."
             } else {
@@ -150,6 +185,14 @@ mod tests {
         assert_eq!(page.error(), None);
         // The page covers every setting. The mod's own On switch is in My Mods.
         assert_eq!(page.missing(|key| key == SAVED), ["enabled"]);
+        page.close()
+    }
+
+    #[test]
+    fn warns_when_an_installed_emulator_is_missing_files() -> anyhow::Result<()> {
+        // Default test profile includes both emulators without their DLLs on disk.
+        let mut page = page_test::Page::open(ID, 1400.)?;
+        assert!(page.shows("swapper.missing-files"));
         page.close()
     }
 }

@@ -523,6 +523,14 @@ impl Settings {
             if id == "broker-watcher" {
                 crate::broker_watcher::validate_settings_value(&document)?;
             }
+            if id == crate::emulator_swapper::ID {
+                if !document["enabled"].is_boolean() {
+                    document["enabled"] = json!(false);
+                }
+                if !document["classes"].is_object() {
+                    document["classes"] = json!({});
+                }
+            }
         }
         // Normalize only the known envelope version; keep every other field.
         if let Some(version) = version {
@@ -681,6 +689,15 @@ mod tests {
         bank.bump_mod_config("auto-pot");
         assert_eq!(hits2.load(Ordering::Relaxed), 3);
         assert_eq!(bank.mod_config_revision("auto-pot"), 1);
+    }
+
+    #[test]
+    fn emulator_swapper_settings_normalize_missing_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        fs::write(&path, "{}").unwrap();
+        let settings = Settings::load(&path, crate::emulator_swapper::ID).unwrap();
+        assert_eq!(settings.data(), json!({"enabled": false, "classes": {}}));
     }
 }
 

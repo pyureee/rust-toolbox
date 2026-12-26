@@ -500,7 +500,7 @@ impl Kernel {
         ping + jitter + 100. + extra
     }
     pub fn hydrate_if_logged_in(&self, dispatch: &mut Dispatch) -> Result<()> {
-        if self.library.game_id() == u64::MAX {
+        if matches!(self.library.game_id(), 0 | u64::MAX) {
             return Ok(());
         }
         self.core.seed_position_from_library();
