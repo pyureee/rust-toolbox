@@ -762,6 +762,23 @@ impl Evaluate<'_> {
         }
         let kind = kind_opt.map(f64::from).unwrap_or(f64::NAN);
         let current_typed = self.tables.typed(self.current());
+        // Rhythmic Blows (260100 to 260107): the server starts the next blow for any input it gets,
+        // even while one still plays, and the game sends the next input by itself while the key is
+        // down. -17 also keeps an early one from being sent, so that one press is one blow.
+        if self.job() == 10 && skill / 10000 == 26 && self.in_action() {
+            let opens = match self.current() {
+                260100 => Some(300.),
+                260102..=260106 => current_typed.as_ref().map(|c| c.cancels.rear_start - 80.),
+                // The one after the finisher has no rear cancel.
+                260107 => current_typed.as_ref().map(|c| c.cancels.pending_start - 80.),
+                _ => None,
+            };
+            let elapsed = (self.now as f64 - self.frame.action.stage_time())
+                * self.frame.action.speed_real();
+            if opens.is_some_and(|opens| elapsed < opens) {
+                return Ok(Some(-17));
+            }
+        }
         let moving = !no_action
             && typed.keep_moving_charge
             && current_typed.as_ref().is_some_and(|c| c.is_moving_charge);
@@ -913,6 +930,12 @@ impl Evaluate<'_> {
         wiggle: bool,
     ) -> Result<f64> {
         let wiggle = if wiggle { self.wiggle() } else { 0. };
+        // Not open yet: wait for exactly this. A hit that lands a little before it doesn't count,
+        // because the server ignores a cast that comes too early and doesn't say so.
+        let until = ((elapsed - cancel - wiggle) / real).floor() - 1.;
+        if until < 0. {
+            return Ok(until);
+        }
         let explicit = skill.filter(|skill| *skill != 0);
         let count = if explicit.is_some() {
             count

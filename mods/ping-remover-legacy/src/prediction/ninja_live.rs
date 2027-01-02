@@ -27,6 +27,21 @@ fn enabled(host: &Host, skill: u32) -> Result<bool> {
     }
     host.enabled(Some(skill))
 }
+/// Whether Chakra Thrust (19) would cut the running skill before the server lets it. The server
+/// ignores it then, and only a few repeats follow. Until that time it waits like any other skill.
+fn too_early(host: &Host, skill: u32) -> bool {
+    let action = host.kernel.core.action_snap();
+    let source = host.kernel.tables.typed(action.last_stage_skill);
+    let Some(source) = source.filter(|_| skill / 10000 == 19 && action.in_action) else {
+        return false;
+    };
+    let elapsed = (host.now() as f64 - action.last_stage_time) * action.speed_real;
+    if source.chain(19).is_some() {
+        !source.cancels.pending(elapsed)
+    } else {
+        !source.cancels.rear(elapsed)
+    }
+}
 impl QuickAttack {
     fn view(host: &Host, skill: u32) -> Result<View> {
         let action = host.kernel.core.action_snap();
@@ -292,6 +307,9 @@ impl QuickAttack {
         if !enabled(host, skill)? {
             return Ok(None);
         }
+        if too_early(host, skill) {
+            return Ok(None);
+        }
         let action = host.kernel.core.action_snap();
         let support = host.evaluate(|evaluate| {
             Ok([
@@ -318,7 +336,10 @@ impl QuickAttack {
         ))
     }
     pub fn handles(&self, host: &Host, skill: u32) -> Result<bool> {
-        if host.kernel.library.job() != 11 || !ninja_qa::supported(skill) {
+        if host.kernel.library.job() != 11
+            || !ninja_qa::supported(skill)
+            || too_early(host, skill)
+        {
             return Ok(false);
         }
         enabled(host, skill)

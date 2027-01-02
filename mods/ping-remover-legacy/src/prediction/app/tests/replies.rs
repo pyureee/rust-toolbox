@@ -4,9 +4,9 @@ use super::lifecycle::take;
 use super::*;
 use serde_json::Value;
 
-const START: u64 = 1700000001000;
+pub(super) const START: u64 = 1700000001000;
 
-fn rig(job: u32, class: &str, file: &str, ping: f64) -> (Rig, Arc<Graph>) {
+pub(super) fn rig(job: u32, class: &str, file: &str, ping: f64) -> (Rig, Arc<Graph>) {
     let policies = Arc::new(ClassPolicies::default());
     let mut r = Rig::with_policies(job, Some(policies.contracts(false))).unwrap();
     let g = graph(&mut r, policies);
@@ -33,32 +33,32 @@ fn rig(job: u32, class: &str, file: &str, ping: f64) -> (Rig, Arc<Graph>) {
     r.dispatch.emitted_packets.clear();
     (r, g)
 }
-fn wait(r: &mut Rig, until: u64) {
+pub(super) fn wait(r: &mut Rig, until: u64) {
     for time in r.host.now() - START + 1..=until {
         r.advance(time);
     }
 }
-fn press(r: &mut Rig, skill: u32) {
+pub(super) fn press(r: &mut Rig, skill: u32) {
     press_at(r, skill, 100.);
 }
-fn press_at(r: &mut Rig, skill: u32, x: f64) {
+pub(super) fn press_at(r: &mut Rig, skill: u32, x: f64) {
     r.packet(
         "C_START_SKILL",
         json!({"skill":skill,"loc":{"x":x,"y":100.,"z":0.},"dest":{"x":x + 300.,"y":100.,"z":0.},"w":0.,"moving":true,"continue":false}),
         false,
     );
 }
-fn refuse(r: &mut Rig, skill: u32) {
+pub(super) fn refuse(r: &mut Rig, skill: u32) {
     r.packet("S_CANNOT_START_SKILL", json!({"skill":skill}), false);
 }
-fn stage(r: &mut Rig, id: u32, skill: u32, speed: f64, distance: f64) {
+pub(super) fn stage(r: &mut Rig, id: u32, skill: u32, speed: f64, distance: f64) {
     r.packet(
         "S_ACTION_STAGE",
         json!({"gameId":111,"id":id,"skill":skill,"stage":0,"speed":speed,"projectileSpeed":speed,"effectScale":1.,"loc":{"x":100.,"y":100.,"z":0.},"w":0.,"animSeq":[{"duration":1000,"xyRate":1.,"zRate":1.,"distance":distance}]}),
         false,
     );
 }
-fn shown(r: &Rig) -> Option<u32> {
+pub(super) fn shown(r: &Rig) -> Option<u32> {
     let action = r.host.kernel.core.action_snap();
     action.in_action.then_some(action.last_stage_skill)
 }

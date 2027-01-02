@@ -534,21 +534,49 @@ pub fn install_items(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
 }
 #[derive(Default)]
 struct Lockons {
+    /// What the game has been told is locked.
     targets: Vec<Value>,
-    time: f64,
+    /// What the server refused. Only the server answers for these any more.
+    refused: Vec<Value>,
+    /// Everything the running skill asked for.
+    asked: Vec<Value>,
+    action: u32,
 }
 pub fn install_lockons(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
     let state = Arc::new(Mutex::new(Lockons::default()));
+    let answers = state.clone();
     host.hook_ro(
         dispatch,
         "S_CAN_LOCKON_TARGET",
         options(-5., Some(false), Some(false)),
-        |host, _, event, _| {
-            Ok(if host.enabled(Some(skill(event)))? {
-                Some(false)
-            } else {
-                None
-            })
+        move |host, _, event, _| {
+            if !host.enabled(Some(skill(event)))? {
+                return Ok(None);
+            }
+            let action = host.kernel.core.action_snap().last_stage_id;
+            let target = &event["target"];
+            let mut state = answers.lock().unwrap();
+            if action != state.action || !state.asked.contains(target) {
+                // About a skill that is over.
+                return Ok(Some(false));
+            }
+            let locked = state.targets.contains(target);
+            let refused = state.refused.contains(target);
+            if event["success"] == true {
+                if !locked {
+                    state.refused.retain(|other| other != target);
+                    state.targets.push(target.clone());
+                    return Ok(None);
+                }
+            } else if locked || refused {
+                state.targets.retain(|other| other != target);
+                if !refused {
+                    state.refused.push(target.clone());
+                }
+                return Ok(None);
+            }
+            // The game knows this already.
+            Ok(Some(false))
         },
     )?;
     let reset_lockons = state.clone();
@@ -568,12 +596,13 @@ pub fn install_lockons(host: &Host, dispatch: &mut Dispatch) -> Result<()> {
             let target = event["target"].clone();
             {
                 let mut state = state.lock().unwrap();
-                let time = action.last_stage_time;
-                if time > state.time {
-                    state.targets.clear();
-                    state.time = time;
+                if action.last_stage_id != state.action {
+                    *state = Lockons { action: action.last_stage_id, ..Default::default() };
                 }
-                if state.targets.contains(&target) {
+                if !state.asked.contains(&target) {
+                    state.asked.push(target.clone());
+                }
+                if state.targets.contains(&target) || state.refused.contains(&target) {
                     return Ok(None);
                 }
             }

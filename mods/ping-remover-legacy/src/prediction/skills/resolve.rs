@@ -666,7 +666,7 @@ impl Evaluate<'_> {
         if current_type == 30. && current_pending == 0. && can_rear {
             return Ok(Plan::new(skill)
                 .flag("immediate", true)
-                .time(calculate(pending)?)
+                .time(calculate(rear)?)
                 .kind(6)
                 .code(5));
         }

@@ -35,6 +35,7 @@ pub(super) mod tests {
     mod slayer;
     mod sorcerer;
     mod replies;
+    mod chains;
     pub(in crate::prediction) struct NoInput;
     impl crate::input::Factory for NoInput {
         fn open(

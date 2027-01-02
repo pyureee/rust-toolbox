@@ -18,11 +18,19 @@ struct Decoy {
     w: f64,
     deadline: f64,
 }
+/// Where a backstab put the player.
+struct Landing {
+    action: u32,
+    loc: Value,
+}
+/// The server's position after a teleport counts if it is at least this far away.
+const MISPLACED: f64 = 35.;
 #[derive(Default)]
 struct State {
     dash: f64,
     movement: f64,
     decoy: Option<Decoy>,
+    landing: Option<Landing>,
 }
 pub struct Movement {
     state: Mutex<State>,
@@ -193,19 +201,29 @@ impl Movement {
                     } else {
                         f64::INFINITY
                     };
-                    if distance(&event["loc"], &decoy.loc) < 35. && angle.abs() < 0.001 {
+                    if distance(&event["loc"], &decoy.loc) < MISPLACED && angle.abs() < 0.001 {
                         return Ok(Some(false));
                     }
                     state.clear_decoy(host);
                     return Ok(None);
                 }
-                Ok(
-                    if host.now() as f64 > state.state.lock().unwrap().movement {
-                        None
-                    } else {
-                        Some(false)
-                    },
-                )
+                let current = host.kernel.core.action_snap().last_stage_id;
+                let mut state = state.state.lock().unwrap();
+                if host.now() as f64 > state.movement {
+                    return Ok(None);
+                }
+                // The target turned or moved meanwhile. Once the next skill is out, the server
+                // takes the position that came with it, so this one is too late then.
+                let misplaced = state.landing.as_ref().is_some_and(|landing| {
+                    landing.action == current
+                        && distance(&event["loc"], &landing.loc) >= MISPLACED
+                });
+                if misplaced {
+                    state.landing = None;
+                    state.movement = 0.;
+                    return Ok(None);
+                }
+                Ok(Some(false))
             },
         )?;
         let state = actor.clone();
@@ -247,6 +265,7 @@ impl Movement {
             let mut inner = state.state.lock().unwrap();
             inner.movement = 0.;
             inner.dash = 0.;
+            inner.landing = None;
             Ok(())
         })?;
         let state = actor.clone();
@@ -536,6 +555,8 @@ impl Movement {
                                     attempt.w = n(&location["w"]);
                                     attempt.deadline = deadline;
                                 }
+                            } else {
+                                state.landing = Some(Landing { action, loc: loc.clone() });
                             }
                         }
                         host.send(

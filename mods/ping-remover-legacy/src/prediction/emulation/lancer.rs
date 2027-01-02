@@ -71,13 +71,18 @@ impl Emulator {
     }
 
     /// The server confirmed `server`. When it started later than the ping
-    /// explains, move the local action by as much. Otherwise its block arrives
-    /// before the last hit or is refused, and the next skill starts later still.
+    /// explains, move the local action by as much. Otherwise the next skill goes
+    /// out too early and is ignored, and a Lancer's block arrives before the last
+    /// hit or is refused.
     pub(super) fn sync_server_start(self: &Arc<Self>, server: u32) -> Result<()> {
-        if self.host.kernel.library.job() != 1 {
+        let action = self.host.kernel.core.action_snap();
+        // Chained Overhand Strike does this itself (`handle_slayer_ohs_confirm`).
+        if self.host.kernel.library.job() == 2
+            && action.last_stage_skill / 10000 == 8
+            && action.last_stage_skill % 100 == 30
+        {
             return Ok(());
         }
-        let action = self.host.kernel.core.action_snap();
         let local = self.state.lock().unwrap().predictions.local(server);
         if !action.in_action
             || action.last_stage_skill_type != 1

@@ -30,6 +30,8 @@ impl Context {
             11 if (base == 21 && [50, 51].contains(&sub)) || (base == 9 && sub == 31) => return 0,
             9 if [1, 43].contains(&base) => return 0,
             8 if base == 4 && sub == 61 => return 0,
+            // Rhythmic Blows: the server plays every repeat as the next blow.
+            10 if base == 26 => return 0,
             _ => {}
         }
         if self.notimeline {

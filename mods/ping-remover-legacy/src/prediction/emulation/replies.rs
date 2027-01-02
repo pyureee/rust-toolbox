@@ -28,6 +28,24 @@ pub(super) fn follows(host: &Host, job: u32, skill: u32) -> bool {
             .is_some_and(|data| data.is_moving_charge)
 }
 
+/// A charge that the player holds. One press is several server actions, so [`follows`] leaves it
+/// out. Only whether the server ever started it matters here.
+pub(super) struct HeldCharge {
+    request: u32,
+    skill: u32,
+    local: u32,
+    sent: u64,
+    previous_server: u32,
+    started: bool,
+    refused: bool,
+}
+
+/// Whether `skill` is charged while its key is held, and no one else looks after it.
+fn charges(host: &Host, skill: u32) -> bool {
+    !tracks_replies(host.kernel.library.job(), skill)
+        && host.kernel.tables.typed(skill).is_some_and(|data| data.is_moving_charge)
+}
+
 /// The same skill to the eye: another rank of it, or a version that plays just as long.
 pub(super) fn looks_same(host: &Host, shown: u32, played: u32) -> bool {
     if shown == played {
@@ -92,6 +110,88 @@ impl Emulator {
         state
             .predictions
             .starts_at(shown.last_stage_id, shown.last_stage_loc, held);
+    }
+
+    /// Remembers a charge that was just sent and is on screen now.
+    pub(super) fn remember_charge(
+        &self,
+        request: u32,
+        skill: u32,
+        previous_local: u32,
+        previous_server: u32,
+    ) {
+        if !charges(&self.host, skill) {
+            return;
+        }
+        let shown = self.host.kernel.core.action_snap();
+        if !shown.in_action
+            || shown.last_stage_skill != skill
+            || shown.last_stage_id == previous_local
+        {
+            return;
+        }
+        self.state.lock().unwrap().held_charge = Some(HeldCharge {
+            request,
+            skill,
+            local: shown.last_stage_id,
+            sent: self.host.now(),
+            previous_server,
+            started: false,
+            refused: false,
+        });
+    }
+
+    /// The server started `skill`, a charge or the attack that follows it.
+    pub(super) fn charge_started(&self, skill: u32, server: u32) {
+        let mut state = self.state.lock().unwrap();
+        if let Some(charge) = state.held_charge.as_mut().filter(|charge| {
+            charge.skill / 10000 == skill / 10000 && charge.previous_server != server
+        }) {
+            charge.started = true;
+        }
+    }
+
+    /// The server refused to start a charge. It stops, or the attack of a key that was released
+    /// already, unless one of the repeats gets through. A refused attack is not meant here:
+    /// Cyclone keeps its spin then.
+    pub(super) fn charge_refused(self: &Arc<Self>, skill: u32) -> Result<()> {
+        let host = &self.host;
+        let (charge, local, sent, gen) = {
+            let mut state = self.state.lock().unwrap();
+            let gen = state.generation;
+            let Some(charge) = state.held_charge.as_mut().filter(|charge| {
+                [charge.request, charge.skill].contains(&skill) && !charge.started && !charge.refused
+            }) else {
+                return Ok(());
+            };
+            charge.refused = true;
+            (charge.skill, charge.local, charge.sent, gen)
+        };
+        let left = (sent as f64 + host.answer_time(charge) - host.now() as f64).max(1.);
+        let actor = self.clone();
+        host.timer(left, move |host, dispatch| {
+            if actor.closed.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            {
+                let mut state = actor.state.lock().unwrap();
+                if state.generation != gen
+                    || !state.held_charge.as_ref().is_some_and(|c| c.local == local && !c.started)
+                {
+                    return Ok(());
+                }
+                state.held_charge = None;
+            }
+            let action = host.kernel.core.action_snap();
+            if action.in_action
+                && action.last_stage_id >= local
+                && action.last_stage_skill / 10000 == charge / 10000
+            {
+                actor.stop_owned(dispatch, Some(action.last_stage_id))?;
+            }
+            Ok(())
+        })?;
+        Ok(())
     }
 
     /// The server refused a skill. Repeats of it may still be on their way, so the animation only

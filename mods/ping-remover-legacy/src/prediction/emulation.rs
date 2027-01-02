@@ -124,6 +124,7 @@ struct State {
     predictions: Prediction,
     lancer: lancer::Lancer,
     charge: Option<Charge>,
+    held_charge: Option<replies::HeldCharge>,
     sorc_ap: Option<SorcArcanePulse>,
     slayer_ohs: Option<SlayerOhs>,
     slayer_ohs_convert_timer: Option<u64>,
@@ -268,6 +269,7 @@ impl Emulator {
                 predictions: Prediction::default(),
                 lancer: lancer::Lancer::default(),
                 charge: None,
+                held_charge: None,
                 sorc_ap: None,
                 slayer_ohs: None,
                 slayer_ohs_convert_timer: None,
@@ -1539,6 +1541,14 @@ impl Emulator {
         if stage_delay != 0 {
             sorc_claim.disarm();
         }
+        if sent_to_server && !cast.input.release() {
+            self.remember_charge(
+                cast.input.skill(),
+                skill,
+                prev_last_stage_id,
+                prev_server_stage_id,
+            );
+        }
         let parent = parent.or_else(|| {
             (prev_in_action && plan.has("chain")).then_some(prev_last_stage_id)
         });
@@ -1939,6 +1949,9 @@ impl Emulator {
             if let Some(g) = self.state.lock().unwrap().sorc_ap.as_mut() {
                 g.confirm_server_stage(skill, id(&event["id"]));
             }
+        }
+        if event["skill"]["type"] == 1 {
+            self.charge_started(skill, id(&event["id"]));
         }
         if job == 3 && tracks_replies(job, skill) && event["skill"]["type"] == 1 {
             if let Some(c) = self
@@ -2660,6 +2673,8 @@ impl Emulator {
                     && host.enabled(Some(skill))?
                 {
                     actor.refused(skill)?;
+                } else {
+                    actor.charge_refused(skill)?;
                 }
                 Ok(None)
             },
@@ -2954,6 +2969,7 @@ impl Emulator {
                                 g.confirm_server_stage(skill, server_id);
                             }
                         }
+                        actor.charge_started(skill, server_id);
                         if job == 3 && tracks_replies(job, skill) {
                             if let Some(c) = actor
                                 .state
