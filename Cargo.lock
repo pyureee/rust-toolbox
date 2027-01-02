@@ -6189,7 +6189,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-mod-ping-remover-legacy"
-version = "1.0.10"
+version = "1.0.11"
 dependencies = [
  "aes",
  "anyhow",

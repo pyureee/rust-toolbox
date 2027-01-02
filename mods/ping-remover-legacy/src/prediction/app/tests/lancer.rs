@@ -223,9 +223,8 @@ fn all_three_precasts_use_local_speed_and_one_tap_on_slow_connections() {
                 ["pendingStartTime"]
                 .as_f64()
                 .unwrap();
-            // The main leaves 10 ms early and is repeated until accepted.
-            // Rounded down: the mod uses whole milliseconds for the chain point.
-            let earliest = (pending / entry_speed - 10.).floor() as u64;
+            // The main never leaves before the chain opens.
+            let earliest = (pending / entry_speed).ceil() as u64;
             tick(&mut rig, earliest - 1);
             assert_eq!(
                 current(&rig),
@@ -2194,8 +2193,8 @@ fn multistage_super_leap_moving_skill_and_rounding_handle_server_speed_cleanly()
         let started = (snap.last_stage_time - 1700000001000.) as u64;
         outgoing(&mut rig);
 
-        // Local speed 2.0 -> ready at 454/2.0 - 10 = +217ms.
-        // Server speed 1.4 -> ready at 454/1.4 - 10 = +314ms.
+        // Local speed 2.0 -> ready at 454/2.0 = +227ms.
+        // Server speed 1.4 -> ready at 454/1.4 = +325ms.
         tick(&mut rig, started + 80);
         confirmed_on_time(&rig);
         stage_with_speed(&mut rig, 50101, 99, 1.4);

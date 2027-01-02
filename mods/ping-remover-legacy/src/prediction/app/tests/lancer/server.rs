@@ -237,7 +237,7 @@ fn a_lag_spike_costs_no_hits_and_does_not_build_up() {
         assert!(server.cut.is_empty(), "at={at} {:?}", server.cut);
         assert!(server.refused.len() <= 1, "at={at} {:?}", server.refused);
         // The last skills run on both sides at the same time again. Chained
-        // mains leave 10 ms early and are repeated, hence the margin.
+        // mains are repeated every 10 ms until accepted, hence the margin.
         for ((skill, client), (real, start)) in
             seen.iter().rev().zip(server.started.iter().rev()).take(4)
         {
@@ -453,8 +453,8 @@ fn onslaught(rig: &mut Rig, server: &mut Server, limit: u64, held: Option<u32>, 
     assert!(server.slow().is_empty() && server.refused.is_empty(), "{case}: {:?} {:?}", server.started, server.refused);
     let last = *server.started.last().unwrap();
     assert_eq!(last.0, 30230, "{case}: {:?}", server.started);
-    // The usual 10 ms head start and up to 10 ms until the next repeat.
-    assert!(last.1 <= shown + WAY + 22, "{case}: {} ahead", last.1 - shown - WAY);
+    // Up to 10 ms until the next repeat.
+    assert!(last.1 <= shown + WAY + 12, "{case}: {} ahead", last.1 - shown - WAY);
     shown
 }
 
