@@ -1,5 +1,5 @@
 use super::*;
-use toolbox_native::frontend::{WatchEdit, BROKER_STATS};
+use toolbox_native::frontend::{watch_rows, WatchEdit, WatchRow};
 
 fn key(id: u32, part: &str) -> String {
     format!("broker.{id}.{part}")
@@ -11,8 +11,8 @@ struct Item<'a> {
     name: &'a str,
     /// Its broker search was saved in game, so it can be looked for.
     ready: bool,
-    /// The support option it must have, and the stats that count.
-    wanted: Option<(&'a str, Vec<&'a str>)>,
+    /// The buttons for what it must have, if it can have support options.
+    rows: Vec<(WatchRow, Vec<(&'static str, bool)>)>,
 }
 
 fn items(data: &Value) -> Vec<Item<'_>> {
@@ -21,23 +21,19 @@ fn items(data: &Value) -> Vec<Item<'_>> {
         .into_iter()
         .flatten()
         .filter_map(|watch| {
-            let rules = &watch["rules"];
             Some(Item {
                 id: watch["id"].as_u64()?.try_into().ok()?,
                 name: watch["name"].as_str()?,
                 ready: watch["query"].is_object(),
-                wanted: rules["supportName"].as_str().map(|name| {
-                    let stats = rules["allowedStats"].as_array().into_iter().flatten();
-                    (name, stats.filter_map(Value::as_str).collect())
-                }),
+                rows: watch_rows(watch).into_iter().flatten().collect(),
             })
         })
         .collect()
 }
 
 impl SettingsWindow {
-    fn broker_button(&self, id: u32, label: &str, on: bool, edit: WatchEdit, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let at = key(id, label);
+    fn broker_button(&self, id: u32, part: &str, label: &str, on: bool, edit: WatchEdit, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let at = key(id, &format!("{part}{label}"));
         self.push_button(
             at.clone(),
             label.into(),
@@ -86,24 +82,25 @@ impl SettingsWindow {
                             .text_color(rgb(if item.ready { p.accent } else { p.muted }))
                             .child(if item.ready { "Ready" } else { "Not ready yet" }),
                     )
-                    .child(self.broker_button(id, "Remove", false, WatchEdit::Remove, cx)),
+                    .child(self.broker_button(id, "", "Remove", false, WatchEdit::Remove, cx)),
             )
             .when(!item.ready, |row| {
                 row.child(small(format!(
                     "To finish, type \"bw watch {id}\" in the Toolbox chat channel, then do steps 2 and 3 below."
                 )))
             })
-            .when_some(item.wanted, |row, (option, picked)| {
-                let mut stats = div().flex().flex_wrap().gap(px(7.));
-                for stat in BROKER_STATS {
-                    let on = picked.contains(&stat);
-                    stats = stats.child(self.broker_button(id, stat, on, WatchEdit::Stat(stat.into()), cx));
+            .children(item.rows.into_iter().map(|(row, names)| {
+                let (part, title) = match row {
+                    WatchRow::Option => ("option.", "Support option"),
+                    WatchRow::Rank => ("rank.", "Rank of the support option"),
+                    WatchRow::Stat => ("stat.", "Support stats. Both of its stats must be ones you pick"),
+                };
+                let mut buttons = div().flex().flex_wrap().gap(px(7.));
+                for (name, on) in names {
+                    buttons = buttons.child(self.broker_button(id, part, name, on, WatchEdit::Pick(row, name.into()), cx));
                 }
-                row.child(small(format!(
-                    "Only tells you about ones with {option}. Both support rolls must be stats you pick here:"
-                )))
-                .child(stats)
-            })
+                div().flex().flex_col().gap(px(6.)).child(small(title.into())).child(buttons)
+            }))
             .children(self.pot_note(&key(id, ""), cx))
     }
 
@@ -113,7 +110,7 @@ impl SettingsWindow {
         let items = items(&self.data);
         let mut watched = self.pot_card(!items.is_empty()).child(self.pot_text(
             "Watched Items",
-            "When one is for sale, you get its price and seller in the Toolbox chat channel, and the game flashes in your taskbar.",
+            "When one is for sale, you get its price and seller in the Toolbox chat channel, and the game flashes in your taskbar. For Mythical Mahtnan gear you can pick the support option and stats it must have.",
         ));
         if items.is_empty() {
             watched = watched.child(note("Nothing here yet. Add your first item with the steps below."));
@@ -176,13 +173,17 @@ mod tests {
         ]})
     }
 
+    fn lit(item: &Item<'_>) -> Vec<&'static str> {
+        item.rows.iter().flat_map(|(_, names)| names).filter(|(_, on)| *on).map(|(name, _)| *name).collect()
+    }
+
     #[test]
     fn saved_items_become_rows() {
         let data = list();
         let rows = items(&data);
         assert_eq!((rows[0].id, rows[0].name, rows[0].ready), (981035, "Occult Mahtnan Shuriken (Mythical)", true));
-        assert_eq!(rows[0].wanted, Some(("Storm Suppressor V", vec!["Magic Piercing", "Magic Amplification"])));
-        assert_eq!((rows[1].id, rows[1].ready, rows[1].wanted.is_none()), (981068, false, true));
+        assert_eq!(lit(&rows[0]), ["Storm Suppressor", "V", "Magic Amplification", "Magic Piercing"]);
+        assert_eq!((rows[1].id, rows[1].ready, lit(&rows[1])), (981068, false, vec!["Any"; 3]));
         assert!(items(&json!({"watches":[]})).is_empty());
         assert!(camera::dial("camera-control", "intervalSeconds").is_none());
         let dial = camera::dial("broker-watcher", "intervalSeconds").unwrap();
@@ -198,26 +199,36 @@ mod tests {
         let mut page = page_test::Page::open_with("broker-watcher", "settings.json", 1200., |file| {
             Ok(std::fs::write(file, list().to_string())?)
         })?;
-        let stats = |page: &page_test::Page, at: usize| page.saved()["watches"][at]["rules"]["allowedStats"].clone();
-
-        // Every stat can be picked and dropped, and nothing else in the file moves.
+        let rules = |page: &page_test::Page, at: usize| page.saved()["watches"][at]["rules"].clone();
         let before = page.saved();
-        for stat in BROKER_STATS {
-            let had = stats(&page, 0).as_array().unwrap().contains(&json!(stat));
-            for has in [!had, had] {
-                page.click(&key(981035, stat));
-                assert_eq!(stats(&page, 0).as_array().unwrap().contains(&json!(stat)), has, "{stat}");
-            }
+
+        // Every button can be pressed, and pressing it again takes it back.
+        let all: Vec<_> = items(&before)[0].rows.iter().flat_map(|(row, names)| names.iter().map(|(name, _)| (*row, *name)).collect::<Vec<_>>()).collect();
+        for (row, name) in all.iter().filter(|(_, name)| *name != "Any") {
+            let part = match row {
+                WatchRow::Option => "option.",
+                WatchRow::Rank => "rank.",
+                WatchRow::Stat => "stat.",
+            };
+            let old = lit(&items(&page.saved())[0]);
+            page.click(&key(981035, &format!("{part}{name}")));
+            assert_ne!(lit(&items(&page.saved())[0]), old, "{name}");
+            page.click(&key(981035, &format!("{part}{name}")));
+            assert_eq!(lit(&items(&page.saved())[0]).contains(name), old.contains(name), "{name}");
         }
-        assert_eq!(stats(&page, 0), json!(["Magic Amplification", "Magic Piercing"]));
-        let mut expected = before.clone();
-        expected["watches"][0]["rules"]["allowedStats"] = stats(&page, 0);
-        assert_eq!(page.saved(), expected);
-        // The last stat stays, because then nothing could ever match.
-        page.click(&key(981035, "Magic Piercing"));
-        page.click(&key(981035, "Magic Amplification"));
-        assert_eq!(stats(&page, 0), json!(["Magic Amplification"]));
-        assert_eq!(page.error().as_deref(), Some("Pick at least one stat."));
+        // An item that was added in game starts without rules. Picks narrow it down.
+        assert_eq!(rules(&page, 1), Value::Null);
+        page.click(&key(981068, "option.Oath of Desire"));
+        page.click(&key(981068, "option.War Drums"));
+        page.click(&key(981068, "rank.V"));
+        page.click(&key(981068, "stat.Magic Crit Power"));
+        assert_eq!(rules(&page, 1)["supportPassivityIds"], json!([5140135, 5160204]));
+        assert_eq!(rules(&page, 1)["allowedStats"], json!(["Magic Crit Power"]));
+        for row in ["option.Any", "rank.Any", "stat.Any"] {
+            page.click(&key(981068, row));
+        }
+        assert_eq!(rules(&page, 1), Value::Null, "Any everywhere is the same as no rules");
+        assert_eq!(page.error(), None);
 
         for (part, seconds) in [(0, 50), (1, 60), (2, 30), (4, 300), (3, 60)] {
             page.click(&format!("camera.intervalSeconds.{part}"));

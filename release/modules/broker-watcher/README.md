@@ -9,6 +9,16 @@ Searches the Trade Broker for the items you want and tells you when one is liste
 3. If it asks you to, type `/8 bw confirm`.
 4. Close the broker. From now on it looks for the item by itself.
 
+## Only the ones with the right options
+
+For Mythical Mahtnan gear you can choose what it must have:
+
+1. Open the mod's settings in My Mods. Your item is under Watched Items.
+2. Pick the support options you want, like Storm Suppressor, and the ranks.
+3. Pick the support stats you want. Both stats of the item must be ones you picked.
+
+**Any** means you take everything in that row. All three start on Any.
+
 ## Commands
 
 | Type this | What it does |

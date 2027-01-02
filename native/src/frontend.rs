@@ -1,7 +1,7 @@
 //! UI-independent controller. GPUI and tests use this same engine owner.
 pub use crate::auto_pot::PotionEdit;
 pub use crate::broker_watcher::{
-    catalog::SUPPORT_ROLL_STAT_FAMILIES as BROKER_STATS, store::WatchEdit,
+    store::{watch_rows, Row as WatchRow, WatchEdit},
 };
 mod macro_settings;
 pub mod saved_features;

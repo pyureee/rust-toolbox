@@ -845,7 +845,7 @@ fn search_learning_confirm_and_disk_reload() {
 
 #[test]
 fn changes_on_the_settings_page_reach_a_running_game() {
-    use super::store::{edit_watch, WatchEdit};
+    use super::store::{edit_watch, Row, WatchEdit};
     let query = json!({"packet": default_981035_search_packet_b64(), "scope": DEFAULT_SCOPE});
     let plain = |id: u32| json!({"id": id, "name": format!("Item {id}"), "query": query});
     let mut h = Harness::new(Some(json!({
@@ -877,7 +877,7 @@ fn changes_on_the_settings_page_reach_a_running_game() {
         h.drain_chat_messages()
     };
     assert!(crit(&mut h).is_empty());
-    page(&mut h, 981035, WatchEdit::Stat("Crit Factor".into()));
+    page(&mut h, 981035, WatchEdit::Pick(Row::Stat, "Crit Factor".into()));
     // The mod looks again right away. Its last lookup of this listing has to expire first.
     h.advance_ms(1_000);
     assert_eq!(searches(&mut h), 1);
@@ -953,23 +953,69 @@ fn removing_the_item_being_added_does_not_leave_the_others_paused() {
 
 #[test]
 fn page_edits_never_save_a_broken_list() {
-    use super::store::{edit_watch, WatchEdit};
-    let stat = |name: &str| WatchEdit::Stat(name.into());
+    use super::store::{edit_watch, Row, WatchEdit};
+    let stat = |name: &str| WatchEdit::Pick(Row::Stat, name.into());
     let mut raw = super::defaults();
     let start = raw.clone();
     edit_watch(&mut raw, DEFAULT_ITEM_ID, &stat("Magic Piercing")).unwrap();
     edit_watch(&mut raw, DEFAULT_ITEM_ID, &stat("Magic Piercing")).unwrap();
     assert_eq!(raw, start, "Dropping and picking a stat again changes nothing");
-    for bad in [stat("Luck"), stat("")] {
+    // A Shuriken can't have Physical Piercing, and Luck doesn't exist.
+    for bad in [stat("Luck"), stat(""), stat("Physical Piercing")] {
         assert!(edit_watch(&mut raw, DEFAULT_ITEM_ID, &bad).is_err());
     }
     assert!(edit_watch(&mut raw, 5, &stat("Max HP")).is_err(), "Not on the list");
-    edit_watch(&mut raw, DEFAULT_ITEM_ID, &stat("Magic Piercing")).unwrap();
-    edit_watch(&mut raw, DEFAULT_ITEM_ID, &stat("Magic Amplification")).unwrap();
-    let last = edit_watch(&mut raw, DEFAULT_ITEM_ID, &stat("Ignore Magic Resistance"));
-    assert_eq!(last.unwrap_err().to_string(), "Pick at least one stat");
+    for name in ["Magic Piercing", "Magic Amplification", "Ignore Magic Resistance"] {
+        edit_watch(&mut raw, DEFAULT_ITEM_ID, &stat(name)).unwrap();
+    }
+    let stats = raw["watches"][0]["rules"]["allowedStats"].as_array().unwrap();
+    assert_eq!(stats.len(), 5, "Without a pick every stat counts again");
     edit_watch(&mut raw, 5, &WatchEdit::Remove).unwrap();
     assert_eq!(raw["watches"].as_array().unwrap().len(), 1);
     edit_watch(&mut raw, DEFAULT_ITEM_ID, &WatchEdit::Remove).unwrap();
     assert_eq!(raw["watches"], json!([]));
+}
+
+#[test]
+fn support_options_and_stats_can_be_picked_for_an_item_added_in_game() {
+    use super::store::{edit_watch, watch_rows, Row, WatchEdit};
+    use super::tooltip::TooltipDetail;
+    let mut raw = json!({"enabled": true, "intervalSeconds": 60, "watches": [
+        {"id": 981020, "name": "Occult Mahtnan Staff (Mythical)"}, {"id": 20, "name": "Item 20"},
+    ]});
+    assert!(watch_rows(&raw["watches"][1]).is_none(), "Only gear with support options has buttons");
+    assert!(edit_watch(&mut raw, 20, &WatchEdit::Pick(Row::Rank, "V".into())).is_err());
+
+    for (row, name) in [
+        (Row::Option, "Cruel Curse"), (Row::Option, "Storm Suppressor"), (Row::Rank, "IV"), (Row::Rank, "V"),
+        (Row::Stat, "Magic Amplification"), (Row::Stat, "Magic Crit Power"),
+    ] {
+        edit_watch(&mut raw, 981020, &WatchEdit::Pick(row, name.into())).unwrap();
+    }
+    let rules: EquipmentRules = serde_json::from_value(raw["watches"][0]["rules"].clone()).unwrap();
+    let fits = |support_passivity, support_rolls| matches_rules(&rules, &TooltipDetail { support_passivity, support_rolls });
+    assert!(fits(5140020, [5100010, 5100040]), "Cruel Curse V");
+    assert!(fits(5160087, [5100008, 5100008]), "Storm Suppressor IV, twice the same stat");
+    assert!(!fits(5140018, [5100010, 5100040]), "Cruel Curse III");
+    assert!(!fits(5140013, [5100010, 5100040]), "Magic Storm V");
+    assert!(!fits(5140020, [5100010, 5100045]), "Crit Factor wasn't picked");
+}
+
+#[test]
+fn every_item_offers_only_options_and_stats_that_exist() {
+    use super::catalog::{possible_rolls, SUPPORT_ROLL_STAT_FAMILIES};
+    let mut options = HashSet::new();
+    let items: Vec<u32> = (981002..=981083).step_by(3).collect();
+    for id in &items {
+        let (names, stats) = possible_rolls(*id).unwrap();
+        options.extend(names.iter().flat_map(|(_, ids)| *ids));
+        let weapon_or_hands = *id <= 981038 || (981056..=981068).contains(id);
+        assert_eq!(stats.len(), if weapon_or_hands { 5 } else { 8 }, "{id}");
+        assert!(stats.iter().all(|stat| SUPPORT_ROLL_STAT_FAMILIES.contains(stat)));
+    }
+    assert_eq!((items.len(), options.len()), (28, 81));
+    assert!(options.iter().all(|id| is_support_option(*id as i32)));
+    assert_eq!(possible_rolls(981020).unwrap().1[0], "Magic Amplification");
+    assert_eq!(possible_rolls(981071).unwrap().1[0], "Physical Resistance");
+    assert!(possible_rolls(981021).is_none());
 }

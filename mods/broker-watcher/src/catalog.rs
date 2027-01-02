@@ -76,6 +76,72 @@ pub const SUPPORT_ROLL_STAT_FAMILIES: [&str; 18] = [
     "Crit Resist Factor",
 ];
 
+/// A Support Option by name, with its passivity IDs for the ranks III, IV and V.
+pub type SupportOption = (&'static str, [u32; 3]);
+pub const RANKS: [&str; 3] = ["III", "IV", "V"];
+
+const WEAPON_OPTIONS: [SupportOption; 9] = [
+    ("Magic Storm", [5140007, 5140010, 5140013]),
+    ("Cruel Curse", [5140018, 5140019, 5140020]),
+    ("Heavy Blow", [5140027, 5140030, 5140033]),
+    ("Mark of Annihilation", [5140048, 5140049, 5140050]),
+    ("Blood Oath", [5140057, 5140060, 5140063]),
+    ("Hymn of Courage", [5140068, 5140069, 5140070]),
+    ("Destruction King", [5160010, 5160011, 5160012]),
+    ("Storm Suppressor", [5160085, 5160087, 5160089]),
+    ("Chop-Chop Strike", [5160097, 5160100, 5160103]),
+];
+const BODY_OPTIONS: [SupportOption; 6] = [
+    ("Survivalist", [5150018, 5150019, 5150020]),
+    ("Perfection", [5150023, 5150024, 5150025]),
+    ("Sacred Guardian", [5150028, 5150029, 5150030]),
+    ("Optimized Reflexes", [5150033, 5150034, 5150035]),
+    ("Crisis Manager", [5150038, 5150039, 5150040]),
+    ("Hymn of Faith", [5150043, 5150044, 5150045]),
+];
+const HAND_OPTIONS: [SupportOption; 5] = [
+    ("Veteran's Tribute", [5140103, 5140104, 5140105]),
+    ("Combat Essence", [5140110, 5140112, 5140114]),
+    ("War Drums", [5140133, 5140134, 5140135]),
+    ("Oath of Desire", [5160202, 5160203, 5160204]),
+    ("No Retreat", [5160265, 5160266, 5160267]),
+];
+const FOOT_OPTIONS: [SupportOption; 7] = [
+    ("Lucidity", [5150053, 5150054, 5150055]),
+    ("Inverted Result", [5150063, 5150064, 5150065]),
+    ("Hairsbreadth", [5150068, 5150069, 5150070]),
+    ("Breath of Life", [5150073, 5150074, 5150075]),
+    ("Lightning Speed", [5150078, 5150079, 5150080]),
+    ("Last Stand", [5150083, 5150084, 5150085]),
+    ("Mage Song", [5150088, 5150089, 5150090]),
+];
+/// The Dauntless (physical) ones of the items above. The others are Occult (magic).
+const DAUNTLESS: [u32; 13] = [
+    981002, 981005, 981008, 981011, 981017, 981032, 981038, 981041, 981047, 981056, 981062, 981071,
+    981077,
+];
+
+/// The Support Options and the support roll stats an item can have
+/// (`RandomEquipmentTemplate`), or nothing for an item without them.
+pub fn possible_rolls(item_id: u32) -> Option<(&'static [SupportOption], Vec<&'static str>)> {
+    if !is_supported_mahtnan_item(item_id) {
+        return None;
+    }
+    let (options, attack): (&[SupportOption], bool) = match item_id {
+        ..=981038 => (&WEAPON_OPTIONS, true),
+        ..=981053 => (&BODY_OPTIONS, false),
+        ..=981068 => (&HAND_OPTIONS, true),
+        _ => (&FOOT_OPTIONS, false),
+    };
+    let magic = usize::from(!DAUNTLESS.contains(&item_id));
+    let stats: Vec<usize> = if attack {
+        vec![magic, 2 + magic, 4 + magic, 6 + magic, 8]
+    } else {
+        std::iter::once(9 + magic).chain(11..18).collect()
+    };
+    Some((options, stats.into_iter().map(|at| SUPPORT_ROLL_STAT_FAMILIES[at]).collect()))
+}
+
 pub fn is_supported_mahtnan_item(item_id: u32) -> bool {
     MYTHICAL_MAHTNAN_ITEMS.binary_search(&item_id).is_ok()
 }

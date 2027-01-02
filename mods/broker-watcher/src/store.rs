@@ -1,7 +1,7 @@
 //! Validated settings schema, and the changes the settings page makes.
 
 use crate::catalog::{
-    default_981035_watch, is_valid_stat_name, SUPPORT_ROLL_STAT_FAMILIES,
+    default_981035_watch, is_valid_stat_name, possible_rolls, RANKS,
 };
 use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -138,33 +138,111 @@ pub fn parse_settings_value(value: &Value) -> Result<SettingsDoc> {
     Ok(doc)
 }
 
+/// The button that takes back every pick of its row.
+pub const ANY: &str = "Any";
+
+/// The rows of buttons for one watched item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Row {
+    Option,
+    Rank,
+    Stat,
+}
+
 /// A change to one watched item, made on the settings page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WatchEdit {
     Remove,
-    /// Pick a stat, or stop picking it.
-    Stat(String),
+    /// Pick a button of a row, or stop picking it.
+    Pick(Row, String),
+}
+
+/// The names in each row that an item can have, and whether its rules accept them.
+struct Picks([Vec<(&'static str, bool)>; 3]);
+
+impl Picks {
+    fn read(id: u32, rules: Option<&EquipmentRules>) -> Option<Self> {
+        let (options, stats) = possible_rolls(id)?;
+        let accepted = rules.map(EquipmentRules::accepted_passivities);
+        let takes = |id: &u32| accepted.as_ref().is_none_or(|ids| ids.contains(id));
+        Some(Self([
+            options.iter().map(|(name, ids)| (*name, ids.iter().any(takes))).collect(),
+            (0..RANKS.len()).map(|rank| (RANKS[rank], options.iter().any(|(_, ids)| takes(&ids[rank])))).collect(),
+            stats.iter().map(|stat| (*stat, rules.is_none_or(|rules| rules.allowed_stats.iter().any(|s| s == stat)))).collect(),
+        ]))
+    }
+
+    fn press(&mut self, row: Row, name: &str) -> Result<()> {
+        let row = &mut self.0[row as usize];
+        // While everything counts, no button is lit. The first press picks only that one.
+        let any = row.iter().all(|(_, on)| *on);
+        if name == ANY {
+            row.iter_mut().for_each(|(_, on)| *on = true);
+            return Ok(());
+        }
+        if any {
+            row.iter_mut().for_each(|(_, on)| *on = false);
+        }
+        let (_, on) = row.iter_mut().find(|(known, _)| *known == name).context("This item can't have that")?;
+        *on = !*on;
+        if row.iter().all(|(_, on)| !*on) {
+            row.iter_mut().for_each(|(_, on)| *on = true);
+        }
+        Ok(())
+    }
+
+    fn rules(&self, id: u32) -> Option<EquipmentRules> {
+        let [options, ranks, stats] = &self.0;
+        if self.0.iter().flatten().all(|(_, on)| *on) {
+            return None;
+        }
+        let ids: Vec<u32> = possible_rolls(id)?
+            .0
+            .iter()
+            .zip(options)
+            .filter(|(_, (_, on))| *on)
+            .flat_map(|((_, ids), _)| ids.iter().zip(ranks).filter(|(_, (_, on))| *on).map(|(id, _)| *id))
+            .collect();
+        let names = |row: &[(&str, bool)]| {
+            let on = row.iter().filter(|(_, on)| *on).map(|(name, _)| *name);
+            if row.iter().all(|(_, on)| *on) { ANY.into() } else { on.collect::<Vec<_>>().join(", ") }
+        };
+        Some(EquipmentRules {
+            support_passivity_id: *ids.first()?,
+            support_name: format!("{} {}", names(options), names(ranks)),
+            roll_count: 2,
+            allowed_stats: stats.iter().filter(|(_, on)| *on).map(|(name, _)| (*name).into()).collect(),
+            support_passivity_ids: (ids.len() > 1).then_some(ids),
+        })
+    }
+}
+
+/// The buttons of each row for the settings page, and which are lit. Nothing for an item that
+/// has no support options.
+pub fn watch_rows(watch: &Value) -> Option<[(Row, Vec<(&'static str, bool)>); 3]> {
+    let id = watch["id"].as_u64()?.try_into().ok()?;
+    let rules = serde_json::from_value::<Option<EquipmentRules>>(watch["rules"].clone()).ok()?;
+    let Picks([options, ranks, stats]) = Picks::read(id, rules.as_ref())?;
+    Some([(Row::Option, options), (Row::Rank, ranks), (Row::Stat, stats)].map(|(row, names)| {
+        let any = names.iter().all(|(_, on)| *on);
+        let names = names.into_iter().map(|(name, on)| (name, on && !any));
+        (row, std::iter::once((ANY, any)).chain(names).collect())
+    }))
 }
 
 pub fn edit_watch(raw: &mut Value, id: u32, edit: &WatchEdit) -> Result<()> {
     let mut doc = parse_settings_value(raw)?;
     match edit {
         WatchEdit::Remove => doc.watches.retain(|watch| watch.id != id),
-        WatchEdit::Stat(name) => {
-            let picked = &mut doc
+        WatchEdit::Pick(row, name) => {
+            let watch = doc
                 .watches
                 .iter_mut()
                 .find(|watch| watch.id == id)
-                .and_then(|watch| watch.rules.as_mut())
-                .context("This item is no longer on the list")?
-                .allowed_stats;
-            if picked.contains(name) {
-                ensure!(picked.len() > 1, "Pick at least one stat");
-                picked.retain(|stat| stat != name);
-            } else {
-                picked.push(name.clone());
-                picked.sort_by_key(|stat| SUPPORT_ROLL_STAT_FAMILIES.iter().position(|s| s == stat));
-            }
+                .context("This item is no longer on the list")?;
+            let mut picks = Picks::read(id, watch.rules.as_ref()).context("This item has no support options")?;
+            picks.press(*row, name)?;
+            watch.rules = picks.rules(id);
         }
     }
     validate_settings_doc(&doc)?;
