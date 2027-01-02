@@ -10,9 +10,15 @@ use std::{
     sync::atomic::{AtomicBool, Ordering as Memory},
 };
 
-const MAX_CHOICES: usize = 250_000;
-const MAX_UB_CELLS: usize = 4_000_000;
-const LOG_SLACK: f64 = 1e-4;
+/// How many of the most promising sets are followed, in a first and a second pass.
+const WIDTHS: [usize; 2] = [200, 4_000];
+/// Lines tried to find a good set, and how many of them are kept to rule out other sets.
+const ROUNDS: usize = 16;
+const LINES: usize = 3;
+/// A logarithm of the damage this close to a limit needs no better limit.
+const CLOSE: f64 = 2e-5;
+/// Largest size of a table.
+const MAX_CELLS: usize = 600_000;
 /// Length of the fight that temporary bonuses are averaged over.
 const FIGHT_SECONDS: usize = 210;
 
@@ -427,24 +433,44 @@ fn collection(input: &Input, selection: &[(Id, &[Id])]) -> Choice {
     }
 }
 
+/// What a set is worth: for healers the magic defence, then the logarithm of the damage, or the
+/// main bonus without a damage model.
+type Worth = (f64, f64);
+/// Magic defence this close is the same.
+const SAME: f64 = 1e-6;
+
+fn plus(a: Worth, b: Worth) -> Worth {
+    (a.0 + b.0, a.1 + b.1)
+}
+fn ahead(a: Worth, b: Worth) -> bool {
+    a.0 > b.0 + SAME || a.0 >= b.0 - SAME && a.1 > b.1
+}
+/// Not below either of them.
+fn most(a: Worth, b: Worth) -> Worth {
+    if a.0 > b.0 + SAME {
+        a
+    } else if b.0 > a.0 + SAME {
+        b
+    } else {
+        (a.0.max(b.0), a.1.max(b.1))
+    }
+}
+
 struct Context<'a> {
     input: &'a Input<'a>,
     relevant: Vec<usize>,
-    col_relevant: Vec<usize>,
     primary: usize,
-    weights: Option<Values>,
     thresholds: [Option<f64>; STATS.len()],
-    safe: bool,
     stop: &'a AtomicBool,
 }
 
-impl<'a> Context<'a> {
+impl Context<'_> {
     fn check_stop(&self) -> Result<()> {
         ensure!(!self.stop.load(Memory::Relaxed), "Selection replaced by a newer one");
         Ok(())
     }
 
-    fn dominates(&self, a: &Choice, b: &Choice, stats: &[usize]) -> bool {
+    fn dominates(&self, a: &Choice, b: &Choice) -> bool {
         if self.input.mode.healer_support {
             let mdef = Stat::MagicalDefense as usize;
             if !approx_ge(a.effects.additive[mdef], b.effects.additive[mdef], mdef)
@@ -457,32 +483,23 @@ impl<'a> Context<'a> {
             }
         }
         if self.input.model.is_some() {
-            if !stats.iter().all(|&i| {
+            if !self.relevant.iter().all(|&i| {
                 approx_ge(a.effects.additive[i], b.effects.additive[i], i)
                     && approx_ge(a.effects.rep_lo(i), b.effects.rep_lo(i), i)
             }) {
                 return false;
             }
-            if self.safe
-                && stats.iter().any(|&i| {
-                    self.thresholds[i].is_some_and(|t| a.effects.additive[i] - b.effects.additive[i] >= t)
-                })
-            {
+            if self.relevant.iter().any(|&i| {
+                self.thresholds[i].is_some_and(|t| a.effects.additive[i] - b.effects.additive[i] >= t)
+            }) {
                 return true;
             }
-            if !tie_dominates(&a.effects, &b.effects, self.input.mode.magical) {
-                return false;
+        } else {
+            match check_metric(&a.effects, &b.effects, self.primary) {
+                MetricWin::Worse => return false,
+                MetricWin::Strict => return true,
+                MetricWin::Tied => {}
             }
-            let prio = tie_priority_cmp(&a.effects, &b.effects, self.input.mode.magical);
-            if prio != Ordering::Equal {
-                return prio == Ordering::Greater;
-            }
-            return a.tie(b) != Ordering::Less;
-        }
-        match check_metric(&a.effects, &b.effects, self.primary) {
-            MetricWin::Worse => return false,
-            MetricWin::Strict => return true,
-            MetricWin::Tied => {}
         }
         if !tie_dominates(&a.effects, &b.effects, self.input.mode.magical) {
             return false;
@@ -494,250 +511,200 @@ impl<'a> Context<'a> {
         a.tie(b) != Ordering::Less
     }
 
-    fn card_add_ub(&self, effects: &Effects) -> f64 {
-        if let Some(w) = &self.weights {
-            self.relevant
-                .iter()
-                .map(|&i| w[i] * effects.additive[i])
-                .sum()
-        } else {
-            effects.additive[self.primary].max(0.)
+    /// Adds a set unless one of the others is at least as good with whatever comes later.
+    fn insert(&self, front: &mut Vec<Choice>, next: Choice) {
+        if !front.iter().any(|old| self.dominates(old, &next)) {
+            front.retain(|old| !self.dominates(&next, old));
+            front.push(next);
         }
     }
 
-    fn card_rank(&self, effects: &Effects) -> (f64, f64) {
-        let mdef = Stat::MagicalDefense as usize;
-        let first = if self.input.mode.healer_support {
-            effects.value(mdef)
-        } else {
-            0.
-        };
-        let second = if let Some(w) = &self.weights {
-            self.relevant.iter().map(|&i| w[i] * effects.value(i)).sum()
-        } else if self.input.model.is_some() {
-            self.relevant.iter().map(|&i| effects.value(i)).sum()
-        } else {
-            effects.value(self.primary)
-        };
-        (first, second)
-    }
-}
-
-#[derive(Clone, Copy, Default)]
-struct Incumbent {
-    healer_support: bool,
-    has_model: bool,
-    mdef: f64,
-    score: f64,
-    primary: f64,
-}
-
-impl Incumbent {
-    fn from_pair(ctx: &Context, deck: &Choice, col: &Choice) -> Self {
-        let mut inc = Self {
-            healer_support: ctx.input.mode.healer_support,
-            has_model: ctx.input.model.is_some(),
-            mdef: f64::NEG_INFINITY,
-            score: f64::NEG_INFINITY,
-            primary: f64::NEG_INFINITY,
-        };
-        inc.update_effects(ctx, &deck.effects.merged(&col.effects));
-        inc
-    }
-    fn update(&mut self, ctx: &Context, deck: &Choice, col: &Choice) {
-        let combined = deck.effects.merged(&col.effects);
-        self.update_effects(ctx, &combined);
-    }
-    fn update_effects(&mut self, ctx: &Context, combined: &Effects) {
-        if let Some(model) = ctx.input.model {
-            let score = model.score(&combined.values());
-            if self.healer_support {
-                let mdef = combined.value(Stat::MagicalDefense as usize);
-                match score_cmp(mdef, self.mdef) {
-                    Ordering::Greater => {
-                        self.mdef = mdef;
-                        self.score = score;
-                    }
-                    Ordering::Equal if score > self.score => {
-                        self.mdef = mdef;
-                        self.score = score;
-                    }
-                    _ => {}
-                }
-            } else if score > self.score {
-                self.score = score;
-            }
-        } else {
-            let val = combined.value(ctx.primary);
-            if val > self.primary {
-                self.primary = val;
-            }
+    /// The same for sets that replace different stats. Those can't be compared.
+    fn fronts(&self, choices: Vec<Choice>) -> Vec<Choice> {
+        let mut fronts = BTreeMap::<u16, Vec<Choice>>::new();
+        for choice in choices {
+            let mask = rep_mask(&choice.effects, &self.relevant);
+            self.insert(fronts.entry(mask).or_default(), choice);
         }
+        fronts.into_values().flatten().collect()
     }
-    fn prunes(&self, mdef_ub: Option<f64>, score_ub: Option<f64>, primary_ub: Option<f64>) -> bool {
-        if self.has_model && self.healer_support {
-            let Some(m_ub) = mdef_ub else {
-                return false;
+
+    fn worth(&self, effects: &Effects) -> Worth {
+        (
+            if self.input.mode.healer_support {
+                effects.value(Stat::MagicalDefense as usize)
+            } else {
+                0.
+            },
+            self.input.model.map_or_else(
+                || effects.value(self.primary),
+                |model| model.score(&effects.values()).ln(),
+            ),
+        )
+    }
+
+    /// Whether a set worth at most `limit` is certainly worse. Equally good sets are not: the
+    /// tie rules decide between those.
+    fn beaten(&self, limit: Worth, best: Worth) -> bool {
+        let room = if self.input.model.is_some() {
+            1e-9 + 2. * EPSILON * (-best.1).exp()
+        } else {
+            10. * EPSILON
+        };
+        limit.0 < best.0 - SAME / 10. || limit.0 <= best.0 + SAME / 10. && limit.1 < best.1 - room
+    }
+
+    fn along(&self, slopes: &Values, bonus: impl Fn(usize) -> f64) -> Worth {
+        (
+            if self.input.mode.healer_support {
+                bonus(Stat::MagicalDefense as usize)
+            } else {
+                0.
+            },
+            self.relevant.iter().map(|&i| slopes[i] * bonus(i)).sum(),
+        )
+    }
+
+    /// The most these effects add to other ones on a line. Of several replacing effects only the
+    /// lowest counts, so this can be too much but never too little.
+    fn share(&self, slopes: &Values, effects: &Effects) -> Worth {
+        self.along(slopes, |i| effects.additive[i] + effects.rep_lo(i).max(0.))
+    }
+}
+
+/// The best set found so far.
+struct Best {
+    worth: Worth,
+    deck: Choice,
+    collection: Choice,
+}
+impl Best {
+    fn offer(&mut self, ctx: &Context, deck: &Choice, collection: &Choice) {
+        let worth = ctx.worth(&deck.effects.merged(&collection.effects));
+        if ahead(worth, self.worth) {
+            *self = Self {
+                worth,
+                deck: deck.clone(),
+                collection: collection.clone(),
             };
-            if m_ub < self.mdef - 10. * EPSILON {
-                return true;
-            }
-            if m_ub <= self.mdef + EPSILON {
-                return score_ub.is_some_and(|s_ub| s_ub < self.score - EPSILON);
-            }
-            return false;
         }
-        if self.has_model {
-            return score_ub.is_some_and(|s_ub| s_ub < self.score - EPSILON);
-        }
-        primary_ub.is_some_and(|p_ub| p_ub < self.primary - 10. * EPSILON)
     }
 }
 
+/// The cards of one category. At most one of them fits in a deck.
 struct DeckStep {
+    property: Id,
     options: Vec<Choice>,
     is_last_in_prop: bool,
 }
 
-struct DeckKnapsack {
-    slots: usize,
-    prop_cap: usize,
-    cost: usize,
-    s_stride: usize,
-    p_stride: usize,
-    step_stride: usize,
-    table: Vec<f64>,
+fn mark_last(steps: &mut [DeckStep]) {
+    for i in 0..steps.len() {
+        steps[i].is_last_in_prop = steps
+            .get(i + 1)
+            .is_none_or(|next| next.property != steps[i].property);
+    }
 }
 
-impl DeckKnapsack {
-    fn build(
-        steps: &[DeckStep],
-        slots: usize,
-        prop_cap: usize,
-        cost: usize,
-        max_cells: usize,
-        card_val: impl Fn(&Choice) -> f64,
-    ) -> Option<Self> {
-        let num_steps = steps.len();
-        let p_stride = cost.checked_add(1)?;
-        let s_stride = prop_cap.checked_add(1)?.checked_mul(p_stride)?;
-        let step_stride = slots.checked_add(1)?.checked_mul(s_stride)?;
-        let total = num_steps.checked_add(1)?.checked_mul(step_stride)?;
-        if total > max_cells {
-            return None;
-        }
-        let mut table = vec![0.; total];
-        for step in (0..num_steps).rev() {
-            let mut choices: Vec<(usize, f64)> = steps[step]
+/// The most that cards from a step on can add on a line, for every number of free slots, free
+/// places in the property and free cost.
+struct Table {
+    slots: usize,
+    same: usize,
+    cost: usize,
+    /// Costs are counted in steps of this, rounded in favor of the cards, to keep it small.
+    unit: Id,
+    cells: Vec<Worth>,
+}
+impl Table {
+    fn build(steps: &[DeckStep], limits: Limits, share: impl Fn(&Choice) -> Worth) -> Option<Self> {
+        let slots = limits.slots.min(steps.len());
+        let same = slots.min(limits.duplicates);
+        let dear = steps.iter().flat_map(|s| &s.options).map(|o| o.cost).max().unwrap_or(0);
+        let total = limits.cost.min(dear.saturating_mul(slots as Id));
+        let rest = (steps.len() + 1)
+            .checked_mul(slots + 1)?
+            .checked_mul(same + 1)
+            .filter(|&rest| rest <= MAX_CELLS)?;
+        let most_costs = MAX_CELLS / rest;
+        let unit = if (total as usize) < most_costs { 1 } else { total / most_costs as Id + 1 };
+        let cost = (total / unit) as usize;
+        let mut table = Self { slots, same, cost, unit, cells: vec![(0., 0.); (cost + 1) * rest] };
+        for (step, info) in steps.iter().enumerate().rev() {
+            let options: Vec<(usize, Worth)> = info
                 .options
                 .iter()
-                .filter_map(|opt| {
-                    let v = card_val(opt);
-                    (v > 0.).then_some((opt.cost as usize, v))
-                })
+                .map(|o| ((o.cost / unit) as usize, share(o)))
+                .filter(|&(_, worth)| ahead(worth, (0., 0.)))
                 .collect();
-            choices.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.total_cmp(&a.1)));
-            let mut pareto: Vec<(usize, f64)> = Vec::with_capacity(choices.len());
-            let mut best_v = 0.;
-            for (c, v) in choices {
-                if v > best_v {
-                    best_v = v;
-                    if let Some(last) = pareto.last_mut().filter(|p| p.0 == c) {
-                        last.1 = v;
-                    } else {
-                        pareto.push((c, v));
-                    }
-                }
-            }
-            let cur_base = step * step_stride;
-            let next_base = (step + 1) * step_stride;
-            let last_in_prop = steps[step].is_last_in_prop;
             for sl in 0..=slots {
-                for pl in 0..=prop_cap {
-                    let next_pl_skip = if last_in_prop { prop_cap } else { pl };
-                    let skip_off = next_base + sl * s_stride + next_pl_skip * p_stride;
-                    let cur_off = cur_base + sl * s_stride + pl * p_stride;
-                    if sl == 0 || pl == 0 || pareto.is_empty() {
-                        table.copy_within(skip_off..skip_off + p_stride, cur_off);
+                for pl in 0..=same {
+                    let here = table.index(step, sl, pl);
+                    let skip = table.index(step + 1, sl, if info.is_last_in_prop { same } else { pl });
+                    table.cells.copy_within(skip..=skip + cost, here);
+                    if sl == 0 || pl == 0 {
                         continue;
                     }
-                    let next_pl_pick = if last_in_prop { prop_cap } else { pl - 1 };
-                    let pick_off = next_base + (sl - 1) * s_stride + next_pl_pick * p_stride;
-                    for cl in 0..=cost {
-                        let mut best = table[skip_off + cl];
-                        for &(oc, ov) in &pareto {
-                            if oc > cl {
-                                break;
-                            }
-                            let cand = ov + table[pick_off + cl - oc];
-                            if cand > best {
-                                best = cand;
-                            }
+                    let next = if info.is_last_in_prop { same } else { pl - 1 };
+                    let pick = table.index(step + 1, sl - 1, next);
+                    for &(price, worth) in &options {
+                        for cl in price..=cost {
+                            let with = plus(worth, table.cells[pick + cl - price]);
+                            table.cells[here + cl] = most(table.cells[here + cl], with);
                         }
-                        table[cur_off + cl] = best;
                     }
                 }
             }
         }
-        Some(Self {
-            slots,
-            prop_cap,
-            cost,
-            s_stride,
-            p_stride,
-            step_stride,
-            table,
-        })
+        Some(table)
     }
 
-    #[inline]
-    fn get(&self, step: usize, sl: usize, pl: usize, cl: usize) -> f64 {
-        self.table[step * self.step_stride + sl * self.s_stride + pl * self.p_stride + cl]
+    fn index(&self, step: usize, sl: usize, pl: usize) -> usize {
+        ((step * (self.slots + 1) + sl) * (self.same + 1) + pl) * (self.cost + 1)
+    }
+    fn at(&self, step: usize, sl: usize, pl: usize, cl: Id) -> Worth {
+        let cl = ((cl / self.unit) as usize).min(self.cost);
+        self.cells[self.index(step, sl.min(self.slots), pl.min(self.same)) + cl]
     }
 
-    fn recover(&self, steps: &[DeckStep], card_val: impl Fn(&Choice) -> f64) -> Choice {
-        let mut out = Choice::default();
-        let (mut sl, mut pl, mut cl) = (self.slots, self.prop_cap, self.cost);
+    /// The deck that adds the most on the line.
+    fn pick(&self, steps: &[DeckStep], limits: Limits, share: impl Fn(&Choice) -> Worth) -> Choice {
+        let mut deck = Choice::default();
+        let mut pl = self.same;
         for (step, info) in steps.iter().enumerate() {
-            let target = self.get(step, sl, pl, cl);
-            let next_pl_skip = if info.is_last_in_prop {
-                self.prop_cap
-            } else {
-                pl
-            };
-            let skip_val = self.get(step + 1, sl, next_pl_skip, cl);
-            if sl > 0 && pl > 0 && skip_val < target - 1e-12 {
-                let next_pl_pick = if info.is_last_in_prop {
-                    self.prop_cap
-                } else {
-                    pl - 1
-                };
-                let mut best_opt: Option<&Choice> = None;
-                let mut best_val = f64::NEG_INFINITY;
-                for opt in &info.options {
-                    let oc = opt.cost as usize;
-                    if oc <= cl {
-                        let v = card_val(opt).max(0.);
-                        let total = v + self.get(step + 1, sl - 1, next_pl_pick, cl - oc);
-                        if total > best_val {
-                            best_val = total;
-                            best_opt = Some(opt);
-                        }
+            let (sl, cl) = (limits.slots - deck.ids.len(), limits.cost - deck.cost);
+            let after = |pl: usize| if info.is_last_in_prop { self.same } else { pl };
+            let mut best = (self.at(step + 1, sl, after(pl), cl), None);
+            if sl > 0 && pl > 0 {
+                for option in info.options.iter().filter(|o| o.cost <= cl) {
+                    let rest = self.at(step + 1, sl - 1, after(pl - 1), cl - option.cost);
+                    let worth = plus(share(option), rest);
+                    if ahead(worth, best.0) {
+                        best = (worth, Some(option));
                     }
                 }
-                if let Some(opt) = best_opt {
-                    out = out.merged(opt);
-                    sl -= 1;
-                    cl -= opt.cost as usize;
-                    pl = next_pl_pick;
-                    continue;
-                }
             }
-            pl = next_pl_skip;
+            if let Some(option) = best.1 {
+                deck = deck.merged(option);
+                pl -= 1;
+            }
+            pl = after(pl);
         }
-        out
+        deck
     }
 }
+
+/// Not above either of two limits for the same sets.
+fn lower(a: Worth, b: Worth) -> Worth {
+    if a.0 < b.0 - SAME {
+        a
+    } else if b.0 < a.0 - SAME {
+        b
+    } else {
+        (a.0.min(b.0), a.1.min(b.1))
+    }
+}
+const NO_LIMIT: Worth = (f64::INFINITY, f64::INFINITY);
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum CollectionPlacement {
@@ -755,154 +722,406 @@ struct ColOption {
     procs: Vec<(Id, Vec<f64>)>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct ColState {
     choice: Choice,
     base_effects: Effects,
     proc_groups: Vec<(Id, Vec<f64>)>,
 }
 
-fn col_insert(
-    ctx: &Context,
-    table: &mut BTreeMap<(usize, u16, Vec<(Id, Vec<u64>)>), Vec<ColState>>,
-    next: ColState,
-) {
-    let mask = rep_mask(&next.choice.effects, &ctx.col_relevant);
-    let sig: Vec<(Id, Vec<u64>)> = next
-        .proc_groups
-        .iter()
-        .map(|(g, vec)| {
-            (
-                *g,
-                vec.iter()
-                    .map(|&v| if v == 0. { 0.0_f64.to_bits() } else { v.to_bits() })
-                    .collect(),
-            )
-        })
-        .collect();
-    let front = table
-        .entry((next.choice.ids.len(), mask, sig))
-        .or_default();
-    if front
-        .iter()
-        .any(|old| ctx.dominates(&old.choice, &next.choice, &ctx.col_relevant))
-    {
-        return;
-    }
-    front.retain(|old| !ctx.dominates(&next.choice, &old.choice, &ctx.col_relevant));
-    front.push(next);
+/// The collection effects to choose from. Those the player picked come first and are always on.
+struct Sets {
+    options: Vec<ColOption>,
+    proc_stats: Vec<usize>,
+    last_use: BTreeMap<Id, usize>,
+    pinned: ColState,
+    /// The first option that is not pinned.
+    from: usize,
+    /// How many more fit besides the pinned ones.
+    free: usize,
 }
-
-fn finalize_col_state(
-    state: &mut ColState,
-    step: usize,
-    last_use: &BTreeMap<Id, usize>,
-    proc_stats: &[usize],
-) {
-    let mut kept = Vec::with_capacity(state.proc_groups.len());
-    for (g, vec) in state.proc_groups.drain(..) {
-        if last_use[&g] <= step {
-            for (k, &stat_idx) in proc_stats.iter().enumerate() {
-                state.base_effects.additive[stat_idx] += vec[k];
+impl Sets {
+    fn new(ctx: &Context, mut options: Vec<ColOption>, proc_stats: Vec<usize>) -> Self {
+        let input = ctx.input;
+        let mut pinned = ColState::default();
+        let limit = if input.manage { input.limits.combinations } else { 0 };
+        if !input.manage {
+            // What is on stays on.
+            if let Some(fixed) = options.pop() {
+                pinned.choice.retained = fixed.retained;
+                pinned.choice.effects = fixed.standalone;
             }
-        } else {
-            kept.push((g, vec));
         }
-    }
-    state.proc_groups = kept;
-    state.choice.effects = state.base_effects.clone();
-    for (_, vec) in &state.proc_groups {
-        for (k, &stat_idx) in proc_stats.iter().enumerate() {
-            state.choice.effects.additive[stat_idx] += vec[k];
-        }
-    }
-}
-
-fn merge_col_state(
-    state: &ColState,
-    opt: &ColOption,
-    step: usize,
-    last_use: &BTreeMap<Id, usize>,
-    proc_stats: &[usize],
-) -> ColState {
-    let mut ids = state.choice.ids.clone();
-    ids.push(opt.id);
-    ids.sort_unstable();
-    let mut base_effects = state.base_effects.merged(&opt.base_effects);
-    let mut new_groups = Vec::new();
-    let (mut i, mut j) = (0, 0);
-    let a = &state.proc_groups;
-    let b = &opt.procs;
-    while i < a.len() || j < b.len() {
-        let (g, vec) = match (a.get(i), b.get(j)) {
-            (Some((ga, va)), Some((gb, vb))) if ga == gb => {
-                i += 1;
-                j += 1;
-                let merged: Vec<f64> = va.iter().zip(vb).map(|(x, y)| x.min(*y)).collect();
-                (*ga, merged)
-            }
-            (Some((ga, va)), Some((gb, _))) if ga < gb => {
-                i += 1;
-                (*ga, va.clone())
-            }
-            (Some((ga, va)), None) => {
-                i += 1;
-                (*ga, va.clone())
-            }
-            (_, Some((gb, vb))) => {
-                j += 1;
-                (*gb, vb.clone())
-            }
-            _ => unreachable!(),
+        let rank = |opt: &ColOption| {
+            let at = |stat: usize| opt.standalone.value(stat);
+            (at(Stat::MagicalDefense as usize), at(ctx.primary))
         };
-        if last_use[&g] <= step {
-            for (k, &stat_idx) in proc_stats.iter().enumerate() {
-                base_effects.additive[stat_idx] += vec[k];
+        options.sort_by(|a, b| {
+            let (ra, rb) = (rank(a), rank(b));
+            a.placement
+                .cmp(&b.placement)
+                .then_with(|| rb.0.total_cmp(&ra.0))
+                .then_with(|| rb.1.total_cmp(&ra.1))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        let from = options
+            .iter()
+            .take_while(|opt| opt.placement <= CollectionPlacement::Secondary)
+            .count()
+            .min(limit);
+        let mut sets = Self {
+            options,
+            proc_stats,
+            last_use: BTreeMap::new(),
+            pinned,
+            from,
+            free: limit - from,
+        };
+        sets.number();
+        for idx in 0..from {
+            sets.pinned = sets.with(&sets.pinned, idx);
+        }
+        sets
+    }
+
+    /// After a change in the options.
+    fn number(&mut self) {
+        self.last_use.clear();
+        for (idx, opt) in self.options.iter().enumerate() {
+            for &(group, _) in &opt.procs {
+                self.last_use.insert(group, idx);
             }
-        } else {
-            new_groups.push((g, vec));
         }
     }
-    let mut effects = base_effects.clone();
-    for (_, vec) in &new_groups {
-        for (k, &stat_idx) in proc_stats.iter().enumerate() {
-            effects.additive[stat_idx] += vec[k];
+
+    /// The state with one more option.
+    fn with(&self, state: &ColState, step: usize) -> ColState {
+        let opt = &self.options[step];
+        let mut ids = state.choice.ids.clone();
+        ids.push(opt.id);
+        ids.sort_unstable();
+        // Of the temporary bonuses that share a place only the lowest counts.
+        let mut groups: BTreeMap<Id, Vec<f64>> = state.proc_groups.iter().cloned().collect();
+        for (group, stats) in &opt.procs {
+            groups
+                .entry(*group)
+                .and_modify(|old| old.iter_mut().zip(stats).for_each(|(x, y)| *x = x.min(*y)))
+                .or_insert_with(|| stats.clone());
+        }
+        let mut next = ColState {
+            choice: Choice {
+                ids,
+                cost: 0,
+                retained: state.choice.retained + opt.retained,
+                effects: Effects::default(),
+            },
+            base_effects: state.base_effects.merged(&opt.base_effects),
+            proc_groups: groups.into_iter().collect(),
+        };
+        self.settle(&mut next, step);
+        next
+    }
+
+    /// Makes groups that no later option has a fixed part of the state.
+    fn settle(&self, state: &mut ColState, step: usize) {
+        let base = &mut state.base_effects;
+        state.proc_groups.retain(|(group, stats)| {
+            let open = self.last_use[group] > step;
+            if !open {
+                for (&stat, amount) in self.proc_stats.iter().zip(stats) {
+                    base.additive[stat] += amount;
+                }
+            }
+            open
+        });
+        state.choice.effects = state.base_effects.clone();
+        for (_, stats) in &state.proc_groups {
+            for (&stat, amount) in self.proc_stats.iter().zip(stats) {
+                state.choice.effects.additive[stat] += amount;
+            }
         }
     }
-    ColState {
-        choice: Choice {
-            ids,
-            cost: 0,
-            retained: state.choice.retained + opt.retained,
-            effects,
-        },
-        base_effects,
-        proc_groups: new_groups,
+
+    /// The most an option adds on a line. Temporary bonuses can also turn out lower.
+    fn share(&self, ctx: &Context, slopes: &Values, opt: &ColOption) -> Worth {
+        ctx.along(slopes, |stat| {
+            let procs: f64 = self
+                .proc_stats
+                .iter()
+                .position(|&s| s == stat)
+                .map_or(0., |k| opt.procs.iter().map(|(_, v)| v[k].max(0.)).sum());
+            opt.base_effects.additive[stat] + opt.base_effects.rep_lo(stat).max(0.) + procs
+        })
+    }
+
+    /// The same for the best `k` options from an index on: `[index][k]`.
+    fn table(&self, ctx: &Context, slopes: &Values) -> Vec<Vec<Worth>> {
+        let mut table = vec![vec![(0., 0.); self.free + 1]; self.options.len() + 1];
+        for idx in (self.from..self.options.len()).rev() {
+            let share = self.share(ctx, slopes, &self.options[idx]);
+            for k in 0..=self.free {
+                let skip = table[idx + 1][k];
+                table[idx][k] = if k == 0 {
+                    skip
+                } else {
+                    most(skip, plus(share, table[idx + 1][k - 1]))
+                };
+            }
+        }
+        table
+    }
+
+    /// The effects that add the most on a line.
+    fn pick(&self, ctx: &Context, line: &Line) -> Choice {
+        let mut state = self.pinned.clone();
+        let mut left = self.free;
+        for idx in self.from..self.options.len() {
+            if left == 0 {
+                break;
+            }
+            let share = self.share(ctx, &line.slopes, &self.options[idx]);
+            if ahead(plus(share, line.sets[idx + 1][left - 1]), line.sets[idx + 1][left]) {
+                state = self.with(&state, idx);
+                left -= 1;
+            }
+        }
+        state.choice
     }
 }
 
-fn collapse_by_mask(ctx: &Context, choices: Vec<Choice>) -> Vec<Choice> {
-    let mut collapsed: BTreeMap<u16, Vec<Choice>> = BTreeMap::new();
-    for c in choices {
-        let mask = rep_mask(&c.effects, &ctx.relevant);
-        let front = collapsed.entry(mask).or_default();
-        if front
-            .iter()
-            .any(|old| ctx.dominates(old, &c, &ctx.relevant))
-        {
-            continue;
+/// Everything that can be in a set.
+struct Parts {
+    steps: Vec<DeckStep>,
+    /// What is on in any case: the deck of a player who changes it alone.
+    deck: Choice,
+    sets: Sets,
+}
+impl Parts {
+    /// The lowest and highest value of each bonus that any set can have.
+    fn range(&self, ctx: &Context) -> (Values, Values) {
+        let limits = ctx.input.limits;
+        let fixed = self.deck.effects.merged(&self.sets.pinned.choice.effects);
+        let (mut low, mut high) = ([0.; STATS.len()], [0.; STATS.len()]);
+        for &i in &ctx.relevant {
+            for (sign, out) in [(-1., &mut low), (1., &mut high)] {
+                let top = |mut values: Vec<f64>, count: usize| -> Vec<f64> {
+                    values.retain(|&v| v > 0.);
+                    values.sort_by(|a, b| b.total_cmp(a));
+                    values.truncate(count);
+                    values
+                };
+                let mut cards = Vec::new();
+                for property in self.steps.chunk_by(|a, b| a.property == b.property) {
+                    let values = property
+                        .iter()
+                        .map(|step| {
+                            step.options
+                                .iter()
+                                .map(|o| sign * o.effects.additive[i])
+                                .fold(0., f64::max)
+                        })
+                        .collect();
+                    cards.extend(top(values, limits.duplicates));
+                }
+                let options = &self.sets.options[self.sets.from..];
+                let sets = options
+                    .iter()
+                    .map(|opt| {
+                        let procs = self.sets.proc_stats.iter().position(|&s| s == i).map_or(0., |k| {
+                            opt.procs.iter().map(|(_, v)| (sign * v[k]).max(0.)).sum()
+                        });
+                        sign * opt.base_effects.additive[i] + procs
+                    })
+                    .collect();
+                let replaced = self
+                    .steps
+                    .iter()
+                    .flat_map(|step| &step.options)
+                    .map(|o| &o.effects)
+                    .chain(options.iter().map(|opt| &opt.base_effects))
+                    .chain([&fixed])
+                    .map(|effects| sign * effects.rep_lo(i))
+                    .fold(0., f64::max);
+                let added = top(cards, limits.slots)
+                    .into_iter()
+                    .chain(top(sets, self.sets.free))
+                    .sum::<f64>();
+                let mut reach = sign * fixed.additive[i] + added + replaced;
+                if i == Stat::HitDamage as usize {
+                    reach += 1e-4;
+                }
+                out[i] = sign * reach;
+            }
         }
-        front.retain(|old| !ctx.dominates(&c, old, &ctx.relevant));
-        front.push(c);
+        (low, high)
     }
-    collapsed.into_values().flatten().collect()
+
+    /// Takes out everything that can only be in sets that are worse than the best so far.
+    fn trim(&mut self, ctx: &Context, lines: &[Line], best: Worth) {
+        let limits = ctx.input.limits;
+        let fits = |line: &Line, cards: Worth, sets: Worth| {
+            let fixed = plus(line.fixed, (0., line.height));
+            !ctx.beaten(plus(fixed, plus(cards, sets)), best)
+        };
+        for step in &mut self.steps {
+            step.options.retain(|option| {
+                lines.iter().all(|line| {
+                    let Some(table) = &line.cards else {
+                        return true;
+                    };
+                    let rest = table.at(0, limits.slots - 1, table.same, limits.cost - option.cost);
+                    let cards = plus(ctx.share(&line.slopes, &option.effects), rest);
+                    fits(line, cards, line.sets[self.sets.from][self.sets.free])
+                })
+            });
+        }
+        self.steps.retain(|step| !step.options.is_empty());
+        mark_last(&mut self.steps);
+        let keep: Vec<bool> = (0..self.sets.options.len())
+            .map(|idx| {
+                idx < self.sets.from
+                    || self.sets.free > 0
+                        && lines.iter().all(|line| {
+                            let share = self.sets.share(ctx, &line.slopes, &self.sets.options[idx]);
+                            let rest = line.sets[self.sets.from][self.sets.free - 1];
+                            fits(line, line.most_cards(), plus(share, rest))
+                        })
+            })
+            .collect();
+        let mut keep = keep.into_iter();
+        self.sets.options.retain(|_| keep.next().unwrap_or(true));
+        self.sets.number();
+    }
+}
+
+/// A straight line that the worth of no set is above, and the most that the open places can
+/// still add on it. Touches the real worth at one set; the closer that is to the best one,
+/// the more other sets it rules out.
+struct Line {
+    touch: Values,
+    slopes: Values,
+    height: f64,
+    /// What is on in any case.
+    fixed: Worth,
+    cards: Option<Table>,
+    sets: Vec<Vec<Worth>>,
+}
+impl Line {
+    fn new(ctx: &Context, parts: &Parts, (low, high): &(Values, Values), touch: &Values) -> Self {
+        let (slopes, height) = match ctx.input.model {
+            Some(model) => {
+                let slopes = model.slopes(touch, &ctx.relevant);
+                let height = model.height(&slopes, low, high, touch);
+                (slopes, height.unwrap_or(f64::INFINITY))
+            }
+            None => {
+                let mut slopes = [0.; STATS.len()];
+                slopes[ctx.primary] = 1.;
+                (slopes, 0.)
+            }
+        };
+        Self {
+            touch: *touch,
+            slopes,
+            height,
+            fixed: plus(
+                ctx.share(&slopes, &parts.deck.effects),
+                ctx.share(&slopes, &parts.sets.pinned.choice.effects),
+            ),
+            cards: Table::build(&parts.steps, ctx.input.limits, |card| {
+                ctx.share(&slopes, &card.effects)
+            }),
+            sets: parts.sets.table(ctx, &slopes),
+        }
+    }
+
+    fn most_cards(&self) -> Worth {
+        self.cards.as_ref().map_or((f64::INFINITY, 0.), |table| {
+            table.at(0, table.slots, table.same, Id::MAX)
+        })
+    }
+
+    /// No set is worth more.
+    fn limit(&self, parts: &Parts) -> Worth {
+        let open = plus(self.most_cards(), self.sets[parts.sets.from][parts.sets.free]);
+        plus(plus(self.fixed, (0., self.height)), open)
+    }
+
+    fn pick(&self, ctx: &Context, parts: &Parts) -> (Choice, Choice) {
+        let deck = self.cards.as_ref().map_or_else(Choice::default, |table| {
+            table.pick(&parts.steps, ctx.input.limits, |card| ctx.share(&self.slopes, &card.effects))
+        });
+        (parts.deck.merged(&deck), parts.sets.pick(ctx, self))
+    }
+}
+
+/// Looks for good sets by following lines up, and returns the lowest of the lines. Each line
+/// gives the best set for its slopes, and the next one touches between that and the last point.
+fn climb(ctx: &Context, parts: &Parts, best: &mut Best) -> Result<Vec<Line>> {
+    let range = parts.range(ctx);
+    let fixed = parts.deck.effects.merged(&parts.sets.pinned.choice.effects);
+    let mut touch = fixed.values();
+    let mut lines: Vec<Line> = Vec::new();
+    for round in 0..ROUNDS {
+        ctx.check_stop()?;
+        let line = Line::new(ctx, parts, &range, &touch);
+        let (deck, collection) = line.pick(ctx, parts);
+        best.offer(ctx, &deck, &collection);
+        let found = deck.effects.merged(&collection.effects).values();
+        lines.push(line);
+        lines.sort_by(|a, b| {
+            let (a, b) = (a.limit(parts), b.limit(parts));
+            a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))
+        });
+        lines.truncate(LINES);
+        let Some(model) = ctx.input.model else {
+            break;
+        };
+        if !ahead(lines[0].limit(parts), plus(best.worth, (0., CLOSE))) {
+            break;
+        }
+        let between = |t: f64| -> Values { std::array::from_fn(|i| touch[i] + t * (found[i] - touch[i])) };
+        let (mut low, mut high) = (0., 1.);
+        for _ in 0..30 {
+            let third = (high - low) / 3.;
+            if model.score(&between(low + third)) < model.score(&between(high - third)) {
+                low += third;
+            } else {
+                high -= third;
+            }
+        }
+        // The first point is no set at all.
+        let next = between(if round == 0 { 1. } else { (low + high) / 2. });
+        if next == touch {
+            break;
+        }
+        touch = next;
+    }
+    Ok(lines)
+}
+
+/// Takes out cards of a category that another one is always better than.
+fn drop_useless(ctx: &Context, cards: &mut Vec<Choice>) {
+    cards.sort_by(|a, b| a.cost.cmp(&b.cost).then_with(|| a.ids.cmp(&b.ids)));
+    let beats = |a: &Choice, b: &Choice| {
+        a.cost <= b.cost
+            && rep_mask(&a.effects, &ctx.relevant) == rep_mask(&b.effects, &ctx.relevant)
+            && ctx.dominates(a, b)
+    };
+    let mut kept: Vec<Choice> = Vec::new();
+    for card in cards.drain(..) {
+        if !kept.iter().any(|old| beats(old, &card)) {
+            kept.retain(|old| !beats(&card, old));
+            kept.push(card);
+        }
+    }
+    *cards = kept;
 }
 
 fn prepare_collections(
     input: &Input,
-    col_relevant: &[usize],
     relevant: &[usize],
-) -> (Vec<ColOption>, bool, Vec<usize>) {
+) -> (Vec<ColOption>, Vec<usize>) {
     let unlocked = unlocked_collections(input.catalog, input.owned);
     if !input.manage {
         let fixed: Vec<_> = unlocked
@@ -911,21 +1130,6 @@ fn prepare_collections(
             .map(|(&id, ps)| (id, ps.as_slice()))
             .collect();
         let choice = collection(input, &fixed);
-        let passives: Vec<_> = fixed.iter().flat_map(|(_, ps)| ps.iter().copied()).collect();
-        let mut neg = relevant.iter().any(|&i| {
-            choice.effects.additive[i] < 0.
-                || choice.effects.replacement[i].is_some_and(|(lo, hi)| lo < 0. || hi < 0.)
-        });
-        for (abn_id, uptime) in proc_groups_from_passives(input, &passives)
-            .into_values()
-            .flatten()
-        {
-            for &stat_idx in relevant.iter().filter(|&&s| s < 12) {
-                if proc_stat_sum(input, abn_id, uptime, STATS[stat_idx]) < 0. {
-                    neg = true;
-                }
-            }
-        }
         return (
             vec![ColOption {
                 id: 0,
@@ -935,7 +1139,6 @@ fn prepare_collections(
                 standalone: choice.effects,
                 procs: Vec::new(),
             }],
-            neg,
             Vec::new(),
         );
     }
@@ -944,7 +1147,7 @@ fn prepare_collections(
         .into_iter()
         .map(|s| s as usize)
         .collect();
-    let proc_stats: Vec<usize> = col_relevant
+    let proc_stats: Vec<usize> = relevant
         .iter()
         .chain(&tie_stats)
         .copied()
@@ -958,10 +1161,9 @@ fn prepare_collections(
         retained: usize,
         base_effects: Effects,
         groups: BTreeMap<Id, Vec<f64>>,
-        has_negative: bool,
     }
     let mut raws = Vec::with_capacity(unlocked.len());
-    let mut group_touches_col_relevant = BTreeSet::<Id>::new();
+    let mut used_groups = BTreeSet::<Id>::new();
 
     for (&id, passives) in &unlocked {
         let placement = input.collection_placement(id);
@@ -972,10 +1174,6 @@ fn prepare_collections(
             input.species,
             input.mode.healer_support,
         );
-        let mut neg = relevant.iter().any(|&i| {
-            base_effects.additive[i] < 0.
-                || base_effects.replacement[i].is_some_and(|(lo, hi)| lo < 0. || hi < 0.)
-        });
         let group_abns = proc_groups_from_passives(input, passives);
         let mut groups = BTreeMap::<Id, Vec<f64>>::new();
         for (g, abn_ids) in group_abns {
@@ -984,10 +1182,7 @@ fn prepare_collections(
                 for (k, &stat_idx) in proc_stats.iter().enumerate() {
                     let val = proc_stat_sum(input, abn_id, uptime, STATS[stat_idx]);
                     if val != 0. {
-                        group_touches_col_relevant.insert(g);
-                    }
-                    if val < 0. && relevant.contains(&stat_idx) {
-                        neg = true;
+                        used_groups.insert(g);
                     }
                     if val < mins[k] {
                         mins[k] = val;
@@ -1009,8 +1204,8 @@ fn prepare_collections(
             .collect();
         if placement == CollectionPlacement::Automatic
             && !input.active.contains(&id)
-            && !has_positive(&standalone, col_relevant)
-            && !has_positive(&base_effects, col_relevant)
+            && !has_positive(&standalone, relevant)
+            && !has_positive(&base_effects, relevant)
             && !has_positive(&standalone, &tie_stats)
             && !has_positive(&base_effects, &tie_stats)
         {
@@ -1022,17 +1217,15 @@ fn prepare_collections(
             retained: usize::from(input.active.contains(&id)),
             base_effects,
             groups,
-            has_negative: neg,
         });
     }
 
-    let any_neg = raws.iter().any(|r| r.has_negative);
     let mut kept_options = Vec::with_capacity(raws.len());
     for raw in raws {
         let mut standalone = raw.base_effects.clone();
         let mut procs = Vec::new();
         for (g, vec) in raw.groups {
-            if group_touches_col_relevant.contains(&g) {
+            if used_groups.contains(&g) {
                 for (k, &stat_idx) in proc_stats.iter().enumerate() {
                     standalone.additive[stat_idx] += vec[k];
                 }
@@ -1048,580 +1241,205 @@ fn prepare_collections(
             procs,
         });
     }
-    (kept_options, any_neg, proc_stats)
+    (kept_options, proc_stats)
 }
 
-fn col_top_k_suffix(
-    options: &[ColOption],
-    limit: usize,
-    val_fn: impl Fn(&ColOption) -> f64,
-) -> Vec<Vec<f64>> {
-    let n = options.len();
-    let mut suffix = vec![vec![0.; limit + 1]; n + 1];
-    let mut top_vals = Vec::with_capacity(limit + 1);
-    for idx in (0..n).rev() {
-        let w = val_fn(&options[idx]).max(0.);
-        if w > 0. {
-            top_vals.push(w);
-            top_vals.sort_by(|a, b| b.total_cmp(a));
-            if top_vals.len() > limit {
-                top_vals.truncate(limit);
-            }
-        }
-        let mut acc = 0.;
-        for k in 1..=limit {
-            if let Some(&v) = top_vals.get(k - 1) {
-                acc += v;
-            }
-            suffix[idx][k] = acc;
-        }
-    }
-    suffix
-}
-
-fn run_collections(
+/// Keeps only the sets that can still become the best. Whether nothing was lost is the result.
+fn narrow<T>(
     ctx: &Context,
-    mut options: Vec<ColOption>,
-    proc_stats: &[usize],
-    deck_score_ub: Option<f64>,
-    deck_mdef_ub: Option<f64>,
-    max_deck_rep: &Values,
-    seed_decks: &[Choice],
-) -> Result<Vec<Choice>> {
-    if !ctx.input.manage {
-        return Ok(options
-            .into_iter()
-            .next()
-            .map_or_else(|| vec![Choice::default()], |opt| {
-                vec![Choice {
-                    ids: Vec::new(),
-                    cost: 0,
-                    retained: opt.retained,
-                    effects: opt.standalone,
-                }]
-            }));
+    sets: &mut Vec<T>,
+    width: usize,
+    limit: impl Fn(&T) -> Worth,
+    choice: impl Fn(&T) -> &Choice,
+) -> bool {
+    if sets.len() <= width {
+        return true;
     }
-    let limit = ctx.input.limits.combinations;
-    if limit == 0 || options.is_empty() {
-        return Ok(vec![Choice::default()]);
-    }
-
-    let col_pos_stat = |opt: &ColOption, stat: usize| -> f64 {
-        let base = opt.base_effects.additive[stat].max(0.);
-        let proc_pos: f64 = proc_stats
-            .iter()
-            .position(|&s| s == stat)
-            .map_or(0., |k| opt.procs.iter().map(|(_, v)| v[k].max(0.)).sum());
-        base + proc_pos
-    };
-
-    let col_add_weight = |opt: &ColOption| -> f64 {
-        if let Some(w) = &ctx.weights {
-            ctx.relevant
-                .iter()
-                .map(|&i| w[i] * opt.standalone.additive[i])
-                .sum()
-        } else if ctx.input.model.is_none() {
-            col_pos_stat(opt, ctx.primary)
-        } else {
-            0.
-        }
-    };
-    let col_sort_rank = |opt: &ColOption| -> (f64, f64) { ctx.card_rank(&opt.standalone) };
-    options.sort_by(|a, b| {
-        let ra = col_sort_rank(a);
-        let rb = col_sort_rank(b);
-        a.placement
-            .cmp(&b.placement)
-            .then_with(|| rb.0.total_cmp(&ra.0))
-            .then_with(|| rb.1.total_cmp(&ra.1))
-            .then_with(|| tie_priority_cmp(&b.standalone, &a.standalone, ctx.input.mode.magical))
-            .then_with(|| a.id.cmp(&b.id))
-    });
-    let pinned_count = options
-        .iter()
-        .take_while(|opt| opt.placement <= CollectionPlacement::Secondary)
-        .count();
-    let first_optional = pinned_count.min(limit);
-
-    let n = options.len();
-    let mut last_use = BTreeMap::<Id, usize>::new();
-    for (idx, opt) in options.iter().enumerate() {
-        for &(g, _) in &opt.procs {
-            last_use.insert(g, idx);
-        }
-    }
-
-    // Precompute exact suffix upper bounds over remaining collections.
-    let suffix_add_ub = col_top_k_suffix(&options, limit, col_add_weight);
-    let suffix_mdef_ub = if ctx.input.mode.healer_support && ctx.input.model.is_some() {
-        let mdef = Stat::MagicalDefense as usize;
-        Some(col_top_k_suffix(&options, limit, |opt| col_pos_stat(opt, mdef)))
-    } else {
-        None
-    };
-    let mut suffix_max_rep = vec![[f64::NEG_INFINITY; STATS.len()]; n + 1];
-    for idx in (0..n).rev() {
-        suffix_max_rep[idx] = suffix_max_rep[idx + 1];
-        for &i in &ctx.col_relevant {
-            if let Some((lo, _)) = options[idx].standalone.replacement[i] {
-                suffix_max_rep[idx][i] = suffix_max_rep[idx][i].max(lo);
-            }
-        }
-    }
-
-    let mut initial = ColState {
-        choice: Choice::default(),
-        base_effects: Effects::default(),
-        proc_groups: Vec::new(),
-    };
-    for (idx, opt) in options[..first_optional].iter().enumerate() {
-        initial = merge_col_state(&initial, opt, idx, &last_use, proc_stats);
-    }
-    let optional = || options.iter().enumerate().skip(first_optional);
-    let mut incumbent = Incumbent::from_pair(ctx, &seed_decks[0], &initial.choice);
-    // Seed incumbent from top-ranked legal collections & active collections.
-    let mut active_state = initial.clone();
-    let mut greedy_state = initial.clone();
-    for (idx, opt) in optional() {
-        if opt.retained > 0 && active_state.choice.ids.len() < limit {
-            active_state = merge_col_state(&active_state, opt, idx, &last_use, proc_stats);
-        }
-        let r = col_sort_rank(opt);
-        if greedy_state.choice.ids.len() < limit && (r.0 > 0. || r.1 > 0.) {
-            greedy_state = merge_col_state(&greedy_state, opt, idx, &last_use, proc_stats);
-        }
-    }
-    for seed_col in [&initial.choice, &active_state.choice, &greedy_state.choice] {
-        for deck in seed_decks {
-            incumbent.update(ctx, deck, seed_col);
-        }
-    }
-
-    let can_ub_prune = if ctx.input.model.is_some() {
-        (ctx.safe && deck_score_ub.is_some())
-            || (ctx.input.mode.healer_support && deck_mdef_ub.is_some())
-    } else if ctx.input.mode.healer_support {
-        deck_mdef_ub.is_some()
-    } else {
-        deck_score_ub.is_some()
-    };
-
-    let col_state_pruned =
-        |effects: &Effects, step: usize, k_left: usize, inc: &Incumbent| -> bool {
-            if !can_ub_prune {
-                return false;
-            }
-            let rep_cap_for = |stat: usize| -> f64 {
-                if let Some((lo, _)) = effects.replacement[stat] {
-                    lo
-                } else {
-                    let rem = if k_left > 0 {
-                        suffix_max_rep[step][stat]
-                    } else {
-                        f64::NEG_INFINITY
-                    };
-                    rem.max(max_deck_rep[stat]).max(0.)
-                }
-            };
-            if let Some(model) = ctx.input.model {
-                let mdef_ub = if ctx.input.mode.healer_support {
-                    deck_mdef_ub.and_then(|d_ub| {
-                        let mdef = Stat::MagicalDefense as usize;
-                        let col_ub = suffix_mdef_ub.as_ref()?[step][k_left];
-                        Some(effects.additive[mdef] + col_ub + d_ub + rep_cap_for(mdef))
-                    })
-                } else {
-                    None
-                };
-                let score_ub = if ctx.safe {
-                    deck_score_ub.and_then(|d_ub| {
-                        let mut b_cur = [0.; STATS.len()];
-                        for &i in &ctx.relevant {
-                            b_cur[i] = effects.additive[i] + rep_cap_for(i);
-                        }
-                        let base_score = model.score(&b_cur);
-                        (base_score > 0. && base_score.is_finite()).then(|| {
-                            let ln_ub = base_score.ln()
-                                + suffix_add_ub[step][k_left]
-                                + d_ub
-                                + LOG_SLACK;
-                            ln_ub.exp()
-                        })
-                    })
-                } else {
-                    None
-                };
-                inc.prunes(mdef_ub, score_ub, None)
-            } else {
-                let d_ub = if ctx.input.mode.healer_support {
-                    deck_mdef_ub
-                } else {
-                    deck_score_ub
-                };
-                let Some(d_ub) = d_ub else {
-                    return false;
-                };
-                let p = ctx.primary;
-                let p_ub = effects.additive[p]
-                    + suffix_add_ub[step][k_left]
-                    + d_ub
-                    + rep_cap_for(p);
-                inc.prunes(None, None, Some(p_ub))
-            }
-        };
-
-    let mut total = BTreeMap::new();
-    col_insert(ctx, &mut total, initial);
-
-    for (idx, opt) in optional() {
-        let mut next = BTreeMap::new();
-        for bucket in total.into_values() {
-            ctx.check_stop()?;
-            for state in bucket {
-                let k_left = limit - state.choice.ids.len();
-                if col_state_pruned(&state.choice.effects, idx, k_left, &incumbent) {
-                    continue;
-                }
-                if k_left > 0 {
-                    let cand = merge_col_state(&state, opt, idx, &last_use, proc_stats);
-                    let cand_left = limit - cand.choice.ids.len();
-                    if !col_state_pruned(&cand.choice.effects, idx + 1, cand_left, &incumbent) {
-                        for deck in seed_decks {
-                            incumbent.update(ctx, deck, &cand.choice);
-                        }
-                        col_insert(ctx, &mut next, cand);
-                    }
-                }
-                let mut skipped = state;
-                finalize_col_state(&mut skipped, idx, &last_use, proc_stats);
-                col_insert(ctx, &mut next, skipped);
-            }
-        }
-        let count: usize = next.values().map(Vec::len).sum();
-        ensure!(count < MAX_CHOICES, "Too many legal collection sets");
-        total = next;
-    }
-
-    let all: Vec<Choice> = total.into_values().flatten().map(|s| s.choice).collect();
-    Ok(collapse_by_mask(ctx, all))
-}
-
-fn deck_insert(
-    ctx: &Context,
-    table: &mut BTreeMap<(usize, usize, Id, u16), Vec<Choice>>,
-    prop_used: usize,
-    next: Choice,
-) {
-    let mask = rep_mask(&next.effects, &ctx.relevant);
-    let front = table
-        .entry((next.ids.len(), prop_used, next.cost, mask))
-        .or_default();
-    if front
-        .iter()
-        .any(|old| ctx.dominates(old, &next, &ctx.relevant))
-    {
-        return;
-    }
-    front.retain(|old| !ctx.dominates(&next, old, &ctx.relevant));
-    front.push(next);
-}
-
-fn build_seed_decks(
-    ctx: &Context,
-    steps: &[DeckStep],
-    equipped_deck: &Choice,
-    score_table: Option<&DeckKnapsack>,
-    mdef_table: Option<&DeckKnapsack>,
-    collections: &[Choice],
-) -> Vec<Choice> {
-    let mut seeds = vec![Choice::default()];
-    if !equipped_deck.ids.is_empty() {
-        seeds.push(equipped_deck.clone());
-    }
-    if let Some(t) = mdef_table {
-        let mdef = Stat::MagicalDefense as usize;
-        seeds.push(t.recover(steps, |c| c.effects.additive[mdef].max(0.)));
-    }
-    if let Some(t) = score_table {
-        seeds.push(t.recover(steps, |c| ctx.card_add_ub(&c.effects)));
-    }
-
-    // Greedy legal seed ranked by card_rank (handles replacements too).
-    let prop_cap = ctx.input.limits.slots.min(ctx.input.limits.duplicates);
-    let mut ranked: Vec<(usize, &Choice)> = steps
-        .iter()
-        .enumerate()
-        .filter_map(|(step_idx, step)| {
-            let best = step.options.iter().max_by(|a, b| {
-                let ra = ctx.card_rank(&a.effects);
-                let rb = ctx.card_rank(&b.effects);
-                ra.0.total_cmp(&rb.0)
-                    .then_with(|| ra.1.total_cmp(&rb.1))
-                    .then_with(|| b.cost.cmp(&a.cost))
-                    .then_with(|| b.ids.cmp(&a.ids))
-            })?;
-            Some((step_idx, best))
+    // Rounded, so that equally good sets are in the order of the tie rules.
+    let round = |v: f64| (v * 1e7).round();
+    let mut ranked: Vec<_> = sets
+        .drain(..)
+        .map(|set| {
+            let worth = limit(&set);
+            ((round(worth.0), round(worth.1)), set)
         })
         .collect();
-    ranked.sort_by(|&(ia, a), &(ib, b)| {
-        let ra = ctx.card_rank(&a.effects);
-        let rb = ctx.card_rank(&b.effects);
-        rb.0.total_cmp(&ra.0)
-            .then_with(|| rb.1.total_cmp(&ra.1))
-            .then_with(|| a.cost.cmp(&b.cost))
-            .then_with(|| ia.cmp(&ib))
+    ranked.sort_by(|(a, x), (b, y)| {
+        let (x, y) = (choice(x), choice(y));
+        b.0.total_cmp(&a.0)
+            .then_with(|| b.1.total_cmp(&a.1))
+            .then_with(|| tie_priority_cmp(&y.effects, &x.effects, ctx.input.mode.magical))
+            .then_with(|| y.tie(x))
     });
-    let mut prop_of_step = Vec::with_capacity(steps.len());
-    let mut cur_prop = 0usize;
-    for step in steps {
-        prop_of_step.push(cur_prop);
-        if step.is_last_in_prop {
-            cur_prop += 1;
-        }
-    }
-    let mut used_prop = vec![0usize; cur_prop + 1];
-    let mut greedy = Choice::default();
-    for (step_idx, opt) in ranked {
-        let p = prop_of_step[step_idx];
-        if greedy.ids.len() < ctx.input.limits.slots
-            && used_prop[p] < prop_cap
-            && opt.cost <= ctx.input.limits.cost - greedy.cost
-        {
-            greedy = greedy.merged(opt);
-            used_prop[p] += 1;
-        }
-    }
-    if !greedy.ids.is_empty() {
-        seeds.push(greedy);
-    }
-
-    // Optional local-weights polishing pass on the best legal seed found so far.
-    if ctx.safe && !ctx.input.mode.healer_support {
-        if let Some(model) = ctx.input.model {
-            let mut best_seed_bonus = [0.; STATS.len()];
-            let mut best_seed_score = f64::NEG_INFINITY;
-            for d in &seeds {
-                for c in collections {
-                    let b = d.effects.merged(&c.effects).values();
-                    let s = model.score(&b);
-                    if s > best_seed_score {
-                        best_seed_score = s;
-                        best_seed_bonus = b;
-                    }
-                }
-            }
-            if let Some(lw) = model.local_weights(&best_seed_bonus) {
-                let local_val = |e: &Effects| -> f64 {
-                    ctx.relevant.iter().map(|&i| lw[i] * e.additive[i]).sum()
-                };
-                if let Some(local_t) = DeckKnapsack::build(
-                    steps,
-                    ctx.input.limits.slots,
-                    prop_cap,
-                    ctx.input.limits.cost as usize,
-                    MAX_UB_CELLS,
-                    |c| local_val(&c.effects),
-                ) {
-                    seeds.push(local_t.recover(steps, |c| local_val(&c.effects)));
-                }
-            }
-        }
-    }
-    seeds
+    ranked.truncate(width);
+    sets.extend(ranked.into_iter().map(|(_, set)| set));
+    false
 }
 
-fn run_decks(
+/// The collection effects that are the best with some deck, and whether those are all.
+fn run_collections(
     ctx: &Context,
-    steps: &[DeckStep],
-    collections: &[Choice],
-    score_table: Option<&DeckKnapsack>,
-    mdef_table: Option<&DeckKnapsack>,
-    mut incumbent: Incumbent,
-) -> Result<Vec<Choice>> {
-    let slots = ctx.input.limits.slots;
-    let prop_cap = slots.min(ctx.input.limits.duplicates);
-    if steps.is_empty() || slots == 0 || prop_cap == 0 {
-        return Ok(vec![Choice::default()]);
-    }
-    let num_steps = steps.len();
-    let mut suffix_max_rep = vec![[f64::NEG_INFINITY; STATS.len()]; num_steps + 1];
-    let mut min_rep_cost = vec![[Id::MAX; STATS.len()]; num_steps + 1];
-    for step in (0..num_steps).rev() {
-        suffix_max_rep[step] = suffix_max_rep[step + 1];
-        min_rep_cost[step] = min_rep_cost[step + 1];
-        for opt in &steps[step].options {
-            for &i in &ctx.relevant {
-                if let Some((lo, _)) = opt.effects.replacement[i] {
-                    suffix_max_rep[step][i] = suffix_max_rep[step][i].max(lo);
-                    min_rep_cost[step][i] = min_rep_cost[step][i].min(opt.cost);
-                }
-            }
-        }
-    }
-
-    let mut max_col_add = [f64::NEG_INFINITY; STATS.len()];
-    let mut max_col_rep = [f64::NEG_INFINITY; STATS.len()];
-    let mut any_col_no_rep = [false; STATS.len()];
-    for col in collections {
-        for &i in &ctx.relevant {
-            max_col_add[i] = max_col_add[i].max(col.effects.additive[i]);
-            if let Some((lo, _)) = col.effects.replacement[i] {
-                max_col_rep[i] = max_col_rep[i].max(lo);
-            } else {
-                any_col_no_rep[i] = true;
-            }
-        }
-    }
-    let col_add_ub: f64 = if let Some(w) = &ctx.weights {
-        collections
+    parts: &Parts,
+    lines: &[Line],
+    best: Worth,
+    width: usize,
+) -> Result<(Vec<Choice>, bool)> {
+    type Groups = Vec<(Id, Vec<u64>)>;
+    let sets = &parts.sets;
+    // At most this good with the best deck and the options from an index on.
+    let limit = |state: &ColState, idx: usize| {
+        let left = sets.from + sets.free - state.choice.ids.len();
+        lines
             .iter()
-            .map(|c| ctx.relevant.iter().map(|&i| w[i] * c.effects.additive[i]).sum())
-            .fold(f64::NEG_INFINITY, f64::max)
-    } else {
-        max_col_add[ctx.primary]
+            .map(|line| {
+                let deck = plus(ctx.share(&line.slopes, &parts.deck.effects), line.most_cards());
+                let held = ctx.along(&line.slopes, |i| state.choice.effects.value(i));
+                plus(plus(deck, held), plus((0., line.height), line.sets[idx][left]))
+            })
+            .reduce(lower)
+            .unwrap_or(NO_LIMIT)
     };
-    let col_mdef_ub = max_col_add[Stat::MagicalDefense as usize];
-
-    let deck_state_pruned = |effects: &Effects,
-                             step: usize,
-                             sl: usize,
-                             pl: usize,
-                             cl: Id,
-                             inc: &Incumbent|
-     -> bool {
-        let rep_cap_for = |i: usize| -> f64 {
-            if let Some((lo, _)) = effects.replacement[i] {
-                return lo;
-            }
-            let can_rem = sl > 0 && cl >= min_rep_cost[step][i];
-            let rem = if can_rem {
-                suffix_max_rep[step][i]
-            } else {
-                f64::NEG_INFINITY
-            };
-            let mut cap = rem.max(max_col_rep[i]);
-            if any_col_no_rep[i] {
-                cap = cap.max(0.);
-            }
-            if !cap.is_finite() {
-                0.
-            } else {
-                cap
-            }
-        };
-        if let Some(model) = ctx.input.model {
-            let mdef_ub = if ctx.input.mode.healer_support {
-                mdef_table.map(|t| {
-                    let mdef = Stat::MagicalDefense as usize;
-                    effects.additive[mdef]
-                        + t.get(step, sl, pl, cl as usize)
-                        + col_mdef_ub
-                        + rep_cap_for(mdef)
-                })
-            } else {
-                None
-            };
-            let score_ub = if ctx.safe {
-                score_table.and_then(|t| {
-                    let mut b_cur = [0.; STATS.len()];
-                    for &i in &ctx.relevant {
-                        b_cur[i] = effects.additive[i] + rep_cap_for(i);
-                    }
-                    let base_score = model.score(&b_cur);
-                    (base_score > 0. && base_score.is_finite()).then(|| {
-                        let ln_ub = base_score.ln()
-                            + t.get(step, sl, pl, cl as usize)
-                            + col_add_ub
-                            + LOG_SLACK;
-                        ln_ub.exp()
-                    })
-                })
-            } else {
-                None
-            };
-            inc.prunes(mdef_ub, score_ub, None)
-        } else {
-            let Some(t) = score_table.or(mdef_table) else {
-                return false;
-            };
-            let p = ctx.primary;
-            let p_ub = effects.additive[p]
-                + t.get(step, sl, pl, cl as usize)
-                + col_add_ub
-                + rep_cap_for(p);
-            inc.prunes(None, None, Some(p_ub))
-        }
-    };
-
-    let empty_col = Choice::default();
-    let best_col = collections
-        .iter()
-        .max_by(|a, b| {
-            let ra = ctx.card_rank(&a.effects);
-            let rb = ctx.card_rank(&b.effects);
-            ra.0.total_cmp(&rb.0).then_with(|| ra.1.total_cmp(&rb.1))
-        })
-        .unwrap_or(&empty_col);
-
-    let mut total: BTreeMap<(usize, usize, Id, u16), Vec<Choice>> =
-        BTreeMap::from([((0, 0, 0, 0), vec![Choice::default()])]);
-
-    for (step, info) in steps.iter().enumerate() {
-        let mut next = BTreeMap::new();
-        for ((slots_used, prop_used, cost_used, _), bucket) in total {
-            ctx.check_stop()?;
-            let sl = slots - slots_used;
-            let pl = prop_cap - prop_used;
-            let cl = ctx.input.limits.cost - cost_used;
-            let next_prop_skip = if info.is_last_in_prop { 0 } else { prop_used };
-            for state in bucket {
-                if deck_state_pruned(&state.effects, step, sl, pl, cl, &incumbent) {
+    let mut exact = true;
+    let mut states = vec![sets.pinned.clone()];
+    for idx in sets.from..sets.options.len() {
+        ctx.check_stop()?;
+        let mut next = BTreeMap::<(usize, u16, Groups), Vec<ColState>>::new();
+        for mut state in states {
+            let with = (state.choice.ids.len() < sets.from + sets.free).then(|| sets.with(&state, idx));
+            sets.settle(&mut state, idx);
+            for state in with.into_iter().chain([state]) {
+                if ctx.beaten(limit(&state, idx + 1), best) {
                     continue;
                 }
-                if sl > 0 && pl > 0 {
-                    let next_prop_pick = if info.is_last_in_prop {
-                        0
-                    } else {
-                        prop_used + 1
-                    };
-                    let next_pl_pick = prop_cap - next_prop_pick;
-                    for opt in &info.options {
-                        if opt.cost <= cl {
-                            let cand = state.merged(opt);
-                            if deck_state_pruned(
-                                &cand.effects,
-                                step + 1,
-                                sl - 1,
-                                next_pl_pick,
-                                cl - opt.cost,
-                                &incumbent,
-                            ) {
-                                continue;
-                            }
-                            if step + 1 == num_steps || collections.len() <= 8 {
-                                for col in collections {
-                                    incumbent.update(ctx, &cand, col);
-                                }
-                            } else {
-                                incumbent.update(ctx, &cand, best_col);
-                            }
-                            deck_insert(ctx, &mut next, next_prop_pick, cand);
-                        }
-                    }
+                let groups = state
+                    .proc_groups
+                    .iter()
+                    .map(|(group, v)| (*group, v.iter().map(|&v| (v + 0.).to_bits()).collect()))
+                    .collect();
+                let mask = rep_mask(&state.choice.effects, &ctx.relevant);
+                let front = next.entry((state.choice.ids.len(), mask, groups)).or_default();
+                if !front.iter().any(|old| ctx.dominates(&old.choice, &state.choice)) {
+                    front.retain(|old| !ctx.dominates(&state.choice, &old.choice));
+                    front.push(state);
                 }
-                deck_insert(ctx, &mut next, next_prop_skip, state);
             }
         }
-        let count: usize = next.values().map(Vec::len).sum();
-        ensure!(count < MAX_CHOICES, "Too many legal card sets");
-        total = next;
+        states = next.into_values().flatten().collect();
+        exact &= narrow(ctx, &mut states, width, |state| limit(state, idx + 1), |state| &state.choice);
     }
+    Ok((ctx.fronts(states.into_iter().map(|state| state.choice).collect()), exact))
+}
 
-    Ok(collapse_by_mask(
-        ctx,
-        total.into_values().flatten().collect(),
-    ))
+/// The decks that are the best with some of these collection effects, and whether those are all.
+fn run_decks(
+    ctx: &Context,
+    parts: &Parts,
+    lines: &[Line],
+    collections: &[Choice],
+    best: &mut Best,
+    width: usize,
+) -> Result<(Vec<Choice>, bool)> {
+    type Lowest = [Option<f64>; STATS.len()];
+    let limits = ctx.input.limits;
+    let same = limits.slots.min(limits.duplicates);
+    // What the collections add on each line. Only those that replace differently stay apart.
+    let collected: Vec<Vec<(Lowest, Worth)>> = lines
+        .iter()
+        .map(|line| {
+            let mut groups: Vec<(Lowest, Worth)> = Vec::new();
+            for set in collections {
+                let lowest: Lowest = std::array::from_fn(|i| set.effects.replacement[i].map(|p| p.0));
+                let worth = ctx.along(&line.slopes, |i| set.effects.additive[i]);
+                match groups.iter_mut().find(|(other, _)| *other == lowest) {
+                    Some((_, old)) => *old = most(*old, worth),
+                    None => groups.push((lowest, worth)),
+                }
+            }
+            groups
+        })
+        .collect();
+    // At most this good with the best collections and the cards from a step on.
+    let limit = |effects: &Effects, step: usize, sl: usize, pl: usize, cl: Id| {
+        lines
+            .iter()
+            .zip(&collected)
+            .map(|(line, groups)| {
+                let held = groups
+                    .iter()
+                    .map(|(lowest, worth)| {
+                        let deck = ctx.along(&line.slopes, |i| {
+                            let replaced = match (effects.replacement[i], lowest[i]) {
+                                (Some((a, _)), Some(b)) => a.min(b),
+                                (Some((a, _)), None) => a,
+                                (None, b) => b.unwrap_or(0.),
+                            };
+                            effects.additive[i] + replaced
+                        });
+                        plus(deck, *worth)
+                    })
+                    .reduce(most)
+                    .unwrap_or_default();
+                let open = line.cards.as_ref().map_or(NO_LIMIT, |table| table.at(step, sl, pl, cl));
+                plus(plus(held, open), (0., line.height))
+            })
+            .reduce(lower)
+            .unwrap_or(NO_LIMIT)
+    };
+
+    let mut exact = true;
+    // With the places used in the current property.
+    let mut decks = vec![(0, parts.deck.clone())];
+    for (step, info) in parts.steps.iter().enumerate() {
+        let after = |used: usize| if info.is_last_in_prop { 0 } else { used };
+        let room = |used: usize, deck: &Choice| {
+            (limits.slots - deck.ids.len(), same - used, limits.cost - deck.cost)
+        };
+        let mut next = BTreeMap::<(usize, usize, Id, u16), Vec<Choice>>::new();
+        let mut add = |used: usize, deck: Choice| {
+            let mask = rep_mask(&deck.effects, &ctx.relevant);
+            ctx.insert(next.entry((deck.ids.len(), used, deck.cost, mask)).or_default(), deck);
+        };
+        for (used, deck) in decks {
+            ctx.check_stop()?;
+            let (sl, pl, cl) = room(used, &deck);
+            if sl > 0 && pl > 0 {
+                let used = after(used + 1);
+                for option in info.options.iter().filter(|option| option.cost <= cl) {
+                    let effects = deck.effects.merged(&option.effects);
+                    let most = limit(&effects, step + 1, sl - 1, same - used, cl - option.cost);
+                    if !ctx.beaten(most, best.worth) {
+                        add(used, deck.merged(option));
+                    }
+                }
+            }
+            let used = after(used);
+            if !ctx.beaten(limit(&deck.effects, step + 1, sl, same - used, cl), best.worth) {
+                add(used, deck);
+            }
+        }
+        decks = next
+            .into_iter()
+            .flat_map(|((_, used, ..), decks)| decks.into_iter().map(move |deck| (used, deck)))
+            .collect();
+        exact &= narrow(
+            ctx,
+            &mut decks,
+            width,
+            |(used, deck)| {
+                let (sl, pl, cl) = room(*used, deck);
+                limit(&deck.effects, step + 1, sl, pl, cl)
+            },
+            |(_, deck)| deck,
+        );
+    }
+    for (_, deck) in &decks {
+        for set in collections {
+            best.offer(ctx, deck, set);
+        }
+    }
+    let end = parts.steps.len();
+    decks.retain(|(_, deck)| !ctx.beaten(limit(&deck.effects, end, 0, 0, 0), best.worth));
+    Ok((ctx.fronts(decks.into_iter().map(|(_, deck)| deck).collect()), exact))
 }
 
 #[cfg(test)]
@@ -1631,6 +1449,16 @@ pub(super) fn plan(input: Input) -> Result<Plan> {
 
 /// The best set, or an error as soon as `stop` is set.
 pub(super) fn plan_until(input: Input, stop: &AtomicBool) -> Result<Plan> {
+    search(input, WIDTHS, stop).map(|(plan, _)| plan)
+}
+
+/// A set, and whether it is certain that none is better. The work has an upper limit: with very
+/// many equally promising sets only the most promising ones are followed to the end.
+pub(super) fn search(
+    input: Input,
+    widths: [usize; 2],
+    stop: &AtomicBool,
+) -> Result<(Plan, bool)> {
     let model = input.model;
     let mut relevant_set = BTreeSet::new();
     let primary = input.mode.primary_fallback;
@@ -1641,12 +1469,10 @@ pub(super) fn plan_until(input: Input, stop: &AtomicBool) -> Result<Plan> {
     if let Some(model) = model {
         relevant_set.extend(model.relevant_stats().into_iter().map(|s| s as usize));
     }
-    let relevant: Vec<_> = relevant_set.iter().copied().collect();
-    let col_relevant: Vec<_> = relevant_set.into_iter().collect();
+    let relevant: Vec<_> = relevant_set.into_iter().collect();
 
     // 1. Collect candidate cards grouped by (property, category), plus check legal equipped deck.
     let mut groups = BTreeMap::<Id, BTreeMap<Id, Vec<Choice>>>::new();
-    let mut card_has_negative = false;
     let equipped_deck = if input.manage_cards {
         let mut equipped_cards = Vec::new();
         let mut equipped_prop_counts = BTreeMap::<Id, usize>::new();
@@ -1697,12 +1523,6 @@ pub(super) fn plan_until(input: Input, stop: &AtomicBool) -> Result<Plan> {
                 })
             {
                 continue;
-            }
-            if relevant.iter().any(|&i| {
-                effects.additive[i] < 0.
-                    || effects.replacement[i].is_some_and(|(lo, hi)| lo < 0. || hi < 0.)
-            }) {
-                card_has_negative = true;
             }
             groups
                 .entry(card.property)
@@ -1760,12 +1580,6 @@ pub(super) fn plan_until(input: Input, stop: &AtomicBool) -> Result<Plan> {
                 input.species,
                 input.mode.healer_support,
             );
-            if relevant.iter().any(|&i| {
-                effects.additive[i] < 0.
-                    || effects.replacement[i].is_some_and(|(lo, hi)| lo < 0. || hi < 0.)
-            }) {
-                card_has_negative = true;
-            }
             fixed = fixed.merged(&Choice {
                 ids: vec![id],
                 cost: card.cost,
@@ -1776,310 +1590,94 @@ pub(super) fn plan_until(input: Input, stop: &AtomicBool) -> Result<Plan> {
         fixed
     };
 
-    // 2. Prepare collections & check negative stats across cards and collections.
-    let (col_options, col_has_negative, proc_stats) =
-        prepare_collections(&input, &col_relevant, &relevant);
-    let collection_order: BTreeMap<_, _> = col_options
+    let mut ctx = Context {
+        input: &input,
+        relevant,
+        primary: primary as usize,
+        thresholds: [None; STATS.len()],
+        stop,
+    };
+
+    // 2. The cards by category and the collection effects, without those that never help.
+    // Cards that replace a bonus come first: of several only one counts, which the tables can't
+    // know, so from there on they are exact.
+    let replaces = |cards: &[Choice]| cards.iter().any(|c| rep_mask(&c.effects, &ctx.relevant) != 0);
+    let mut properties: Vec<(Id, Vec<Vec<Choice>>)> = groups
+        .into_iter()
+        .map(|(property, categories)| {
+            let mut categories: Vec<_> = categories.into_values().collect();
+            categories.sort_by_key(|cards| !replaces(cards));
+            (property, categories)
+        })
+        .collect();
+    properties.sort_by_key(|(_, categories)| !categories.iter().any(|cards| replaces(cards)));
+    let mut steps: Vec<DeckStep> = properties
+        .into_iter()
+        .flat_map(|(property, categories)| {
+            categories.into_iter().map(move |options| DeckStep {
+                property,
+                options,
+                is_last_in_prop: false,
+            })
+        })
+        .collect();
+    if input.limits.slots == 0 || input.limits.duplicates == 0 {
+        steps.clear();
+    }
+    mark_last(&mut steps);
+    let (options, proc_stats) = prepare_collections(&input, &ctx.relevant);
+    let collection_order: BTreeMap<_, _> = options
         .iter()
         .filter(|opt| opt.placement != CollectionPlacement::Automatic)
         .map(|opt| (opt.id, opt.placement))
         .collect();
-    let any_negative = card_has_negative || col_has_negative;
+    let mut parts = Parts {
+        steps,
+        deck: if input.manage_cards { Choice::default() } else { equipped_deck.clone() },
+        sets: Sets::new(&ctx, options, proc_stats),
+    };
 
-    // 3. Compute safe upper-bound linear weights & strict thresholds if model.is_some() && !any_negative.
-    let prop_cap = input.limits.slots.min(input.limits.duplicates);
-    let mut weights = None;
-    let mut thresholds = [None; STATS.len()];
-    let mut safe = false;
-    if let Some(model) = model {
-        if !any_negative {
-            let mut max_bonus = [0.; STATS.len()];
-            for &i in &relevant {
-                let (deck_add, deck_rep) = if input.manage_cards {
-                    let mut per_prop = Vec::with_capacity(groups.len());
-                    for categories in groups.values() {
-                        let mut cat_maxes: Vec<f64> = categories
-                            .values()
-                            .map(|cards| {
-                                cards
-                                    .iter()
-                                    .map(|c| c.effects.additive[i])
-                                    .fold(0.0_f64, f64::max)
-                            })
-                            .filter(|&v| v > 0.)
-                            .collect();
-                        cat_maxes.sort_by(|a, b| b.total_cmp(a));
-                        cat_maxes.truncate(prop_cap);
-                        per_prop.extend(cat_maxes);
-                    }
-                    per_prop.sort_by(|a, b| b.total_cmp(a));
-                    let add: f64 = per_prop.into_iter().take(input.limits.slots).sum();
-                    let rep = groups
-                        .values()
-                        .flat_map(|cats| cats.values())
-                        .flatten()
-                        .filter_map(|c| c.effects.replacement[i].map(|p| p.0))
-                        .fold(0.0_f64, f64::max);
-                    (add, rep)
-                } else {
-                    (
-                        equipped_deck.effects.additive[i].max(0.),
-                        equipped_deck.effects.replacement[i]
-                            .map_or(0., |p| p.0.max(0.)),
-                    )
-                };
+    // 3. Good sets and lines above all sets. What can't be in a set as good as those goes.
+    let mut best = Best {
+        worth: (f64::NEG_INFINITY, f64::NEG_INFINITY),
+        deck: parts.deck.clone(),
+        collection: parts.sets.pinned.choice.clone(),
+    };
+    best.offer(&ctx, &parts.deck, &parts.sets.pinned.choice);
+    best.offer(&ctx, &equipped_deck, &parts.sets.pinned.choice);
+    let mut lines = climb(&ctx, &parts, &mut best)?;
 
-                let col_add: f64 = if input.manage {
-                    let mut cols: Vec<f64> = col_options
-                        .iter()
-                        .map(|c| c.standalone.additive[i].max(0.))
-                        .filter(|&v| v > 0.)
-                        .collect();
-                    cols.sort_by(|a, b| b.total_cmp(a));
-                    cols.into_iter().take(input.limits.combinations).sum()
-                } else {
-                    col_options
-                        .first()
-                        .map_or(0., |c| c.standalone.additive[i].max(0.))
-                };
-
-                let col_rep = col_options
-                    .iter()
-                    .filter_map(|c| c.standalone.replacement[i].map(|p| p.0))
-                    .fold(0.0_f64, f64::max);
-                let mut total = deck_add + col_add + deck_rep.max(col_rep);
-                if i == Stat::HitDamage as usize {
-                    total += 1e-4;
-                }
-                max_bonus[i] = total;
-            }
-            if let Some(w) = model.linear_upper_weights(&max_bonus) {
-                weights = Some(w);
-                thresholds = model.strict_thresholds(&max_bonus);
-                safe = true;
-            }
+    // 4. All sets that are left, first only the most promising ones: that finds a better set,
+    // which rules out more.
+    let mut found = None;
+    for width in widths {
+        parts.trim(&ctx, &lines, best.worth);
+        let range = parts.range(&ctx);
+        ctx.thresholds = input
+            .model
+            .map_or([None; STATS.len()], |model| model.strict_thresholds(&range.0, &range.1));
+        for step in &mut parts.steps {
+            drop_useless(&ctx, &mut step.options);
+        }
+        for line in &mut lines {
+            *line = Line::new(&ctx, &parts, &range, &line.touch);
+        }
+        let (collections, all_collections) =
+            run_collections(&ctx, &parts, &lines, best.worth, width)?;
+        let (decks, all_decks) = run_decks(&ctx, &parts, &lines, &collections, &mut best, width)?;
+        let exact = all_collections && all_decks;
+        found = Some((decks, collections, exact));
+        if exact {
+            break;
         }
     }
+    let (mut decks, mut collections, exact) = found.unwrap_or_default();
+    if !exact {
+        decks.push(best.deck);
+        collections.push(best.collection);
+    }
 
-    let ctx = Context {
-        input: &input,
-        relevant,
-        col_relevant,
-        primary: primary as usize,
-        weights,
-        thresholds,
-        safe,
-        stop,
-    };
-
-    let (decks, collections) = if !input.manage_cards {
-        let deck_mdef_ub = input
-            .mode
-            .healer_support
-            .then(|| equipped_deck.effects.additive[Stat::MagicalDefense as usize]);
-        let deck_score_ub = if input.model.is_some() {
-            ctx.safe.then(|| ctx.card_add_ub(&equipped_deck.effects))
-        } else if !input.mode.healer_support {
-            Some(equipped_deck.effects.additive[ctx.primary])
-        } else {
-            None
-        };
-        let mut max_deck_rep = [f64::NEG_INFINITY; STATS.len()];
-        for &i in &ctx.relevant {
-            if let Some((lo, _)) = equipped_deck.effects.replacement[i] {
-                max_deck_rep[i] = lo;
-            }
-        }
-        let initial_seeds = vec![equipped_deck.clone()];
-        let collections = run_collections(
-            &ctx,
-            col_options,
-            &proc_stats,
-            deck_score_ub,
-            deck_mdef_ub,
-            &max_deck_rep,
-            &initial_seeds,
-        )?;
-        (initial_seeds, collections)
-    } else {
-        // 4. Pre-prune cards within each (property, category) and order properties/categories.
-        let mut prop_entries: Vec<(Id, (f64, f64), Vec<(Id, (f64, f64), Vec<Choice>)>)> =
-            Vec::new();
-        for (&prop_id, categories) in &groups {
-            let mut cat_entries = Vec::new();
-            for (&cat_id, raw_cards) in categories {
-                let mut sorted = raw_cards.clone();
-                sorted.sort_by(|a, b| a.cost.cmp(&b.cost).then_with(|| a.ids.cmp(&b.ids)));
-                let mut kept: Vec<Choice> = Vec::new();
-                for card in sorted {
-                    let mask = rep_mask(&card.effects, &ctx.relevant);
-                    if kept.iter().any(|old| {
-                        old.cost <= card.cost
-                            && rep_mask(&old.effects, &ctx.relevant) == mask
-                            && ctx.dominates(old, &card, &ctx.relevant)
-                    }) {
-                        continue;
-                    }
-                    kept.retain(|old| {
-                        !(card.cost <= old.cost
-                            && rep_mask(&old.effects, &ctx.relevant) == mask
-                            && ctx.dominates(&card, old, &ctx.relevant))
-                    });
-                    kept.push(card);
-                }
-                if !kept.is_empty() {
-                    let cat_rank = kept
-                        .iter()
-                        .map(|c| ctx.card_rank(&c.effects))
-                        .max_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)))
-                        .unwrap_or((0., 0.));
-                    cat_entries.push((cat_id, cat_rank, kept));
-                }
-            }
-            if !cat_entries.is_empty() {
-                cat_entries.sort_by(|a, b| {
-                    b.1 .0
-                        .total_cmp(&a.1 .0)
-                        .then_with(|| b.1 .1.total_cmp(&a.1 .1))
-                        .then_with(|| a.0.cmp(&b.0))
-                });
-                let prop_rank = cat_entries[0].1;
-                prop_entries.push((prop_id, prop_rank, cat_entries));
-            }
-        }
-        prop_entries.sort_by(|a, b| {
-            b.1 .0
-                .total_cmp(&a.1 .0)
-                .then_with(|| b.1 .1.total_cmp(&a.1 .1))
-                .then_with(|| a.0.cmp(&b.0))
-        });
-
-        let mut steps = Vec::new();
-        for (_, _, cat_entries) in prop_entries {
-            let len = cat_entries.len();
-            for (i, (_, _, options)) in cat_entries.into_iter().enumerate() {
-                steps.push(DeckStep {
-                    options,
-                    is_last_in_prop: i + 1 == len,
-                });
-            }
-        }
-
-        // 5. Build 1D suffix knapsack UB table(s) for decks.
-        let cost_cap = input.limits.cost as usize;
-        let mdef_table = if input.mode.healer_support {
-            let mdef = Stat::MagicalDefense as usize;
-            DeckKnapsack::build(
-                &steps,
-                input.limits.slots,
-                prop_cap,
-                cost_cap,
-                MAX_UB_CELLS,
-                |c| c.effects.additive[mdef].max(0.),
-            )
-        } else {
-            None
-        };
-        let score_table = if input.model.is_some() {
-            if ctx.safe {
-                let remaining_cap = if mdef_table.is_some() {
-                    MAX_UB_CELLS / 2
-                } else {
-                    MAX_UB_CELLS
-                };
-                DeckKnapsack::build(
-                    &steps,
-                    input.limits.slots,
-                    prop_cap,
-                    cost_cap,
-                    remaining_cap,
-                    |c| ctx.card_add_ub(&c.effects),
-                )
-            } else {
-                None
-            }
-        } else if !input.mode.healer_support {
-            DeckKnapsack::build(
-                &steps,
-                input.limits.slots,
-                prop_cap,
-                cost_cap,
-                MAX_UB_CELLS,
-                |c| ctx.card_add_ub(&c.effects),
-            )
-        } else {
-            None
-        };
-
-        let deck_score_ub = score_table
-            .as_ref()
-            .map(|t| t.get(0, input.limits.slots, prop_cap, cost_cap));
-        let deck_mdef_ub = mdef_table
-            .as_ref()
-            .map(|t| t.get(0, input.limits.slots, prop_cap, cost_cap));
-
-        let mut max_deck_rep = [f64::NEG_INFINITY; STATS.len()];
-        for step in &steps {
-            for opt in &step.options {
-                for &i in &ctx.relevant {
-                    if let Some((lo, _)) = opt.effects.replacement[i] {
-                        max_deck_rep[i] = max_deck_rep[i].max(lo);
-                    }
-                }
-            }
-        }
-
-        // 6. Seed decks & run exact pruned collections DP.
-        let initial_seeds = build_seed_decks(
-            &ctx,
-            &steps,
-            &equipped_deck,
-            score_table.as_ref(),
-            mdef_table.as_ref(),
-            &[Choice::default()],
-        );
-        let collections = run_collections(
-            &ctx,
-            col_options,
-            &proc_stats,
-            deck_score_ub,
-            deck_mdef_ub,
-            &max_deck_rep,
-            &initial_seeds,
-        )?;
-
-        // 7. Polish seed decks against exact surviving collections & run exact pruned decks DP.
-        let full_seeds = build_seed_decks(
-            &ctx,
-            &steps,
-            &equipped_deck,
-            score_table.as_ref(),
-            mdef_table.as_ref(),
-            &collections,
-        );
-        let mut incumbent = Incumbent::from_pair(
-            &ctx,
-            &Choice::default(),
-            collections.first().unwrap_or(&Choice::default()),
-        );
-        for d in &full_seeds {
-            for c in &collections {
-                incumbent.update(&ctx, d, c);
-            }
-        }
-
-        let decks = run_decks(
-            &ctx,
-            &steps,
-            &collections,
-            score_table.as_ref(),
-            mdef_table.as_ref(),
-            incumbent,
-        )?;
-        (decks, collections)
-    };
-
-    // 8. Exact final pairing over collapsed Pareto sets.
+    // 5. The best of what is left, by the tie rules when several are equally good.
     let mut best: Option<(Choice, Choice, Effects, f64)> = None;
     for deck in &decks {
         for collection in &collections {
@@ -2129,7 +1727,7 @@ pub(super) fn plan_until(input: Input, stop: &AtomicBool) -> Result<Plan> {
             .copied()
             .unwrap_or(CollectionPlacement::Automatic)
     });
-    Ok(Plan {
+    let plan = Plan {
         cards: input.manage_cards.then_some(deck.ids),
         collections: input.manage.then_some(collection.ids),
         primary,
@@ -2144,5 +1742,6 @@ pub(super) fn plan_until(input: Input, stop: &AtomicBool) -> Result<Plan> {
             .flatten()
             .any(|&(lo, hi)| lo != hi),
         healer: model.and_then(|model| model.healer.clone()),
-    })
+    };
+    Ok((plan, exact))
 }

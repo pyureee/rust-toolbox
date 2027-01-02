@@ -5,7 +5,10 @@ use super::{
     tests::{fixture, Fixture},
     *,
 };
-use std::time::{Duration, Instant};
+use std::{
+    collections::BTreeSet,
+    time::{Duration, Instant},
+};
 
 const ME: u64 = 100;
 const GIANT: Id = 1;
@@ -156,13 +159,38 @@ impl Game {
         self.f.actor.observe(&mut self.f.d, name, &e).unwrap();
     }
     fn spawn(&mut self, game: u64, template: Id) {
+        self.spawn_at(game, template, 100.);
+    }
+    fn spawn_at(&mut self, game: u64, template: Id, x: f64) {
         self.see(
             "S_SPAWN_NPC",
             json!({
                 "gameId": game, "huntingZoneId": dreadspire::ZONE, "templateId": template,
-                "aggressive": true, "loc": {"x": 100., "y": 0., "z": 0.},
+                "aggressive": true, "loc": {"x": x, "y": 0., "z": 0.},
             }),
         );
+    }
+    fn walk(&mut self, x: f64) {
+        self.see("C_PLAYER_LOCATION", json!({"loc": {"x": x, "y": 0., "z": 0.}}));
+        self.pass(250);
+    }
+    fn fight(&mut self, on: bool) {
+        self.see("S_USER_STATUS", json!({"gameId": ME, "status": u8::from(on)}));
+    }
+    fn live(&mut self, alive: bool) {
+        self.see("S_CREATURE_LIFE", json!({"gameId": ME, "alive": alive}));
+    }
+    /// Waits for the plan and makes all changes.
+    fn change_cards(&mut self) {
+        self.pass(config::SETTLE_MS);
+        self.think();
+        self.finish();
+    }
+    /// How often the cards were asked for since the last call.
+    fn asked_for_cards(&mut self) -> usize {
+        let packets = self.f.d.drain_emitted_packets();
+        let name = "C_REQUEST_OTHERS_CARD_DATA_WITH_GAMEID";
+        packets.iter().filter(|p| self.f.d.name_for_opcode(p.opcode) == Some(name)).count()
     }
     fn say(&mut self, line: Id) {
         self.see("S_DUNGEON_EVENT_MESSAGE", json!({"message": format!("@dungeon:{line}")}));
@@ -308,7 +336,7 @@ fn swaps_stop_for_combat_death_zone_change_and_manual_edits() {
                 game.pass(config::ACK_TIMEOUT_MS - 1);
                 assert!(game.f.actor.pending.is_some());
                 game.pass(1);
-                assert!(game.f.actor.blocked);
+                assert!(game.f.actor.pending.is_none() && !game.f.actor.cards.combines_ready);
             }
         }
         game.answer(&change(REMOVE, 30));
@@ -902,4 +930,530 @@ fn lie_like_a_rug_counts_and_is_taken_out_of_the_stats_it_is_part_of() {
     game.f.actor.lookup.catalog = Some(Arc::new(catalog));
     game.f.actor.me.stats.as_mut().unwrap().collections = Some(vec![35003301]);
     assert!((crit(&game) - 1.4631).abs() < 1e-9);
+}
+
+/// Two big monsters that are no bosses: a dragon and a giant.
+const MONSTER_DRAGON: Id = 500;
+const MONSTER_GIANT: Id = 600;
+fn with_monsters() -> Option<Game> {
+    let mut game = Game::new(9000)?;
+    let zone = game.f.actor.lookup.zones.get_mut(&dreadspire::ZONE).unwrap();
+    zone.insert(MONSTER_DRAGON, npc(DRAGON));
+    zone.insert(MONSTER_GIANT, npc(GIANT));
+    Some(game)
+}
+
+#[test]
+fn a_boss_goes_before_monsters_that_are_closer() {
+    let Some(mut game) = with_monsters() else {
+        return;
+    };
+    game.spawn_at(6, MONSTER_DRAGON, 50.);
+    game.spawn_at(7, 1000, 3000.);
+    assert_eq!(game.f.actor.target, Some(7));
+    game.change_cards();
+    assert_eq!(game.active(), [10, 11]);
+}
+
+#[test]
+fn the_one_with_the_boss_bar_is_the_one_that_is_fought() {
+    let Some(mut game) = with_monsters() else {
+        return;
+    };
+    // The client does not list this giant as a boss. Both were in sight all the time.
+    game.spawn_at(6, MONSTER_DRAGON, 50.);
+    game.spawn_at(7, MONSTER_GIANT, 3000.);
+    assert_eq!(game.f.actor.target, Some(6));
+    game.fight(true);
+    game.see(
+        "S_BOSS_GAGE_INFO",
+        json!({"id": 7, "huntingZoneId": dreadspire::ZONE, "templateId": MONSTER_GIANT, "curHp": 5}),
+    );
+    assert_eq!(game.f.actor.target, Some(7));
+    // After a wipe the cards are right for the next try.
+    game.fight(false);
+    game.change_cards();
+    assert_eq!(game.active(), [10, 11]);
+}
+
+#[test]
+fn walking_to_another_boss_chooses_it() {
+    let Some(mut game) = Game::new(9000) else {
+        return;
+    };
+    game.spawn_at(6, 2000, 1000.);
+    game.spawn_at(7, 1000, 5000.);
+    game.change_cards();
+    assert_eq!(game.active(), [20, 21]);
+    // In the middle between them nothing changes back and forth.
+    for x in [2900., 3100., 2950., 3200.] {
+        game.walk(x);
+        assert_eq!(game.f.actor.target, Some(6), "{x}");
+    }
+    game.fight(true);
+    game.walk(4800.);
+    assert_eq!(game.f.actor.target, Some(6), "never while fighting");
+    game.fight(false);
+    game.walk(4800.);
+    assert_eq!(game.f.actor.target, Some(7));
+    game.change_cards();
+    assert_eq!(game.active(), [10, 11]);
+
+    // Another one of the same kind would get the same cards.
+    game.spawn_at(8, 1000, 9000.);
+    game.walk(8900.);
+    assert_eq!(game.f.actor.target, Some(7));
+
+    // The player's own choice stays, however much they walk around this boss.
+    game.see(ADD, json!({"id": 21}));
+    for x in [4000., 5000., 6000.] {
+        game.walk(x);
+        game.think();
+        assert!(game.sent().is_empty());
+    }
+}
+
+#[test]
+fn a_boss_first_seen_from_afar_counts_once_the_player_is_near() {
+    let Some(mut game) = Game::new(9000) else {
+        return;
+    };
+    game.spawn_at(7, 1000, config::DETECTION_RANGE as f64 * 100. + 500.);
+    game.pass(1000);
+    assert_eq!(game.f.actor.target, None);
+    game.walk(1000.);
+    assert_eq!(game.f.actor.target, Some(7));
+}
+
+#[test]
+fn a_listed_boss_counts_before_it_can_be_attacked() {
+    let Some(mut game) = with_monsters() else {
+        return;
+    };
+    let mut peaceful = |game_id: u64, template: Id| {
+        game.see(
+            "S_SPAWN_NPC",
+            json!({
+                "gameId": game_id, "huntingZoneId": dreadspire::ZONE, "templateId": template,
+                "aggressive": false, "relation": 10, "spawnType": 0, "villager": false, "owner": 0,
+                "loc": {"x": 100., "y": 0., "z": 0.},
+            }),
+        );
+        game.f.actor.target
+    };
+    assert_eq!(peaceful(6, MONSTER_DRAGON), None);
+    assert_eq!(peaceful(7, 1000), Some(7));
+}
+
+#[test]
+fn a_boss_that_changes_its_shape_leaves_nothing_behind() {
+    let Some(mut game) = Game::new(9000) else {
+        return;
+    };
+    game.spawn_at(6, 2000, 100.);
+    game.see(
+        "S_SPAWN_NPC",
+        json!({
+            "gameId": 7, "huntingZoneId": dreadspire::ZONE, "templateId": 1000, "aggressive": true,
+            "replaceId": 6, "loc": {"x": 400., "y": 0., "z": 0.},
+        }),
+    );
+    assert_eq!(game.f.actor.target, Some(7));
+    // A creature of a player is no boss.
+    game.see(
+        "S_SPAWN_NPC",
+        json!({
+            "gameId": 8, "huntingZoneId": dreadspire::ZONE, "templateId": 2000, "aggressive": true,
+            "owner": 55, "loc": {"x": 1., "y": 0., "z": 0.},
+        }),
+    );
+    assert_eq!(game.f.actor.target, Some(7));
+}
+
+#[test]
+fn dying_only_puts_the_change_off() {
+    // The fight began before the cards were changed, and ended with a wipe.
+    let Some(mut game) = Game::new(9000) else {
+        return;
+    };
+    game.spawn(7, 1000);
+    game.fight(true);
+    game.pass(config::SETTLE_MS);
+    game.think();
+    game.live(false);
+    game.fight(false);
+    game.pass(1000);
+    game.think();
+    assert!(game.sent().is_empty(), "nothing can be changed while dead");
+    game.live(true);
+    game.pass(config::SETTLE_MS);
+    game.think();
+    assert!(game.sent().is_empty(), "the fight may still be going on");
+    game.pass(REVIVE_MS);
+    game.change_cards();
+    assert_eq!(game.active(), [10, 11]);
+
+    // The boss came back while the player was dead, and they revive at the entrance.
+    let Some(mut game) = Game::new(9000) else {
+        return;
+    };
+    game.live(false);
+    game.spawn(7, 1000);
+    game.change_cards();
+    assert_eq!(game.active(), [30, 31]);
+    game.see("S_SPAWN_ME", json!({"gameId": ME, "alive": true, "loc": {"x":0.,"y":0.,"z":0.}}));
+    game.pass(REVIVE_MS);
+    game.change_cards();
+    assert_eq!(game.active(), [10, 11]);
+
+    // Cards the player has changed themselves stay, also after a wipe.
+    game.see(ADD, json!({"id": 21}));
+    game.live(false);
+    game.live(true);
+    game.f.actor.cards.active = Selected::from([21]);
+    game.pass(REVIVE_MS);
+    game.change_cards();
+    assert_eq!(game.active(), [21]);
+}
+
+#[test]
+fn a_change_without_an_answer_is_checked_and_tried_again() {
+    let Some(mut game) = Game::new(9000) else {
+        return;
+    };
+    game.spawn(7, 1000);
+    game.pass(config::SETTLE_MS);
+    game.think();
+    assert_eq!(game.sent(), [change(REMOVE, 30)]);
+    let cards = json!({
+        "gameId": ME, "currentPreset": 0, "collectionLevel": 1,
+        "cards": [{"cardId": 1, "cardCount": 1}],
+        "presets": [{"index": 0, "presetCards": [{"cardId": 1}]}],
+    });
+    for lost in 1..=RETRIES + 1 {
+        game.pass(config::ACK_TIMEOUT_MS);
+        assert_eq!(game.f.actor.blocked, lost > RETRIES);
+        game.pass(100);
+        if lost > RETRIES {
+            break;
+        }
+        assert_eq!(game.asked_for_cards(), 1);
+        // The change had worked the first time, and only the answer was lost.
+        game.see("S_CARD_DATA", cards.clone());
+        game.see(
+            "S_ACTIVATE_CARD_COMBINE_LIST_DATA",
+            json!({"gameId": ME, "combineList": [{"id": 31}]}),
+        );
+        game.pass(100);
+        assert_eq!(game.sent(), [change(REMOVE, 31)]);
+    }
+    // The next boss is a new start.
+    game.spawn_at(8, 2000, 10.);
+    assert!(!game.f.actor.blocked);
+}
+
+#[test]
+fn cards_are_asked_for_until_they_come() {
+    let Some(mut game) = Game::new(9000) else {
+        return;
+    };
+    game.see("S_CARD_DATA_RESET", json!({}));
+    game.pass(250);
+    game.asked_for_cards();
+    let mut asked = 0;
+    for _ in 0..240 {
+        game.pass(250);
+        asked += game.asked_for_cards();
+    }
+    assert!((2..=5).contains(&asked), "{asked} times in a minute");
+}
+
+#[test]
+fn a_preset_without_cards_is_an_empty_deck() {
+    let Some(mut game) = Game::new(9000) else {
+        return;
+    };
+    game.see(
+        "S_CARD_DATA",
+        json!({
+            "gameId": ME, "currentPreset": 2, "collectionLevel": 1,
+            "cards": [{"cardId": 1, "cardCount": 1}], "presets": [],
+        }),
+    );
+    let stats = game.f.actor.me.stats.as_ref().unwrap().stats.clone();
+    game.f.actor.me.stats =
+        Some(Baseline { stats, cards: None, collections: None, buffs: Selected::new() });
+    game.f.actor.capture_stat_sources();
+    game.spawn(7, 1000);
+    game.change_cards();
+    assert_eq!(game.active(), [10, 11]);
+}
+
+#[test]
+fn the_player_is_told_once_what_is_missing() {
+    let Some(mut game) = Game::new(9000) else {
+        return;
+    };
+    let ranks = game.f.actor.me.ranks.take();
+    game.spawn(7, 1000);
+    game.pass(config::SETTLE_MS);
+    assert_eq!(game.f.actor.told, None, "it may still come");
+    game.pass(config::SETTLE_MS + EXPLAIN_MS);
+    let told = game.f.actor.told.unwrap();
+    assert!(told.contains("log in again"), "{told}");
+    let log = game.f.d.drain_emitted_packets().len();
+    for _ in 0..20 {
+        game.pass(1000);
+    }
+    assert_eq!(game.f.d.drain_emitted_packets().len(), 0, "said it again after {log}");
+    assert!(game.f.actor.status().contains("log in again"));
+    // As soon as it is there it goes on by itself.
+    game.f.actor.me.ranks = ranks;
+    game.change_cards();
+    assert_eq!(game.active(), [10, 11]);
+
+    // Every other reason has its own words.
+    let actor = &mut game.f.actor;
+    assert_eq!(actor.missing(), None);
+    let mut reasons = BTreeSet::from([told]);
+    let skills = std::mem::take(&mut actor.lookup.skills);
+    reasons.insert(actor.missing().unwrap());
+    actor.lookup.skills.insert(10101, Vec::new());
+    reasons.insert(actor.missing().unwrap());
+    actor.lookup.skills = skills;
+    actor.cards.level = 9;
+    reasons.insert(actor.missing().unwrap());
+    actor.me.stats = None;
+    reasons.insert(actor.missing().unwrap());
+    actor.cards.cards_ready = false;
+    reasons.insert(actor.missing().unwrap());
+    actor.lookup.catalog = None;
+    reasons.insert(actor.missing().unwrap());
+    assert_eq!(reasons.len(), 7);
+}
+
+#[test]
+fn switched_on_in_the_middle_of_the_game_it_knows_who_plays() {
+    let known = json!({"gameId": ME, "templateId": 10101, "alive": true, "status": 1, "zone": 9034});
+    let (me, continent) = character(&known, false);
+    assert_eq!((me.id, me.template, continent), (ME, 10101, 9034));
+    assert!(me.alive && me.combat && !me.loading && me.ranks.is_none());
+    let (me, continent) = character(&json!({"gameId": null, "zone": null}), false);
+    assert!(me.id == 0 && me.loading && continent == 0);
+}
+
+#[test]
+fn questions_without_an_answer_are_asked_again() {
+    let Some(mut game) = Game::new(9000) else {
+        return;
+    };
+    game.f.actor.lookup.zones.clear();
+    game.f.actor.lookup.skills.clear();
+    game.spawn(7, 1000);
+    let skill = json!([{"attributes": {
+        "id": 10100, "skillDamageType": "physical", "physicalFactor": 1, "magicalFactor": 0,
+        "totalAtk": 100,
+    }}]);
+    // The client gives this boss no mark as a big monster, but it has a boss bar.
+    let boss = json!([{"attributes": {"id": 1000, "speciesId": GIANT, "size": "large"}}]);
+    let mut asked = BTreeMap::<String, u32>::new();
+    for _ in 0..400 {
+        game.pass(250);
+        let questions = std::mem::take(&mut *game.f.asked.lock().unwrap());
+        for question in questions {
+            let query = question["query"].as_str().unwrap().to_owned();
+            let times = asked.entry(query.clone()).or_default();
+            *times += 1;
+            let data = match &*query {
+                "/SkillData@huntingZoneId=?/Skill@templateId=?" => skill.clone(),
+                "/NpcData@huntingZoneId=?/Template@id=?" => boss.clone(),
+                _ => json!([]),
+            };
+            // The first two times nothing comes.
+            let reply = if *times > 2 {
+                json!({"id": question["id"], "success": true, "data": data})
+            } else {
+                json!({"id": question["id"], "success": false, "error": "busy"})
+            };
+            game.f.broker.receive(1, reply).unwrap();
+        }
+    }
+    assert!(asked.len() >= 4 && asked.values().all(|&times| times == 3), "{asked:?}");
+    game.change_cards();
+    assert_eq!(game.active(), [10, 11]);
+}
+
+/// A card book like the one in the game: 200 categories in six properties, each in three
+/// rarities, and 37 collection effects. The values are made up, but as large and as many as the
+/// real ones. A few cards lower one stat while they raise another.
+fn full_book() -> Catalog {
+    let mut catalog = Catalog::default();
+    let mut next = 1;
+    let mut add = |catalog: &mut Catalog, stat: Id, amount: f64, species: Id| {
+        let mut bonus = passive(stat, amount, species);
+        if stat == 152 {
+            (bonus.method, bonus.condition) = (3, 25);
+        }
+        catalog.passives.insert(next, bonus);
+        next += 1;
+        next - 1
+    };
+    let mut category = 0;
+    for (property, categories) in [(1, 32), (2, 71), (3, 26), (4, 18), (5, 38), (6, 15)] {
+        for i in 0..categories {
+            category += 1;
+            for rarity in 0..3 {
+                let size = 1. + f64::from(rarity) / 2.;
+                let base = f64::from(8 + i * 7 % 13);
+                let bonuses: Vec<(Id, f64, Id)> = match property {
+                    1 if i == 10 => vec![(1001, -1436., 0), (1003, 1900. * size, 0)],
+                    1 if i == 15 => vec![(1002, -1436., 0), (1004, 1900. * size, 0)],
+                    1 if i < 24 => vec![(1001 + i % 2, base * 160. * size, 0)],
+                    1 => vec![(1003 + i % 2, base * 190. * size, 0)],
+                    2 if i < 66 => vec![(1101 + i % 2, base * 180. * size, 1 + i / 6)],
+                    2 => vec![(1001 + i % 2, base * 140. * size, 0), (3, 2. + f64::from(i % 3), 0)],
+                    5 if i == 31 => vec![(1006, 0.05 * size, 0), (1005, -0.04, 0)],
+                    5 if i == 34 => vec![(1005, 0.05 * size, 0), (1006, -0.04, 0)],
+                    5 if i < 22 => vec![(1005 + i % 2, base * 0.004 * size, 0)],
+                    6 if i < 4 => vec![(3, base * 0.5 * size, 0)],
+                    6 if i < 8 => vec![(1007 + i % 2, base * 60. * size, 0)],
+                    6 if i < 11 => vec![(152, 1. + base * 0.0005 * size, 0)],
+                    _ => vec![(17, base * size, 0)],
+                };
+                let passives = bonuses
+                    .into_iter()
+                    .map(|(stat, amount, species)| add(&mut catalog, stat, amount, species))
+                    .collect();
+                catalog.cards.insert(
+                    300_000 + rarity * 1000 + category,
+                    Card {
+                        category,
+                        property,
+                        level: rarity,
+                        cost: 1 + rarity,
+                        activation: 20,
+                        passives,
+                    },
+                );
+            }
+        }
+    }
+    for buff in 1..=8 {
+        let effects = vec![([3, 1001, 1002, 1005][buff as usize % 4], f64::from(buff) * 2.)];
+        catalog.abnormalities.insert(buff, Buff { kind: 1 + buff / 3, duration: 10_000., effects });
+    }
+    for set in 1..=37 {
+        let (stat, amount, species) = match set {
+            1..=22 => ([1001, 1002, 1004, 1005][set as usize % 4], 0.0001 * f64::from(set), 0),
+            23..=33 => (1101 + set % 2, 2000., set - 22),
+            _ => (3, f64::from(set % 4 + 3), 0),
+        };
+        let amount = if (1001..=1004).contains(&stat) { amount * 200_000. } else { amount };
+        let mut passives = vec![(add(&mut catalog, stat, amount, species), 0)];
+        if set % 2 == 0 {
+            let id = add(&mut catalog, 224, f64::from(1 + set % 8), 0);
+            let proc = catalog.passives.get_mut(&id).unwrap();
+            (proc.method, proc.probability, proc.cooldown) = (4, 0.3, Some(30_000.));
+            passives.push((id, 0));
+        }
+        let categories = vec![set * 5, set * 5 + 1];
+        catalog.combinations.insert(set, Combination { categories, passives });
+    }
+    for (level, cost) in [(1, 10), (2, 14), (3, 18), (4, 21), (5, 28)] {
+        let slots = 5 + level as usize;
+        let duplicates = 1 + level as usize / 2;
+        catalog.levels.insert(level, Limits { slots, duplicates, cost, combinations: 2 });
+    }
+    catalog.bosses.insert((dreadspire::ZONE, 1000));
+    catalog
+}
+
+/// What a tester reported: with many cards, bosses hardly ever got a deck. Choosing took longer
+/// than the walk to the boss, or ended with "Too many legal card sets".
+#[test]
+fn every_class_gets_a_deck_from_a_full_card_book() {
+    for (template, physical_factor, magical_factor) in
+        [(10101, 1., 0.), (10105, 0., 1.), (10106, 0.9, 0.1), (10107, 0., 1.), (11009, 0.3, 0.8)]
+    {
+        let Some(mut game) = Game::new(9000) else {
+            return;
+        };
+        let catalog = full_book();
+        let owned: Owned = catalog.cards.iter().map(|(&id, card)| (id, card.activation)).collect();
+        let level = 5;
+        let limits = catalog.levels[&level];
+        let actor = &mut game.f.actor;
+        actor.lookup.finish_with(catalog);
+        actor.me.template = template;
+        let magical = actor.cfg.mode(template as usize % 100 - 1).unwrap().magical;
+        actor.lookup.skills.insert(
+            template,
+            vec![Skill { id: 10100, magical, physical_factor, magical_factor, weight: 100. }],
+        );
+        actor.cards = Collection {
+            cards_ready: true,
+            combines_ready: true,
+            owned,
+            presets: BTreeMap::from([(0, Selected::from([300_001, 300_040]))]),
+            active: Selected::from([3]),
+            preset: 0,
+            level,
+        };
+        actor.cfg.change_deck = true;
+        actor.next_config_read = u64::MAX;
+        let mut stats = actor.me.stats.take().unwrap().stats;
+        stats.values[Stat::MagicalAttack as usize] = 50_000.;
+        actor.me.stats = Some(Baseline { stats, cards: None, collections: None, buffs: Selected::new() });
+        actor.capture_stat_sources();
+        game.spawn(7, 1000);
+        game.pass(config::SETTLE_MS);
+        game.think();
+        assert!(!game.f.actor.blocked, "class {template} gets no cards");
+        let plan = game.f.actor.plan.clone().unwrap();
+        let wanted: Selected = plan.cards.unwrap().into_iter().collect();
+        // Everything that fits is in it.
+        let catalog = game.f.actor.lookup.catalog.clone().unwrap();
+        let cost: Id = wanted.iter().map(|id| catalog.cards[id].cost).sum();
+        assert!(wanted.len() <= limits.slots && cost <= limits.cost && cost + 3 > limits.cost);
+        for _ in 0..30 {
+            for sent in game.sent() {
+                game.answer(&sent);
+            }
+        }
+        assert_eq!(game.f.actor.cards.presets[&0], wanted, "class {template}");
+        let mut collections = plan.collections.unwrap();
+        collections.sort_unstable();
+        assert_eq!(game.active(), collections);
+    }
+}
+
+#[test]
+fn the_list_of_bosses_is_asked_for_twice_but_not_waited_for_forever() {
+    for answered in [true, false] {
+        let Some(mut game) = Game::new(9000) else {
+            return;
+        };
+        let mut catalog = small_catalog();
+        catalog.bosses.clear();
+        game.f.actor.lookup.finish_later(catalog);
+        let mut asked = 0;
+        for _ in 0..100 {
+            game.pass(100);
+            let questions = std::mem::take(&mut *game.f.asked.lock().unwrap());
+            for question in questions {
+                let bosses = question["query"].as_str().unwrap().contains("BossGage");
+                asked += usize::from(bosses);
+                let boss = json!({"huntingZoneId": dreadspire::ZONE, "templateId": 1000});
+                let data = if bosses { json!([{"attributes": boss}]) } else { json!([]) };
+                let works = answered && (!bosses || asked == 2);
+                let reply = json!({
+                    "id": question["id"], "success": works, "data": data, "error": "busy",
+                });
+                game.f.broker.receive(1, reply).unwrap();
+            }
+        }
+        assert_eq!(asked, 2);
+        let catalog = game.f.actor.lookup.catalog.as_ref().expect("the cards are known");
+        assert_eq!(catalog.bosses.len(), usize::from(answered));
+    }
 }

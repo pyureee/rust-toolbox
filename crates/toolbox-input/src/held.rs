@@ -1,8 +1,11 @@
 //! What the game gets while a held key repeats. The game sees the real key too, so the repeats of
 //! a key that is really down go up and down again, and never leave it other than the player has it.
-use super::{repeat::HeldKeys, wrapped, Binding, Key, Stroke, ALT};
+use super::{repeat::HeldKeys, wrapped, Binding, Key, PointerKeys, Stroke, ALT};
 use anyhow::Result;
-use std::sync::MutexGuard;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    MutexGuard, OnceLock,
+};
 
 pub(super) trait Keyboard: Send + Sync {
     /// Nothing else is sent while this is kept.
@@ -12,6 +15,8 @@ pub(super) trait Keyboard: Send + Sync {
     /// Whether the player has this key down. Known before the game gets the event.
     fn physical(&self, code: u16) -> bool;
     fn modifiers(&self) -> u8;
+    /// Whether the mouse pointer of the game keeps everything waiting; see [`super::Pointer`].
+    fn pointer(&self, key: &Key) -> bool;
     /// Send at once, and remember which keys were left down here.
     fn emit(&self, strokes: &[Stroke]) -> Result<()>;
     fn owns(&self, code: u16) -> bool;
@@ -20,10 +25,38 @@ pub(super) trait Keyboard: Send + Sync {
     /// Let go of everything that was left down here.
     fn release_owned(&self);
 }
+/// Keeps presses back while the game shows its mouse pointer.
+#[derive(Default)]
+pub(super) struct Pointer {
+    rule: OnceLock<PointerKeys>,
+    /// It was seen without one. If that never happens, Windows can't tell, and nothing waits.
+    hides: AtomicBool,
+}
+impl Pointer {
+    pub fn start(&self, keys: PointerKeys) {
+        let _ = self.rule.set(keys);
+    }
+    pub fn waits(&self, key: &Key, modifiers: u8, shown: impl FnOnce() -> bool) -> bool {
+        let Some(keys) = self.rule.get() else { return false };
+        let waits = key.is_mouse()
+            || match keys {
+                PointerKeys::Never => false,
+                PointerKeys::Unless { chat, alt_is_used } => !chat.load(Ordering::Acquire) && !(*alt_is_used && modifiers & ALT != 0),
+            };
+        if !waits {
+            return false;
+        }
+        if !shown() {
+            self.hides.store(true, Ordering::Release);
+            return false;
+        }
+        self.hides.load(Ordering::Acquire)
+    }
+}
 impl<K: Keyboard> HeldKeys for K {
     /// Alt shows the cursor, and a tap would arrive as Alt+key.
     fn paused(&self, held: &Binding, target: &Binding) -> bool {
-        (held.modifiers | target.modifiers) & ALT == 0 && self.modifiers() & ALT != 0
+        (held.modifiers | target.modifiers) & ALT == 0 && self.modifiers() & ALT != 0 || self.pointer(&target.key)
     }
     fn tap(&self, binding: &Binding) -> Result<()> {
         let _alone = self.exclusive();
@@ -141,6 +174,7 @@ mod tests {
         log: Vec<(u16, bool)>,
         owned: BTreeMap<u16, Key>,
         unfocused: bool,
+        pointer: bool,
         closed: bool,
         /// Single steps, each with the number of the call before which it is done.
         plan: VecDeque<(usize, Option<Happens>)>,
@@ -222,6 +256,9 @@ mod tests {
             let mut world = self.world.lock().unwrap();
             world.call();
             world.physical.contains(&code)
+        }
+        fn pointer(&self, _: &Key) -> bool {
+            self.world.lock().unwrap().pointer
         }
         fn modifiers(&self) -> u8 {
             let mut world = self.world.lock().unwrap();
@@ -474,6 +511,48 @@ mod tests {
             assert_eq!(log.pop(), Some(false));
             assert!(alternates(&log));
             worker.close();
+        }
+    }
+    #[test]
+    fn the_pointer_of_the_game_stops_the_taps_until_it_is_gone() {
+        for (key, code, press) in [("q", Q, 0), ("alt+q", Q, 0), ("right-click", RIGHT, 3)] {
+            let model = Arc::new(Model::holding(&[code]));
+            let worker = worker(&model);
+            start(&worker, &model, Some(key), key, press, None);
+            goes_on(&model, code);
+            model.world.lock().unwrap().pointer = true;
+            is_quiet(&model);
+            assert!(model.game(code), "still held, so still down");
+            model.world.lock().unwrap().pointer = false;
+            goes_on(&model, code);
+            worker.close();
+        }
+    }
+    #[test]
+    fn only_a_pointer_that_comes_and_goes_counts() {
+        let [q, click] = ["q", "left-click"].map(|key| Binding::parse(key).unwrap().key);
+        let chat = Arc::new(AtomicBool::new(false));
+        let unless = |alt_is_used| PointerKeys::Unless { chat: chat.clone(), alt_is_used };
+        for (rule, keys, with_alt) in [(None, false, false), (Some(PointerKeys::Never), false, false), (Some(unless(false)), true, true), (Some(unless(true)), true, false)] {
+            let pointer = Pointer::default();
+            let waits = |key: &Key, modifiers, shown| pointer.waits(key, modifiers, || shown);
+            let clicks = rule.is_some();
+            if let Some(rule) = rule {
+                pointer.start(rule);
+            }
+            // Windows never said that there is none, so this may be how the game always looks.
+            assert!(!waits(&q, 0, true) && !waits(&click, 0, true));
+            assert!(!waits(&q, 0, false) && !waits(&click, 0, false));
+            for _ in 0..2 {
+                assert_eq!((waits(&q, 0, true), waits(&q, CTRL, true), waits(&q, ALT, true)), (keys, keys, with_alt));
+                assert_eq!((waits(&click, 0, true), waits(&click, ALT, true)), (clicks, clicks));
+                // In the chat box the keys go on, so that one can see them.
+                chat.store(true, Ordering::Release);
+                assert!(!waits(&q, 0, true));
+                assert_eq!(waits(&click, 0, true), clicks);
+                chat.store(false, Ordering::Release);
+                assert!(!waits(&q, 0, false) && !waits(&click, 0, false));
+            }
         }
     }
     #[test]

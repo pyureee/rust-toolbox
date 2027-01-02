@@ -549,14 +549,14 @@ fn damage_bounds_and_relevant_stats_are_exact() {
     ] {
         let mut bad = phys.clone();
         mutate(&mut bad);
-        assert!(bad.linear_upper_weights(&[0.; damage::STATS.len()]).is_none());
+        let none = [0.; damage::STATS.len()];
         assert!(bad
-            .strict_thresholds(&[0.; damage::STATS.len()])
+            .strict_thresholds(&none, &none)
             .iter()
             .all(Option::is_none));
     }
 
-    // Verify global linear log-upper-bound inequality and strict thresholds across varied models,
+    // No score is above a line, and the thresholds hold, across varied models and bonuses,
     // including high healer shred (r > 100_000 => 100_000 - r < 0).
     let mut rng = XorShift64(0x9E37_79B9_7F4A_7C15);
     let max_bonus: damage::Values = [
@@ -599,8 +599,14 @@ fn damage_bounds_and_relevant_stats_are_exact() {
         }
         m.crit_rate = crit_rate;
         let relevant = m.relevant_stats();
-        let w = m.linear_upper_weights(&max_bonus).unwrap();
-        let thresh = m.strict_thresholds(&max_bonus);
+        // Some cards lower a stat.
+        let min_bonus: damage::Values = if case < 4 {
+            [0.; damage::STATS.len()]
+        } else {
+            max_bonus.map(|high| -0.3 * high)
+        };
+        let relevant_stats: Vec<_> = relevant.iter().map(|&stat| stat as usize).collect();
+        let thresh = m.strict_thresholds(&min_bonus, &max_bonus);
         assert!(thresh[Stat::PhysicalPiercing as usize].is_none());
         assert!(thresh[Stat::MagicalPiercing as usize].is_none());
         assert!(thresh[Stat::PhysicalReduction as usize].is_none());
@@ -611,25 +617,21 @@ fn damage_bounds_and_relevant_stats_are_exact() {
             let mut delta = [0.; damage::STATS.len()];
             let mut b_next = [0.; damage::STATS.len()];
             for i in 0..damage::STATS.len() {
-                b_cur[i] = rng.f64(0., max_bonus[i]);
+                b_cur[i] = rng.f64(min_bonus[i], max_bonus[i]);
                 delta[i] = rng.f64(0., max_bonus[i] - b_cur[i]);
                 b_next[i] = b_cur[i] + delta[i];
             }
             let s0 = m.score(&b_cur);
-            // The local weights are the real slope.
-            let local = m.local_weights(&b_cur).unwrap();
-            for stat in [Stat::Power, Stat::PhysicalAttack, Stat::PhysicalCrit, Stat::MagicalCrit] {
-                let i = stat as usize;
-                let step = (max_bonus[i] * 1e-6, b_cur[i]);
-                let mut bumped = b_cur;
-                bumped[i] = step.1 + step.0;
-                let slope = (m.score(&bumped).ln() - s0.ln()) / step.0;
-                assert!(
-                    (slope - local[i]).abs() <= 1e-3 * local[i].abs() + 1e-9 / step.0,
-                    "case {case} rate {crit_rate} {stat:?}: {slope} {}",
-                    local[i]
-                );
-                assert!(local[i] <= w[i] + 1e-12, "case {case} rate {crit_rate} {stat:?}");
+            let slopes = m.slopes(&b_cur, &relevant_stats);
+            let height = m.height(&slopes, &min_bonus, &max_bonus, &b_cur).unwrap();
+            let line = |b: &damage::Values| -> f64 {
+                height + slopes.iter().zip(b).map(|(slope, b)| slope * b).sum::<f64>()
+            };
+            assert!(s0.ln() <= line(&b_cur), "case {case} rate {crit_rate}");
+            for _ in 0..20 {
+                let other: damage::Values =
+                    std::array::from_fn(|i| rng.f64(min_bonus[i], max_bonus[i]));
+                assert!(m.score(&other).ln() <= line(&other), "case {case} rate {crit_rate}");
             }
             // A stat that is left out changes nothing.
             for (i, stat) in damage::STATS.iter().enumerate() {
@@ -639,16 +641,7 @@ fn damage_bounds_and_relevant_stats_are_exact() {
                     assert!((m.score(&bumped) - s0).abs() < 1e-9, "case {case} {stat:?}");
                 }
             }
-            let s1 = m.score(&b_next);
-            let rhs = s0.ln()
-                + (0..damage::STATS.len())
-                    .map(|i| w[i] * delta[i])
-                    .sum::<f64>();
-            assert!(
-                s1.ln() <= rhs + 1e-11,
-                "case {case}: ln(s1)={} > rhs={rhs}",
-                s1.ln()
-            );
+            assert!(m.score(&b_next) >= s0 - 1e-12, "case {case}");
             for i in 0..damage::STATS.len() {
                 if let Some(t) = thresh[i] {
                     let mut bumped = b_cur;
@@ -663,7 +656,7 @@ fn damage_bounds_and_relevant_stats_are_exact() {
         }
     }
     sat_model.healer = None;
-    let sat_thresh = sat_model.strict_thresholds(&max_bonus);
+    let sat_thresh = sat_model.strict_thresholds(&[0.; damage::STATS.len()], &max_bonus);
     assert!(sat_thresh[Stat::MagicalAttack as usize].is_none());
     assert!(sat_thresh[Stat::MagicalCrit as usize].is_none());
 }
@@ -1090,6 +1083,7 @@ fn randomized_planner_matches_brute_force_oracle() {
         (117, 2),  // MDEF replacement
     ];
 
+    let (mut unsure, mut short_gain, mut full_gain) = (0, 0., 0.);
     for case in 0..1000 {
         let mut catalog = Catalog::default();
         let optimize = rng.bool(1, 2);
@@ -1385,7 +1379,7 @@ fn randomized_planner_matches_brute_force_oracle() {
         }
 
         for manage_cards in [false, true] {
-            let input = planner::Input {
+            let input = || planner::Input {
                 catalog: &catalog,
                 owned: &owned,
                 equipped: &equipped,
@@ -1398,20 +1392,32 @@ fn randomized_planner_matches_brute_force_oracle() {
                 manage,
                 model: model.as_ref(),
             };
-            let actual = planner::plan(input).unwrap();
-            let oracle = oracle_plan(&planner::Input {
-                catalog: &catalog,
-                owned: &owned,
-                equipped: &equipped,
-                active: &active,
-                limits,
-                mode: &mode,
-                npc: &npc,
-                species: use_species,
-                manage_cards,
-                manage,
-                model: model.as_ref(),
-            });
+            let actual = planner::plan(input()).unwrap();
+            let oracle = oracle_plan(&input());
+
+            // Cut short after a single set it still ends with a legal one, and knows when it
+            // can't be sure that it is the best.
+            let (short, sure) =
+                planner::search(input(), [1, 1], &AtomicBool::new(false)).unwrap();
+            unsure += u32::from(!sure);
+            if let (Some(a), Some(o)) = (short.damage_gain, oracle.damage_gain) {
+                if !mode.healer_support {
+                    assert!(a < o + 1e-5, "case {case}: {a} is better than possible, {o}");
+                    assert!(!sure || (a - o).abs() < 1e-5, "case {case}: sure of {a}, not {o}");
+                    short_gain += a;
+                    full_gain += o;
+                }
+            }
+            if let Some(ids) = &short.cards {
+                let cards: Vec<_> = ids.iter().map(|id| &catalog.cards[id]).collect();
+                let kinds: BTreeSet<_> = cards.iter().map(|c| (c.property, c.category)).collect();
+                assert!(cards.len() <= limits.slots && kinds.len() == cards.len());
+                assert!(cards.iter().map(|c| c.cost).sum::<u32>() <= limits.cost);
+                assert!(cards.iter().all(|card| {
+                    cards.iter().filter(|c| c.property == card.property).count()
+                        <= limits.duplicates
+                }));
+            }
 
             if dyadic_hit {
                 assert_eq!(
@@ -1454,6 +1460,7 @@ fn randomized_planner_matches_brute_force_oracle() {
             }
         }
     }
+    assert!(unsure > 20 && short_gain > full_gain * 0.95, "{short_gain} of {full_gain}");
 }
 
 #[test]
@@ -2230,6 +2237,10 @@ pub(super) fn fixture(clock: Millis) -> Option<Fixture> {
         pending: None,
         due: 0,
         last_snapshot: None,
+        asked: 0,
+        unanswered: 0,
+        after_revive: false,
+        told: None,
         next_config_read: 0,
     };
     Some(Fixture {

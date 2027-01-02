@@ -5795,7 +5795,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-mod-auto-boss-cards"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "indexmap",
@@ -6076,7 +6076,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-mod-macro-maker"
-version = "1.1.2"
+version = "1.1.3"
 dependencies = [
  "anyhow",
  "chrono",
@@ -6314,7 +6314,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-mod-tcc"
-version = "1.0.3"
+version = "1.0.4"
 dependencies = [
  "anyhow",
  "futures",

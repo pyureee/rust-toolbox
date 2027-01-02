@@ -24,6 +24,8 @@ Make macros: one key press does several things, or a held key repeats a skill.
 
 - If you hold several repeater keys, only the last one repeats.
 - The repeater waits while you hold Alt, unless its own key uses Alt.
+- With **Only in combat** on, nothing is pressed while your mouse cursor is showing, so the game's windows don't get stuck highlighted. It goes on once the cursor is hidden. Typing in chat still works as before.
+- With **Use repeater toggle key** on, keys keep repeating while the cursor is showing, so you can test them in chat. Only mouse buttons wait.
 - You don't need AutoHotkey.
 - Do you want to write macro files yourself? [The long guide](https://github.com/pyureee/rust-toolbox/blob/main/release/modules/macro-maker/DETAILS.md) explains everything you can write in them.
 

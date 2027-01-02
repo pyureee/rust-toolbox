@@ -17,6 +17,9 @@ use std::{
 
 /// A dungeon holds a few zones. More would push the current one out of `Lookup::zones`.
 const DUNGEON_ZONES: usize = 6;
+/// A busy client can leave a question without an answer. Ask again this often, each time later.
+const TRIES: u64 = 4;
+const TRY_AGAIN_MS: u64 = 3000;
 
 /// The kinds of boss the current dungeon has, for planning ahead.
 #[derive(Default)]
@@ -44,6 +47,11 @@ pub(super) struct Lookup {
     pub dungeon: Dungeon,
     boss_gauges: BTreeSet<(Id, Id)>,
     zone_rows: Vec<serde_json::Value>,
+    /// Questions in a row without an answer, and when to ask again.
+    misses: u64,
+    wait_until: u64,
+    /// Something stayed unanswered. It is asked again in the next zone.
+    unsure: bool,
     failed: bool,
 }
 impl Lookup {
@@ -63,6 +71,9 @@ impl Lookup {
             dungeon: Dungeon::default(),
             boss_gauges: BTreeSet::new(),
             zone_rows: Vec::new(),
+            misses: 0,
+            wait_until: 0,
+            unsure: false,
             failed: false,
         })
     }
@@ -72,6 +83,14 @@ impl Lookup {
         self.startup.clear();
         self.catalog = Some(Arc::new(catalog));
     }
+    /// As after reading the cards, with only the lists of bosses and boss types to come.
+    #[cfg(test)]
+    pub fn finish_later(&mut self, catalog: Catalog) {
+        self.startup.clear();
+        self.catalog = None;
+        self.building = catalog;
+        self.queue_optional();
+    }
     pub fn retry(&mut self) {
         if self.failed {
             self.building = Catalog::default();
@@ -80,6 +99,9 @@ impl Lookup {
             self.zone_rows.clear();
             self.failed = false;
         }
+        self.misses = 0;
+        self.wait_until = 0;
+        self.unsure = false;
         self.skills.retain(|_, skills| !skills.is_empty());
         self.zones.retain(|_, npcs| !npcs.is_empty());
     }
@@ -96,32 +118,55 @@ impl Lookup {
 
     pub fn poll(
         &mut self,
+        now: u64,
         template: Option<Id>,
         missing_zone: Option<Id>,
         continent: Option<Id>,
     ) -> Result<bool> {
-        if self.failed {
-            return Ok(false);
-        }
         if let Some(continent) = continent.filter(|&c| c != self.dungeon.continent) {
+            if self.failed || self.unsure {
+                self.retry();
+            }
             self.dungeon = Dungeon {
                 continent,
                 ..Dungeon::default()
             };
         }
-        let outcome = self.advance(template, missing_zone);
+        if self.failed {
+            return Ok(false);
+        }
+        let outcome = self.advance(now, template, missing_zone);
         if outcome.is_err() {
             self.failed = true;
         }
         outcome
     }
-    fn advance(&mut self, template: Option<Id>, missing_zone: Option<Id>) -> Result<bool> {
+    fn advance(
+        &mut self,
+        now: u64,
+        template: Option<Id>,
+        missing_zone: Option<Id>,
+    ) -> Result<bool> {
         let mut changed = false;
         if let Some((_, ticket)) = &self.pending {
             let Some(result) = ticket.poll() else {
                 return Ok(false);
             };
             let (query, _) = self.pending.take().unwrap();
+            let optional = matches!(query, Query::Bosses | Query::Species);
+            if result.is_ok() {
+                self.misses = 0;
+            } else {
+                self.misses += 1;
+                // Some clients don't have these lists, and everything else waits for the answer.
+                if self.misses < if optional { 2 } else { TRIES } {
+                    self.startup.push_front(query);
+                    self.wait_until = now.saturating_add(self.misses * TRY_AGAIN_MS);
+                    return Ok(false);
+                }
+                self.misses = 0;
+                self.unsure |= !optional;
+            }
             match query {
                 Query::Skills(template) => {
                     if self.skills.len() >= 8 {
@@ -147,7 +192,7 @@ impl Lookup {
                             zone,
                             result
                                 .as_ref()
-                                .map_or_else(|_| BTreeMap::new(), catalog::npcs),
+                                .map_or_else(|_| BTreeMap::new(), |data| catalog::npcs(data, &[])),
                         );
                         changed = true;
                     } else {
@@ -158,7 +203,7 @@ impl Lookup {
                         self.startup.push_front(Query::BossTemplates(zone, ids));
                     }
                 }
-                Query::BossTemplates(zone, _) => {
+                Query::BossTemplates(zone, bosses) => {
                     let mut rows: BTreeMap<_, _> = self
                         .zone_rows
                         .drain(..)
@@ -172,7 +217,10 @@ impl Lookup {
                     }
                     self.store_zone(
                         zone,
-                        catalog::npcs(&serde_json::Value::Array(rows.into_values().collect())),
+                        catalog::npcs(
+                            &serde_json::Value::Array(rows.into_values().collect()),
+                            &bosses,
+                        ),
                     );
                     changed = true;
                 }
@@ -189,7 +237,7 @@ impl Lookup {
                 _ => {
                     match result {
                         Ok(data) => self.building.load(&query, &data)?,
-                        Err(_) if matches!(query, Query::Bosses | Query::Species) => {}
+                        Err(_) if optional => {}
                         Err(error) => anyhow::bail!("{error}"),
                     }
                     match query {
@@ -237,6 +285,9 @@ impl Lookup {
                     }
                 }
             }
+        }
+        if now < self.wait_until {
+            return Ok(changed);
         }
         let next = self
             .startup

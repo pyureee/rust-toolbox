@@ -464,8 +464,10 @@ fn flag(a: &Value, field: &str) -> bool {
             .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
 }
 
-fn eligible(a: &Value, peers: &[&Value]) -> bool {
-    if !flag(a, "showAggroTarget")
+/// Whether this is a creature to pick cards for. `boss` is set when it is surely one: then it
+/// does not need the mark that the client gives most big monsters.
+fn eligible(a: &Value, boss: bool, peers: &[&Value]) -> bool {
+    if !boss && !flag(a, "showAggroTarget")
         || [
             "villager",
             "isServant",
@@ -511,16 +513,17 @@ fn eligible(a: &Value, peers: &[&Value]) -> bool {
                 && string(&peer["race"], "").trim() == race.trim()
                 && id(&peer["basicActionId"]) > 0
                 && id(&peer["basicActionId"]) != action
-                && eligible(peer, &[])
+                && eligible(peer, false, &[])
         }))
 }
 
-pub(super) fn npcs(value: &Value) -> Rows<Npc> {
+/// The creatures to pick cards for. `bosses` are templates that have a boss bar.
+pub(super) fn npcs(value: &Value, bosses: &[Id]) -> Rows<Npc> {
     let attributes: Vec<_> = rows(value).map(|node| &node["attributes"]).collect();
     attributes
         .iter()
         .copied()
-        .filter(|a| eligible(a, &attributes))
+        .filter(|a| eligible(a, bosses.contains(&id(&a["id"])), &attributes))
         .map(|a| {
             (
                 id(&a["id"]),

@@ -74,7 +74,7 @@ impl Handle {
     }
     pub fn show(self, visible: bool, activate: bool) {
         if !self.is_ours() { return; }
-        let activate = activate && quiet_cursor().is_none();
+        let activate = activate && pretended().is_none();
         let command = match (visible, activate) { (false, _) => SW_HIDE, (true, false) => SW_SHOWNOACTIVATE, (true, true) => SW_SHOW };
         unsafe {
             ShowWindowAsync(self.raw(), command);
@@ -92,6 +92,7 @@ impl Handle {
     }
     /// Let Windows move the window with the mouse, starting from the current press.
     pub fn start_drag(self) {
+        if change_pretended(|mouse| mouse.moves = Some(self)) { return; }
         unsafe {
             if !self.is_ours() || GetWindowThreadProcessId(self.raw(), std::ptr::null_mut()) != GetCurrentThreadId() { return; }
             let (x, y) = cursor();
@@ -101,6 +102,7 @@ impl Handle {
         }
     }
     pub fn is_moving(self) -> bool {
+        if let Some(mouse) = pretended() { return mouse.moves == Some(self); }
         let mut info: GUITHREADINFO = unsafe { std::mem::zeroed() };
         info.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
         unsafe {
@@ -108,31 +110,57 @@ impl Handle {
             thread != 0 && GetGUIThreadInfo(thread, &mut info) != 0 && info.hwndMoveSize == self.raw()
         }
     }
+    /// Let go of the window where it is now. Windows waits for the button's message, and that one can get lost,
+    /// e.g. when the game takes the mouse. Cancelling instead would throw the window back.
+    pub fn stop_drag(self) { if !change_pretended(|mouse| mouse.moves = None) && self.is_ours() { unsafe { PostMessageW(self.raw(), WM_LBUTTONUP, 0, 0); } } }
+    /// Draw now if something changed. Asking Windows for it is not enough: it lets a click-through window wait
+    /// for all below it. Never inside an update: GPUI draws in here.
+    pub fn draw(self) { if self.is_ours() { unsafe { SendMessageW(self.raw(), WM_PAINT, 0, 0); } } }
 }
-/// For the check with real windows: they never take the keyboard, and the mouse counts as being at one place.
-#[cfg(feature = "render")]
-pub fn quiet(cursor: (i32, i32)) { let _ = QUIET.set(cursor); }
-#[cfg(feature = "render")]
-static QUIET: std::sync::OnceLock<(i32, i32)> = std::sync::OnceLock::new();
-#[cfg(feature = "render")]
-fn quiet_cursor() -> Option<(i32, i32)> { QUIET.get().copied() }
-#[cfg(not(feature = "render"))]
-fn quiet_cursor() -> Option<(i32, i32)> { None }
+/// The window that gets the mouse at this place, whoever it belongs to; one that lets the mouse through doesn't count.
+/// Never inside an update: Windows asks GPUI's windows about the place in here.
+pub fn window_at(x: i32, y: i32) -> Handle { Handle(unsafe { WindowFromPoint(POINT { x, y }) } as isize) }
+/// A made-up mouse, for checks with real windows: they leave the player's own mouse and keyboard alone then.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Mouse {
+    pub at: (i32, i32), pub shown: bool, pub down: bool,
+    /// The window that is being moved with it.
+    pub moves: Option<Handle>,
+}
+#[cfg(any(test, feature = "render"))]
+mod pretending {
+    use super::Mouse;
+    static MOUSE: std::sync::Mutex<Option<Mouse>> = std::sync::Mutex::new(None);
+    pub fn pretend(mouse: Mouse) { *MOUSE.lock().unwrap() = Some(mouse); }
+    pub fn pretended() -> Option<Mouse> { *MOUSE.lock().unwrap() }
+    pub fn change_pretended(change: impl FnOnce(&mut Mouse)) -> bool { MOUSE.lock().unwrap().as_mut().map(change).is_some() }
+}
+#[cfg(not(any(test, feature = "render")))]
+mod pretending {
+    use super::Mouse;
+    pub fn pretended() -> Option<Mouse> { None }
+    pub fn change_pretended(_: impl FnOnce(&mut Mouse)) -> bool { false }
+}
+pub use pretending::*;
 /// Where the mouse is on the desktop.
 pub fn cursor() -> (i32, i32) {
-    if let Some(place) = quiet_cursor() { return place; }
+    if let Some(mouse) = pretended() { return mouse.at; }
     let mut point = POINT { x: 0, y: 0 };
     unsafe { GetCursorPos(&mut point); }
     (point.x, point.y)
 }
 /// Whether there is a mouse pointer. The game hides it while the mouse turns the camera.
 pub fn cursor_shown() -> bool {
-    if quiet_cursor().is_some() { return true; }
+    if let Some(mouse) = pretended() { return mouse.shown; }
     let mut info: CURSORINFO = unsafe { std::mem::zeroed() };
     info.cbSize = std::mem::size_of::<CURSORINFO>() as u32;
     unsafe { GetCursorInfo(&mut info) == 0 || info.flags != 0 }
 }
-pub fn left_button_down() -> bool { unsafe { GetAsyncKeyState(VK_LBUTTON as i32) < 0 } }
+/// Whether the button that presses things is down: the right one for people who swapped them in Windows.
+pub fn left_button_down() -> bool {
+    if let Some(mouse) = pretended() { return mouse.down; }
+    unsafe { GetAsyncKeyState(if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON } as i32) < 0 }
+}
 /// The screen (without leaving room for the taskbar) that shows most of this place.
 pub fn screen_at(x: i32, y: i32) -> Rect { unsafe { monitor(MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST)) } }
 /// Whether a point is on any screen.
@@ -174,4 +202,4 @@ pub fn foreground_pid() -> u32 {
     pid
 }
 pub fn own_pid() -> u32 { unsafe { GetCurrentProcessId() } }
-pub fn focus(window: Handle) { if quiet_cursor().is_none() { unsafe { SetForegroundWindow(window.raw()); } } }
+pub fn focus(window: Handle) { if pretended().is_none() { unsafe { SetForegroundWindow(window.raw()); } } }

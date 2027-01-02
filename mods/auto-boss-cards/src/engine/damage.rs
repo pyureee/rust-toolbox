@@ -199,9 +199,41 @@ fn core_denom(pierce: f64, reduce: f64) -> f64 {
     100000. + core_resistance(pierce, reduce).max(-33333.)
 }
 
-fn denom_from_u(u: f64, reduce: f64) -> f64 {
-    100000. + (8e8 / u - reduce).max(-33333.)
+/// A slope and the lowest and highest bonus.
+type Range = (f64, f64, f64);
+
+/// The highest point of `ln(value(b)) - slope * b`, for a value that is a straight line which is
+/// zero at `zero`, or is cut off at a lower limit there.
+fn peak((slope, low, high): Range, zero: f64, value: impl Fn(f64) -> f64) -> f64 {
+    let at = |b: f64| value(b).ln() - slope * b;
+    let turn = zero + 1. / slope;
+    let turn = if turn.is_nan() { high } else { turn.clamp(low, high) };
+    at(low).max(at(high)).max(at(turn))
 }
+
+/// At least the highest point of `rise(b) - slope * b`, for a `rise` that never falls. Cuts the
+/// range in halves where the highest point may still be.
+fn highest((slope, low, high): Range, touch: f64, rise: impl Fn(f64) -> f64) -> f64 {
+    const CLOSE: f64 = 1e-5;
+    let at = |b: f64| rise(b) - slope * b;
+    let mut best = at(low).max(at(high)).max(at(touch.clamp(low, high)));
+    let mut over = best;
+    let mut open = vec![(low, high)];
+    let mut cuts = 20_000;
+    while let Some((from, to)) = open.pop() {
+        let limit = rise(to) - slope * from;
+        if limit <= best + CLOSE || cuts == 0 {
+            over = over.max(limit);
+            continue;
+        }
+        cuts -= 1;
+        let middle = (from + to) / 2.;
+        best = best.max(at(middle));
+        open.extend([(from, middle), (middle, to)]);
+    }
+    over
+}
+
 
 impl Model {
     pub fn profile(
@@ -290,12 +322,12 @@ impl Model {
         }
     }
 
-    fn safe_core(&self, max_bonus: &Values) -> Option<ModelCore> {
+    fn safe_core(&self, low: &Values, high: &Values) -> Option<ModelCore> {
         if !self.stats.generic_crit.is_finite()
             || !BASE_STATS
                 .iter()
                 .all(|s| self.stats.values[*s as usize].is_finite())
-            || !max_bonus.iter().all(|v| v.is_finite() && *v >= 0.)
+            || !low.iter().chain(high).all(|v| v.is_finite())
             || !self.physical_factor.is_finite()
             || self.physical_factor < 0.
             || !(0. ..=1.).contains(&self.crit_rate)
@@ -351,184 +383,128 @@ impl Model {
         stats
     }
 
-    /// Global upper-bound log-score weights `w >= 0` for non-negative bonuses `b in [0, max_bonus]`
-    /// satisfying `ln(score(b_cur + delta)) <= ln(score(b_cur)) + sum_i w[i] * delta[i]`.
-    pub fn linear_upper_weights(&self, max_bonus: &Values) -> Option<Values> {
-        let c = self.safe_core(max_bonus)?;
-        let s = |stat: Stat| self.stats.values[stat as usize];
-        let mut w = [0.; STATS.len()];
-        w[Power as usize] = 1. / (100. + s(Power));
-        w[HitDamage as usize] = 1.;
-        if c.pa > 0. {
-            w[PhysicalCrit as usize] = self.crit_rate * c.pa / (c.baseline * c.d0);
-        }
-        if c.ma > 0. {
-            w[MagicalCrit as usize] = self.crit_rate * c.ma / (c.baseline * c.d0);
-        }
-
-        let alpha = self.physical_factor * c.pc;
-        let beta = self.magical_factor * c.mc;
-        let max_x = max_bonus[PhysicalAttack as usize];
-        let max_y = max_bonus[MagicalAttack as usize];
-        let u_lo = c.p + 10000.;
-        let pierce_active = c.p < 40000. && core_resistance(c.p, c.r) > -33333.;
-        let u_hi = if pierce_active && max_y > 0. {
-            let mut hi = (c.p + 0.01 * max_y + 10000.).min(50000.);
-            if c.r > 33333. {
-                hi = hi.min(8e8 / (c.r - 33333.));
-            }
-            hi.max(u_lo)
-        } else {
-            u_lo
-        };
-        let u_best = if u_hi <= u_lo {
-            u_lo
-        } else if beta <= 0. {
-            u_hi
-        } else if c.g <= 0. {
-            u_lo
-        } else {
-            (c.g * 8e6 / beta).sqrt().clamp(u_lo, u_hi)
-        };
-        let y_best = (100. * (u_best - u_lo)).clamp(0., max_y);
-        let d_ybest = core_denom(c.p + 0.01 * y_best, c.r);
-        let h_min = c.g * d_ybest + c.attack + beta * y_best;
-        if alpha > 0. {
-            w[PhysicalAttack as usize] = alpha / h_min;
-        }
-        let term1 = if beta > 0. { beta / h_min } else { 0. };
-        let term2 = if pierce_active {
-            let y_hi = (100. * (u_hi - u_lo)).clamp(0., max_y);
-            let a_max = c.attack + alpha * max_x + beta * y_hi;
-            if a_max > 0. {
-                let q = |u: f64| {
-                    let a_u = denom_from_u(u, c.r) * u;
-                    a_u * (c.g * a_u + a_max * u)
-                };
-                a_max * 8e6 / q(u_lo).min(q(u_hi))
-            } else {
-                0.
-            }
-        } else {
-            0.
-        };
-        w[MagicalAttack as usize] = term1 + term2;
-
-        let max_p = max_bonus[c.piercing as usize];
-        if c.attack > 0. && c.p < 40000. && core_resistance(c.p, c.r) > -33333. {
-            let u_p_hi = if max_p > 0. {
-                let mut hi = (c.p + max_p + 10000.).min(50000.);
-                if c.r > 33333. {
-                    hi = hi.min(8e8 / (c.r - 33333.));
-                }
-                hi.max(u_lo)
-            } else {
-                u_lo
+    /// How fast the logarithm of the score rises with each of `stats`, at these bonuses.
+    pub fn slopes(&self, at: &Values, stats: &[usize]) -> Values {
+        let here = self.score(at).ln();
+        let mut slopes = [0.; STATS.len()];
+        for &i in stats {
+            let step = match STATS[i] {
+                Power => 0.01,
+                PhysicalCrit | MagicalCrit | CritFactor | HitDamage => 1e-5,
+                _ => 1.,
             };
-            let q = |u: f64| {
-                let a_u = denom_from_u(u, c.r) * u;
-                a_u * (c.g * a_u + c.attack * u)
-            };
-            w[c.piercing as usize] = c.attack * 8e8 / q(u_lo).min(q(u_p_hi));
+            let mut next = *at;
+            next[i] += step;
+            let slope = (self.score(&next).ln() - here) / step;
+            slopes[i] = if slope.is_finite() { slope.max(0.) } else { 0. };
         }
-
-        let max_r = max_bonus[c.reduction as usize];
-        let r0 = BOSS_RESISTANCE * (1. - (c.p.max(0.) / (c.p.max(0.) + 10000.)).min(0.8));
-        if c.attack > 0. && r0 - c.r > -33333. {
-            let d_min = 100000. + (r0 - c.r - max_r).max(-33333.);
-            w[c.reduction as usize] = c.attack / ((c.g * d_min + c.attack) * d_min);
-        }
-
-        w.iter().all(|v| v.is_finite() && *v >= 0.).then_some(w)
+        slopes
     }
 
-    /// Minimum positive additive delta per strictly-increasing stat guaranteed to increase `score`
-    /// by more than `10 * EPSILON` for all completions in `[0, max_bonus]`.
-    pub fn strict_thresholds(&self, max_bonus: &Values) -> [Option<f64>; STATS.len()] {
+    /// The height at which a straight line with these slopes is nowhere below the logarithm of
+    /// the score, for bonuses in `low..=high`: `ln(score(b)) <= height + slopes · b`.
+    /// It touches the score near `touch`. Only uses that no bonus lowers the score.
+    pub fn height(&self, slopes: &Values, low: &Values, high: &Values, touch: &Values) -> Option<f64> {
+        let c = self.core_parts();
+        if !(0. ..=1.).contains(&self.crit_rate)
+            || c.baseline <= 0.
+            || c.pa < 0.
+            || c.ma < 0.
+            || !low.iter().zip(high).all(|(l, h)| l.is_finite() && h.is_finite() && l <= h)
+        {
+            return None;
+        }
+        let s = |stat: Stat| self.stats.values[stat as usize];
+        let range = |stat: Stat| {
+            let i = stat as usize;
+            (slopes[i], low[i], high[i])
+        };
+        // The factors of the score one by one; each depends on its own bonuses.
+        let power = peak(range(Power), -100. - s(Power), |b| ((100. + s(Power) + b) / 100.).max(0.));
+        let hit = peak(range(HitDamage), -1., |b| (1. + b).max(0.));
+        let amp = highest(range(MagicalAttack), touch[MagicalAttack as usize], |magical| {
+            let denom = core_denom(c.p + magical * 0.01, c.r);
+            let rest = (c.ma + magical * self.magical_factor).max(0.) * c.mc;
+            let zero = -(c.g * denom + rest + c.pa * c.pc) / (self.physical_factor * c.pc);
+            peak(range(PhysicalAttack), zero, |physical| {
+                c.g + ((c.pa + physical * self.physical_factor).max(0.) * c.pc + rest) / denom
+            })
+        });
+        let crit = highest(range(MagicalCrit), touch[MagicalCrit as usize], |magical| {
+            let rest = c.ma * self.average(s(MagicalCrit) + magical);
+            let share = c.pa * self.crit_rate;
+            let zero = -s(PhysicalCrit)
+                - (c.g * c.d0 + rest + c.pa * (1. - self.crit_rate)) / share;
+            peak(range(PhysicalCrit), zero, |physical| {
+                c.g + (c.pa * self.average(s(PhysicalCrit) + physical) + rest) / c.d0
+            })
+        });
+        let core = |pierce: f64, reduce: f64| {
+            ((c.g + c.attack / core_denom(pierce, reduce)) / c.baseline).max(1.).ln()
+        };
+        let pierce = highest(range(c.piercing), touch[c.piercing as usize], |b| core(c.p + b, c.r));
+        let reduce = highest(range(c.reduction), touch[c.reduction as usize], |b| core(c.p, c.r + b));
+        let height = power + hit + amp + crit - c.baseline.ln() + pierce + reduce;
+        // For rounding, also of the damage bonus, which the game keeps in less detail.
+        (!height.is_nan() && height < f64::INFINITY).then_some(height + 1e-6)
+    }
+
+    /// For each bonus the difference that certainly raises the score by more than
+    /// `10 * EPSILON`, whatever else a set in `low..=high` has.
+    pub fn strict_thresholds(&self, low: &Values, high: &Values) -> [Option<f64>; STATS.len()] {
         let mut out = [None; STATS.len()];
-        let Some(c) = self.safe_core(max_bonus) else {
+        let Some(c) = self.safe_core(low, high) else {
             return out;
         };
-        let min_pow = (100. + self.stats.values[Power as usize]) / 100.;
+        let s = |stat: Stat| self.stats.values[stat as usize];
+        let least = |stat: Stat| low[stat as usize];
+        // The smallest value of each factor of the score.
+        let power = (100. + s(Power) + least(Power)) / 100.;
+        let hit = 1. + least(HitDamage);
+        let denom = core_denom(c.p + least(MagicalAttack) * 0.01, c.r);
+        let amp = (c.g
+            + ((c.pa + least(PhysicalAttack) * self.physical_factor).max(0.) * c.pc
+                + (c.ma + least(MagicalAttack) * self.magical_factor).max(0.) * c.mc)
+                / denom)
+            / c.baseline;
+        let crit = (c.g
+            + (c.pa * self.average(s(PhysicalCrit) + least(PhysicalCrit))
+                + c.ma * self.average(s(MagicalCrit) + least(MagicalCrit)))
+                / c.d0)
+            / c.baseline;
+        if !(power > 0. && hit > 0. && amp > 0. && crit > 0.) {
+            return out;
+        }
         let min_gain = 10.01 * EPSILON;
         let thresh = |slope: f64| -> Option<f64> {
             let d = min_gain / slope;
             (slope > 0. && d.is_finite()).then_some(d)
         };
-        out[Power as usize] = thresh(c.baseline / 100.);
-        if let Some(d) = thresh(c.baseline * min_pow) {
-            let adjusted = d + 2. * max_bonus[HitDamage as usize] * f32::EPSILON as f64;
+        out[Power as usize] = thresh(c.baseline * amp * crit * hit / 100.);
+        if let Some(d) = thresh(c.baseline * amp * crit * power) {
+            let largest = least(HitDamage).abs().max(high[HitDamage as usize]);
+            let adjusted = d + 2. * largest * f32::EPSILON as f64;
             if adjusted.is_finite() {
                 out[HitDamage as usize] = Some(adjusted);
             }
         }
-        let alpha = self.physical_factor * c.pc;
-        let beta = self.magical_factor * c.mc;
-        if alpha > 0. {
-            out[PhysicalAttack as usize] = thresh(min_pow * alpha / c.d0);
+        // Below zero the game cuts a value off, so there a bonus may do nothing.
+        let counts = |stat: Stat| s(stat) + least(stat) >= 0.;
+        let others = power * hit * crit;
+        if counts(PhysicalAttack) {
+            out[PhysicalAttack as usize] = thresh(others * self.physical_factor * c.pc / denom);
         }
-        if beta > 0. {
-            out[MagicalAttack as usize] = thresh(min_pow * beta / c.d0);
+        if counts(MagicalAttack) {
+            out[MagicalAttack as usize] = thresh(others * self.magical_factor * c.mc / denom);
         }
-        if c.pa > 0. {
-            out[PhysicalCrit as usize] = thresh(min_pow * self.crit_rate * c.pa / c.d0);
+        let others = power * hit * amp * self.crit_rate / c.d0;
+        if counts(PhysicalCrit) {
+            out[PhysicalCrit as usize] = thresh(others * c.pa);
         }
-        if c.ma > 0. {
-            out[MagicalCrit as usize] = thresh(min_pow * self.crit_rate * c.ma / c.d0);
+        if counts(MagicalCrit) {
+            out[MagicalCrit as usize] = thresh(others * c.ma);
         }
         out
-    }
-
-    /// Exact local log-score gradient at `bonus`, used only to polish the legal seed incumbent.
-    pub fn local_weights(&self, bonus: &Values) -> Option<Values> {
-        let c = self.safe_core(bonus)?;
-        let b = |stat: Stat| bonus[stat as usize];
-        let mut w = [0.; STATS.len()];
-        w[Power as usize] = 1. / (100. + self.stats.values[Power as usize] + b(Power));
-        w[HitDamage as usize] = 1. / (1. + b(HitDamage));
-
-        let crit_b = c.pa * (c.pc + self.crit_rate * b(PhysicalCrit))
-            + c.ma * (c.mc + self.crit_rate * b(MagicalCrit));
-        let crit_denom = c.g * c.d0 + crit_b;
-        if c.pa > 0. {
-            w[PhysicalCrit as usize] = self.crit_rate * c.pa / crit_denom;
-        }
-        if c.ma > 0. {
-            w[MagicalCrit as usize] = self.crit_rate * c.ma / crit_denom;
-        }
-
-        let alpha = self.physical_factor * c.pc;
-        let beta = self.magical_factor * c.mc;
-        let amp_b = c.attack + alpha * b(PhysicalAttack) + beta * b(MagicalAttack);
-        let p_amp = c.p + 0.01 * b(MagicalAttack);
-        let d_amp = core_denom(p_amp, c.r);
-        let h_amp = c.g * d_amp + amp_b;
-        if alpha > 0. {
-            w[PhysicalAttack as usize] = alpha / h_amp;
-        }
-        let ma_term1 = if beta > 0. { beta / h_amp } else { 0. };
-        let ma_term2 = if amp_b > 0. && p_amp < 40000. && core_resistance(p_amp, c.r) > -33333. {
-            let u = p_amp + 10000.;
-            (amp_b / h_amp) * (8e6 / (d_amp * u * u))
-        } else {
-            0.
-        };
-        w[MagicalAttack as usize] = ma_term1 + ma_term2;
-
-        let p_b = c.p + b(c.piercing);
-        if c.attack > 0. && p_b < 40000. && core_resistance(p_b, c.r) > -33333. {
-            let u = p_b + 10000.;
-            let d_p = core_denom(p_b, c.r);
-            w[c.piercing as usize] = c.attack * 8e8 / ((c.g * d_p + c.attack) * d_p * u * u);
-        }
-
-        let r_b = c.r + b(c.reduction);
-        if c.attack > 0. && core_resistance(c.p, r_b) > -33333. {
-            let d_r = core_denom(c.p, r_b);
-            w[c.reduction as usize] = c.attack / ((c.g * d_r + c.attack) * d_r);
-        }
-
-        w.iter().all(|v| v.is_finite() && *v >= 0.).then_some(w)
     }
 
     pub fn score(&self, bonus: &Values) -> f64 {

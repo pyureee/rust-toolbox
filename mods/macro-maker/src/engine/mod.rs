@@ -213,7 +213,7 @@ impl Engine {
         }
     }
     fn start_input(&self) -> Result<()> {
-        let (needs, toggle) = {
+        let (needs, toggle, mouse, alt) = {
             let state = self.state.lock().unwrap();
             if state.reloading || state.running || !state.enabled {
                 return Ok(());
@@ -227,11 +227,18 @@ impl Engine {
                     || !definition.hotkeys.is_empty()
                     || toolbox_plugin::settings::truthy(&self.config["repeaterOnlyInCombat"]),
                 definition.toggle.clone(),
+                definition.uses_mouse(),
+                definition.uses_alt(),
             )
         };
         let combat_only = toolbox_plugin::settings::truthy(&self.config["repeaterOnlyInCombat"]);
         let input = if needs {
-            let input = self.factory.open(self.pid, self.wake.clone())?;
+            let input = if mouse { self.factory.open(self.pid, self.wake.clone())? } else { self.factory.open_keyboard(self.pid, self.wake.clone())? };
+            input.wait_for_pointer(if combat_only {
+                input::PointerKeys::Unless { chat: self.chat_box.flag(), alt_is_used: alt }
+            } else {
+                input::PointerKeys::Never
+            });
             if self.toggle_key_active() {
                 input.set_global_control(toggle);
             }
@@ -1179,6 +1186,8 @@ mod tests {
         repeats: Mutex<Vec<RepeatRequest>>,
         use_native_repeat: bool,
         observes_chat: AtomicBool,
+        pointer: Mutex<Option<input::PointerKeys>>,
+        keyboard_only: AtomicBool,
     }
     impl FakeSession {
         fn new(use_native_repeat: bool) -> Arc<Self> {
@@ -1188,6 +1197,8 @@ mod tests {
                 repeats: Mutex::new(Vec::new()),
                 use_native_repeat,
                 observes_chat: AtomicBool::new(false),
+                pointer: Mutex::new(None),
+                keyboard_only: AtomicBool::new(false),
             })
         }
     }
@@ -1207,6 +1218,9 @@ mod tests {
         fn focused(&self) -> bool {
             true
         }
+        fn wait_for_pointer(&self, keys: input::PointerKeys) {
+            *self.pointer.lock().unwrap() = Some(keys);
+        }
         fn observe_chat(&self, _chat: Arc<input::ChatBox>) -> bool {
             self.observes_chat.store(true, Ordering::Release);
             false
@@ -1223,6 +1237,11 @@ mod tests {
     struct FakeFactory(Arc<FakeSession>);
     impl Factory for FakeFactory {
         fn open(&self, _pid: u32, _wake: WakeSlot) -> Result<Arc<dyn Session>> {
+            self.0.keyboard_only.store(false, Ordering::Release);
+            Ok(self.0.clone())
+        }
+        fn open_keyboard(&self, _pid: u32, _wake: WakeSlot) -> Result<Arc<dyn Session>> {
+            self.0.keyboard_only.store(true, Ordering::Release);
             Ok(self.0.clone())
         }
     }
@@ -1350,6 +1369,33 @@ mod tests {
     }
 
     #[test]
+    fn the_mouse_is_only_watched_for_macros_with_a_mouse_button() {
+        let config = json!({"enabled": true, "repeaterEnabled": true, "repeaterOnlyInCombat": true});
+        let (dir, engine, session) = setup(config, true);
+        let skill = |skill: Value| json!({"enabled": true, "skills": {"1": skill}});
+        let tap = |key: &str| json!([{"action": "keyTap", "key": key}]);
+        for (profile, keyboard_only, alt) in [
+            (skill(json!({"enabled": true, "key": "q", "repeater": true})), true, false),
+            (skill(json!({"enabled": true, "key": "alt+q", "onPress": tap("f2")})), true, true),
+            (skill(json!({"enabled": false, "key": "right-click", "repeater": true})), true, false),
+            (skill(json!({"enabled": true, "key": "XButton1", "repeater": true})), false, false),
+            (skill(json!({"enabled": true, "key": "q", "repeater": {"key": "left-click"}})), false, false),
+            (skill(json!({"enabled": true, "key": "q", "onCast": tap("middle-click")})), false, false),
+            (json!({"enabled": true, "hotkeys": {"wheelup": {"enabled": true, "onPress": tap("q")}}}), false, false),
+            (json!({"enabled": true, "toggleRepeaterKey": "XButton2", "skills": {"1": {"enabled": true, "key": "q", "repeater": true}}}), false, false),
+        ] {
+            std::fs::write(dir.path().join("macros/Warrior.json"), serde_json::to_vec(&profile).unwrap()).unwrap();
+            *session.pointer.lock().unwrap() = None;
+            engine.load(Some("macros/Warrior.json".into())).unwrap();
+            assert_eq!(session.keyboard_only.load(Ordering::Acquire), keyboard_only, "{profile}");
+            let rule = session.pointer.lock().unwrap().take();
+            assert!(matches!(rule, Some(input::PointerKeys::Unless { alt_is_used, .. }) if alt_is_used == alt), "{profile}");
+        }
+        // With the toggle key people try a repeated key in the chat box, so keys never wait.
+        let (_dir, _engine, session) = setup(json!({"enabled": true, "repeaterEnabled": true}), true);
+        assert!(matches!(*session.pointer.lock().unwrap(), Some(input::PointerKeys::Never)));
+    }
+    #[test]
     fn combat_mode_pauses_repeater_when_chat_opens() {
         let config = json!({
             "enabled": true,
@@ -1370,6 +1416,9 @@ mod tests {
         assert!(pause.load(Ordering::Acquire), "chat is open after Enter");
         assert_eq!(repeats[0].held, Some(Binding::parse("1").unwrap()));
         drop(repeats);
+        // What a macro presses shows in the chat box too.
+        let Some(input::PointerKeys::Unless { chat, .. }) = session.pointer.lock().unwrap().clone() else { panic!() };
+        assert!(chat.load(Ordering::Acquire));
         press(&engine, &session, "enter");
         release(&engine, &session, "enter");
         assert!(!session.repeats.lock().unwrap()[0]

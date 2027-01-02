@@ -28,6 +28,8 @@ windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging", "W
 
 [dev-dependencies]
 serde_json = "1.0"
+# Tests with real windows run on a desktop of their own.
+windows-sys = { version = "0.59", features = ["Win32_Security", "Win32_System_StationsAndDesktops"] }
 
 [[example]]
 name = "picture"

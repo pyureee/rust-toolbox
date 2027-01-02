@@ -1,4 +1,4 @@
-use super::*;
+use super::{held::Pointer, *};
 use crossbeam_channel::{bounded, Receiver, Sender};
 use std::{
     cell::RefCell,
@@ -74,8 +74,15 @@ struct Shared {
     delivery: Mutex<()>,
     global_control: Mutex<Option<Binding>>,
     chat: Mutex<Option<Arc<ChatBox>>>,
+    pointer: Pointer,
     sender: Sender<(Option<u64>, Event)>,
     wake: WakeSlot,
+}
+/// Whether the game shows its mouse pointer. Windows tells if there is one.
+fn pointer_shown() -> bool {
+    let mut info: CURSORINFO = unsafe { std::mem::zeroed() };
+    info.cbSize = std::mem::size_of::<CURSORINFO>() as u32;
+    unsafe { GetCursorInfo(&mut info) == 0 || info.flags != 0 && !info.hCursor.is_null() }
 }
 struct Context {
     shared: Arc<Shared>,
@@ -350,6 +357,9 @@ impl Shared {
             return Ok(false);
         }
         let mask = self.physical.modifiers();
+        if !ours && self.pointer.waits(&binding.key, mask, pointer_shown) {
+            return Ok(false);
+        }
         if let Err(error) = self.emit(&chord(binding, gesture, mask)) {
             self.release_locked();
             return Err(error);
@@ -373,6 +383,9 @@ impl super::held::Keyboard for Shared {
     }
     fn modifiers(&self) -> u8 {
         self.physical.modifiers()
+    }
+    fn pointer(&self, key: &Key) -> bool {
+        self.pointer.waits(key, self.physical.modifiers(), pointer_shown)
     }
     fn emit(&self, strokes: &[Stroke]) -> Result<()> {
         Shared::emit(self, strokes)
@@ -412,6 +425,9 @@ impl Session for SessionImpl {
     fn set_global_control(&self, binding: Binding) {
         *self.shared.global_control.lock().unwrap() = Some(binding);
     }
+    fn wait_for_pointer(&self, keys: PointerKeys) {
+        self.shared.pointer.start(keys);
+    }
     fn observe_chat(&self, chat: Arc<ChatBox>) -> bool {
         *self.shared.chat.lock().unwrap() = Some(chat);
         true
@@ -438,7 +454,7 @@ impl Drop for SessionImpl {
         self.close();
     }
 }
-pub(super) fn open(pid: u32, wake: WakeSlot) -> Result<Arc<dyn Session>> {
+pub(super) fn open(pid: u32, wake: WakeSlot, buttons: bool) -> Result<Arc<dyn Session>> {
     ensure!(
         pid != 0 && pid != std::process::id(),
         "A game-client PID is required for native input"
@@ -452,6 +468,7 @@ pub(super) fn open(pid: u32, wake: WakeSlot) -> Result<Arc<dyn Session>> {
         delivery: Mutex::new(()),
         global_control: Mutex::new(None),
         chat: Mutex::new(None),
+        pointer: Pointer::default(),
         sender,
         wake,
     });
@@ -476,15 +493,16 @@ pub(super) fn open(pid: u32, wake: WakeSlot) -> Result<Arc<dyn Session>> {
                 let _ = ready.send(Err(std::io::Error::last_os_error().to_string()));
                 return;
             }
-            let mouse = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), module, 0) };
-            if mouse.is_null() {
+            let mouse = if buttons { unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), module, 0) } } else { ptr::null_mut() };
+            if buttons && mouse.is_null() {
                 unsafe {
                     UnhookWindowsHookEx(keyboard);
                 }
                 let _ = ready.send(Err(std::io::Error::last_os_error().to_string()));
                 return;
             }
-            for code in 0..256u16 {
+            // A mouse button that isn't watched would never be let go again.
+            for code in if buttons { 0 } else { 7 }..256u16 {
                 context
                     .physical
                     .set(code, unsafe { GetAsyncKeyState(i32::from(code)) } < 0);
@@ -499,7 +517,9 @@ pub(super) fn open(pid: u32, wake: WakeSlot) -> Result<Arc<dyn Session>> {
                 }
             }
             unsafe {
-                UnhookWindowsHookEx(mouse);
+                if !mouse.is_null() {
+                    UnhookWindowsHookEx(mouse);
+                }
                 UnhookWindowsHookEx(keyboard);
             }
             CONTEXT.with(|slot| slot.borrow_mut().take());

@@ -2,7 +2,7 @@
 //! and carries out what the rules ask for (`Action`).
 use crate::{native::{self, Handle, Rect}, windows};
 use gpui::*;
-use std::{cell::Cell, collections::BTreeMap, ops::{Deref, DerefMut}, rc::Rc, sync::{atomic::{AtomicBool, AtomicU32, Ordering}, Arc, MutexGuard}, time::{Duration, Instant}};
+use std::{cell::Cell, collections::{BTreeMap, BTreeSet}, ops::{Deref, DerefMut}, rc::Rc, sync::{atomic::{AtomicBool, AtomicU32, Ordering}, Arc, MutexGuard}, time::{Duration, Instant}};
 use toolbox_tcc::{actions::UiAction, visibility, Action, Event, HotKey, Shared, Tcc, WindowId};
 
 /// The way from the packet side to the windows. Cheap to copy and usable from any thread.
@@ -40,7 +40,22 @@ impl Link {
     }
 }
 
-pub(crate) enum Command { Draw, Show, Hide, Center, Reload, MouseLeft, Close }
+pub(crate) enum Command {
+    Draw, Show, Hide, Center, Reload, Close,
+    /// The mouse is over the window; `used`: and it moved lately. Comes again and again while that is so.
+    MouseHere { used: bool },
+    /// It isn't any more, or never was.
+    MouseLeft,
+}
+/// Since when a window has something new to draw, and hasn't drawn it.
+#[derive(Clone, Default)]
+pub(crate) struct Waiting(Rc<Cell<Option<Instant>>>);
+impl Waiting {
+    pub fn begin(&self) { if self.0.get().is_none() { self.0.set(Some(Instant::now())); } }
+    pub fn end(&self) { self.0.set(None); }
+    /// It was hidden until now.
+    pub fn restart(&self) { self.0.set(Some(Instant::now())); }
+}
 /// An open window.
 #[derive(Clone)]
 pub(crate) struct Entry {
@@ -50,6 +65,7 @@ pub(crate) struct Entry {
     pub command: Rc<dyn Fn(Command, &mut App)>,
     /// Whether the mouse should reach this window at a screen position; `None` leaves its style alone.
     pub mouse: Option<Rc<dyn Fn(i32, i32, &Tcc) -> bool>>,
+    pub waiting: Waiting,
 }
 pub struct Hub {
     link: Link,
@@ -65,7 +81,10 @@ pub struct Hub {
     pub(crate) keep_order: usize,
     pub(crate) tooltip: crate::tooltip::State,
     last_cursor: Option<(i32, i32, bool)>,
-    mouse_dirty: bool,
+    mouse_moved: Instant,
+    pub(crate) mouse_dirty: bool,
+    /// The windows that believe the mouse is over them.
+    pub(crate) hovered: BTreeSet<WindowId>,
     last_foreground: Option<bool>,
     click_through: BTreeMap<WindowId, bool>,
 }
@@ -108,6 +127,7 @@ pub fn start(link: Link, cx: &mut App) {
     if with(cx, |t| t.settings.high_priority) { crate::windows::settings::apply_priority(true); }
     cx.spawn(async move |cx| {
         let mut last_look = Instant::now() - Duration::from_secs(9);
+        let mut slow = Slow::new();
         loop {
             let busy = cx.update(|cx| {
                 let game = link.game();
@@ -116,15 +136,21 @@ pub fn start(link: Link, cx: &mut App) {
                 follow_mouse(cx);
                 game != 0 || !cx.global::<Hub>().windows.is_empty()
             });
+            slow.did("working", cx);
+            // Windows goes straight to the windows for these, so no update may be running.
+            check_hover(cx);
+            draw_waiting(&mut slow, cx);
+            slow.did("drawing", cx);
             // With no game and no window there is nothing to follow: sleep until woken.
             let pause = cx.background_executor().timer(Duration::from_millis(if busy { 33 } else { 1000 }));
             if busy { pause.await; } else { futures::future::select(pause, link.0.wake.wait()).await; }
+            slow.did("waiting for their turn", cx);
         }
     }).detach();
 }
 pub(crate) fn install(link: Link, fixture: bool, cx: &mut App) {
     cx.set_global(Hub { link, windows: BTreeMap::new(), resting: false, fixture, settings_page: None, screen: Rect { x: 0, y: 0, w: 1920, h: 1080 }, keep_order: 0,
-        tooltip: Default::default(), last_cursor: None, mouse_dirty: true, last_foreground: None, click_through: BTreeMap::new() });
+        tooltip: Default::default(), last_cursor: None, mouse_moved: Instant::now(), mouse_dirty: true, hovered: BTreeSet::new(), last_foreground: None, click_through: BTreeMap::new() });
 }
 /// Twice a second: which window is in front, where is the game, is every window still on top.
 fn look_around(game: u32, cx: &mut App) {
@@ -160,6 +186,7 @@ fn follow_mouse(cx: &mut App) {
     let now = Some((x, y, shown));
     let watched: Vec<_> = {
         let hub = cx.global_mut::<Hub>();
+        if hub.last_cursor != now { hub.mouse_moved = Instant::now(); }
         if !hub.windows.values().any(|w| w.mouse.is_some()) {
             hub.last_cursor = now;
             hub.mouse_dirty = false;
@@ -182,17 +209,70 @@ fn follow_mouse(cx: &mut App) {
         }
     }
     let hub = cx.global_mut::<Hub>();
-    let mut left = Vec::new();
     for (id, window, click_through) in updates {
-        let before = hub.click_through.get(&id).copied();
-        if before != Some(click_through) {
-            hub.click_through.insert(id, click_through);
-            window.style(native::Style { topmost: true, no_focus: true, click_through });
-            if before == Some(false) { left.push(id); }
-        }
+        if hub.click_through.get(&id) == Some(&click_through) { continue; }
+        // It follows the mouse a little late: that is no gap. Look again once it is let go.
+        if window.is_moving() { hub.mouse_dirty = true; continue; }
+        hub.click_through.insert(id, click_through);
+        window.style(native::Style { topmost: true, no_focus: true, click_through });
     }
-    // GPUI only notices that the mouse left if it still moved over the window on its way out.
-    for id in left { command(cx, id, Command::MouseLeft); }
+}
+/// Tell the windows where the mouse really is, for as long as one believes it is there. GPUI only knows what the last
+/// movement over a window said, and the one that leaves it may never come: the game hides the mouse or keeps it,
+/// another window comes up in between, or this one goes away.
+fn check_hover(cx: &mut AsyncApp) {
+    let Some((x, y, shown, used)) = cx.update(|cx| {
+        let hub = cx.global::<Hub>();
+        let (still, (x, y, shown)) = (hub.mouse_moved.elapsed(), hub.last_cursor?);
+        (shown || !hub.hovered.is_empty()).then_some((x, y, shown, still < USED))
+    }) else { return };
+    let at = shown.then(|| native::window_at(x, y));
+    cx.update(|cx| {
+        let hub = cx.global_mut::<Hub>();
+        let over = hub.windows.iter().find(|(_, window)| window.mouse.is_some() && Some(window.native) == at).map(|(&id, _)| id);
+        for id in std::mem::replace(&mut hub.hovered, over.into_iter().collect()) { if over != Some(id) { command(cx, id, Command::MouseLeft); } }
+        if let Some(id) = over { command(cx, id, Command::MouseHere { used }); }
+    });
+}
+/// Nobody uses a mouse that lies still this long. The game keeps it in one place while it turns the camera.
+const USED: Duration = Duration::from_secs(5);
+/// How long a window may wait for its turn.
+const PATIENCE: Duration = Duration::from_millis(100);
+/// Draw the windows that wait too long, the longest waiting one first. Windows lets them draw from the top one down,
+/// and starts at the top again whenever one there has something new. So when drawing takes long, as in a big fight,
+/// the lower ones would not get a turn until it is over.
+fn draw_waiting(slow: &mut Slow, cx: &mut AsyncApp) {
+    let mut late: Vec<_> = cx.update(|cx| cx.global::<Hub>().windows.iter()
+        .filter_map(|(&id, window)| Some((window.waiting.0.get()?, id, window.native, window.waiting.clone())))
+        .filter(|(since, _, native, _)| since.elapsed() > PATIENCE && native.is_visible()).collect());
+    late.sort_by_key(|(since, ..)| *since);
+    let start = Instant::now();
+    for (since, id, native, waiting) in late {
+        // The mouse and the packets want their turn as well; the others are first the next time.
+        if start.elapsed() > Duration::from_millis(50) { break; }
+        native.draw();
+        // There was nothing to draw after all: to the back of the queue.
+        if waiting.0.get() == Some(since) { waiting.restart(); continue; }
+        slow.late += 1;
+        slow.longest = slow.longest.max(Some((since.elapsed(), id)));
+    }
+}
+/// Lines for the log when the windows don't keep up, to find out why on PCs where that happens.
+struct Slow { step: Instant, minute: Instant, late: u32, longest: Option<(Duration, WindowId)>, told: bool }
+impl Slow {
+    fn new() -> Self { Self { step: Instant::now(), minute: Instant::now(), late: 0, longest: None, told: false } }
+    /// A step of the loop is over: was it much too long?
+    fn did(&mut self, what: &str, cx: &mut AsyncApp) {
+        let took = std::mem::replace(&mut self.step, Instant::now()).elapsed();
+        if took > Duration::from_secs(2) { cx.update(|cx| with(cx, |t| t.log(format!("The windows stood still for {:.1} s while {what}", took.as_secs_f32())))); }
+        if self.minute.elapsed() < Duration::from_secs(60) { return; }
+        let (late, longest) = (self.late, self.longest.filter(|_| self.late >= 100));
+        (self.minute, self.late, self.longest) = (Instant::now(), 0, None);
+        // Once for every time it gets slow.
+        let Some((waited, id)) = longest else { self.told = false; return };
+        if std::mem::replace(&mut self.told, true) { return; }
+        cx.update(|cx| with(cx, |t| t.log(format!("Drawing the windows is slow: {late} late drawings in a minute, the longest wait was {} ms ({id:?})", waited.as_millis()))));
+    }
 }
 fn command_all(cx: &mut App, command: impl Fn() -> Command) {
     let all: Vec<_> = cx.global::<Hub>().windows.values().map(|w| w.command.clone()).collect();
@@ -306,3 +386,6 @@ fn ui(action: UiAction, cx: &mut App) {
 }
 /// A shortcut was pressed while the game (or TCC) was in front.
 pub fn hotkey(cx: &mut App, key: HotKey) { with(cx, |t| t.event(Event::HotKey(key))); }
+
+#[cfg(test)]
+pub(crate) mod tests;

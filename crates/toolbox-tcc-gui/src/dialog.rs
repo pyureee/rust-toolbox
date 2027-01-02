@@ -1,5 +1,5 @@
 //! What every normal TCC window has in common (`TccWindow`): settings, dashboard, LFG list, menus, questions.
-use crate::{anim::Glide, autosize::auto_size, hub::{self, Command, Entry}, native::{self, Handle, Rect, Style}, theme, ui::*};
+use crate::{anim::Glide, autosize::auto_size, hub::{self, Command, Entry, Waiting}, native::{self, Handle, Rect, Style}, theme, ui::*};
 use gpui::{prelude::*, *};
 use std::{rc::Rc, time::Duration};
 use toolbox_tcc::{Tcc, WindowId};
@@ -44,6 +44,7 @@ pub struct Sheet<D: Dialog> {
     planned: bool,
     /// Counts showings, so a late hide does not close a window shown again.
     showing: u32,
+    waiting: Waiting,
 }
 pub(crate) fn open<D: Dialog>(id: WindowId, cx: &mut App) -> anyhow::Result<Option<Entry>> {
     let fixture = hub::is_fixture(cx);
@@ -53,6 +54,8 @@ pub(crate) fn open<D: Dialog>(id: WindowId, cx: &mut App) -> anyhow::Result<Opti
         titlebar: None, focus: false, show: false, kind: WindowKind::PopUp, is_resizable: false, is_minimizable: false,
         window_background: WindowBackgroundAppearance::Transparent, app_id: Some("tera.toolbox.tcc".into()), ..Default::default()
     };
+    let waiting = Waiting::default();
+    let waits = waiting.clone();
     let window = cx.open_window(options, |window, cx| {
         window.set_window_title(&format!("TCC {}", D::TITLE));
         let native = native::handle(window).filter(|_| !fixture);
@@ -60,23 +63,27 @@ pub(crate) fn open<D: Dialog>(id: WindowId, cx: &mut App) -> anyhow::Result<Opti
             native.no_system_frame();
             native.style(Style { topmost: true, no_focus: !D::FOCUS, click_through: false });
         }
-        cx.new(|cx| Sheet { dialog: D::new(id, window, cx), id, native, opacity: Glide::at(1.), placed: false, drawn: Rect::default(),
-            wanted: matches!(D::SIZE, Sizing::Resizable { .. }).then_some(first), planned: false, showing: 0 })
+        cx.new(|cx| {
+            cx.observe_self(|this: &mut Sheet<D>, _| this.waiting.begin()).detach();
+            Sheet { dialog: D::new(id, window, cx), id, native, opacity: Glide::at(1.), placed: false, drawn: Rect::default(),
+                wanted: matches!(D::SIZE, Sizing::Resizable { .. }).then_some(first), planned: false, showing: 0, waiting: waits }
+        })
     })?;
     let native = window.update(cx, |_, window, cx| {
         window.on_window_should_close(cx, move |_, cx| { cx.defer(move |cx| hub::hide(id, cx)); false });
         native::handle(window)
     })?.unwrap_or(Handle(0));
-    Ok(Some(Entry { handle: window.into(), native, mouse: None,
+    Ok(Some(Entry { handle: window.into(), native, mouse: None, waiting,
         command: Rc::new(move |command, cx| { let _ = window.update(cx, |sheet, window, cx| sheet.command(command, window, cx)); }) }))
 }
 impl<D: Dialog> Sheet<D> {
     fn command(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         match command {
             Command::Draw | Command::Reload => cx.notify(),
-            Command::Center | Command::MouseLeft => {}
+            Command::Center | Command::MouseHere { .. } | Command::MouseLeft => {}
             Command::Show => {
                 self.showing += 1;
+                self.waiting.restart();
                 self.opacity = Glide::at(1.);
                 self.dialog.shown(window, cx);
                 // To the mouse right away: a hidden window is not drawn, so it can't wait for that.
@@ -166,6 +173,7 @@ impl<D: Dialog> Sheet<D> {
 impl<D: Dialog> Render for Sheet<D> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let fixture = self.native.is_none();
+        self.waiting.end();
         window.set_rem_size(px(16.));
         let tcc = hub::shared(cx);
         let mut t = hub::lock(&tcc);

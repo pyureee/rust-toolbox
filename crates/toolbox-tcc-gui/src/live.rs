@@ -54,7 +54,7 @@ const DIALOGS: [WindowId; 21] = { use WindowId as W; [W::Dashboard, W::Settings,
 pub fn check(folder: PathBuf, icons: Option<PathBuf>, at: (i32, i32)) {
     std::fs::create_dir_all(&folder).unwrap();
     assets::set_icon_folder(icons);
-    native::quiet(at);
+    native::pretend(native::Mouse { at, shown: true, ..Default::default() });
     gpui_platform::application().with_assets(assets::TccAssets).run(move |cx| {
         pretend_game(at);
         // As in the toolbox, whose own window is always there: closing TCC's windows does not end the app.

@@ -1,4 +1,4 @@
-use toolbox_input::Binding;
+use toolbox_input::{Binding, ALT};
 use anyhow::{Context, Result};
 use indexmap::{IndexMap, IndexSet};
 use serde_json::Value;
@@ -170,6 +170,19 @@ impl Definition {
             self.repeat_as.insert(name.clone(), (target, interval));
         }
         repeaters.insert(name);
+    }
+    /// Every key that is listened to or pressed.
+    fn keys(&self) -> impl Iterator<Item = Binding> + '_ {
+        let pressed = self.hotkeys.values().chain(self.skills.values()).flatten().filter_map(|action| self.key_for(action).ok().flatten());
+        let held = self.bindings.values().chain(self.repeat_as.values().map(|(target, _)| target)).chain([&self.toggle]);
+        held.cloned().chain(pressed)
+    }
+    pub fn uses_mouse(&self) -> bool {
+        self.keys().any(|binding| binding.key.is_mouse())
+    }
+    /// Whether Alt is part of one of the player's keys.
+    pub fn uses_alt(&self) -> bool {
+        self.bindings.values().any(|binding| binding.modifiers & ALT != 0 || matches!(binding.key.code, 18 | 164 | 165))
     }
     pub fn key_for(&self, action: &Value) -> Result<Option<Binding>> {
         let key = if toolbox_plugin::settings::truthy(&action["skill"]) {

@@ -46,6 +46,14 @@ const NAME: &str = "Auto Boss Cards";
 const EXPECTED: u64 = u64::MAX;
 /// How often to look for bosses without a ready plan.
 const PREPARE_MS: u64 = 1000;
+/// Revived in the middle of a fight, the game takes a moment to say so. Changes wait for that.
+const REVIVE_MS: u64 = 3000;
+/// How long a boss may wait for its cards before the player is told why.
+const EXPLAIN_MS: u64 = 5000;
+/// When to ask for the player's cards again without an answer. Later each time.
+const SNAPSHOT_MS: u64 = 10_000;
+/// A change without an answer is checked and tried again this often.
+const RETRIES: u32 = 2;
 
 fn known_collection_name(id: Id) -> Option<&'static str> {
     match id {
@@ -193,6 +201,11 @@ struct Collection {
     active: Selected,
     preset: Id,
     level: Id,
+}
+impl Collection {
+    fn equipped(&self) -> Selected {
+        self.presets.get(&self.preset).cloned().unwrap_or_default()
+    }
 }
 #[derive(Clone, Copy)]
 enum Operation {
@@ -353,6 +366,14 @@ struct Actor {
     pending: Option<(Operation, u64)>,
     due: u64,
     last_snapshot: Option<u64>,
+    /// How often the cards were asked for since the last answer.
+    asked: u64,
+    /// Changes without an answer since the boss was chosen.
+    unanswered: u32,
+    /// The boss was chosen, but the player has to be alive first.
+    after_revive: bool,
+    /// The last thing the player was told about what is missing, to say it only once.
+    told: Option<&'static str>,
     next_config_read: u64,
 }
 
@@ -364,6 +385,7 @@ impl Actor {
         self.revision = self.revision.wrapping_add(1);
         self.plan = None;
         self.apply = false;
+        self.after_revive = false;
     }
     fn manual_change(&mut self) {
         self.cancel_selection();
@@ -374,7 +396,11 @@ impl Actor {
     fn select(&mut self, allow: bool) {
         self.cancel_selection();
         self.blocked = false;
-        self.apply = allow && self.target.is_some() && self.me.alive && !self.me.reviving;
+        self.unanswered = 0;
+        let wanted = allow && self.target.is_some();
+        let able = self.me.alive && !self.me.reviving;
+        self.apply = wanted && able;
+        self.after_revive = wanted && !able;
         self.due = (self.clock)().saturating_add(config::SETTLE_MS);
     }
     fn changing_zone(&mut self) {
@@ -395,14 +421,18 @@ impl Actor {
         self.select(false);
     }
     fn life(&mut self, alive: bool) {
+        let revived = alive && self.me.reviving;
         self.me.alive = alive;
-        if alive {
-            self.me.reviving = false;
+        self.me.reviving = !alive;
+        if revived && self.after_revive {
+            self.select(true);
+            self.due = self.due.saturating_add(REVIVE_MS);
         }
         if !alive {
-            self.me.reviving = true;
+            let wanted = self.apply || self.after_revive;
             self.forget_expected();
             self.cancel_selection();
+            self.after_revive = wanted && self.target.is_some();
             if self.pending.take().is_some() {
                 self.cards.cards_ready = false;
                 self.cards.combines_ready = false;
@@ -418,6 +448,16 @@ impl Actor {
                 .sqrt()
         })
     }
+    /// A boss bar is only for bosses. Others are in the client's list of bosses, often before they
+    /// can be attacked.
+    fn is_boss(&self, mob: &Mob) -> bool {
+        mob.gauge
+            || self
+                .lookup
+                .catalog
+                .as_ref()
+                .is_some_and(|catalog| catalog.bosses.contains(&(mob.zone, mob.template)))
+    }
     fn can_target(&self, mob: &Mob) -> bool {
         if self.lookup.catalog.is_none() {
             return false;
@@ -430,19 +470,49 @@ impl Actor {
         {
             return false;
         }
-        (mob.hostile || mob.gauge)
+        (mob.hostile || self.is_boss(mob))
             && (mob.gauge || self.distance(mob) <= config::DETECTION_RANGE as f64 * 100.)
+    }
+    /// The nearest boss, or else the nearest other big monster.
+    fn nearest(&self) -> Option<u64> {
+        self.mobs
+            .iter()
+            .filter(|&(&id, mob)| id != EXPECTED && self.can_target(mob))
+            .min_by(|(_, a), (_, b)| {
+                self.is_boss(b)
+                    .cmp(&self.is_boss(a))
+                    .then_with(|| self.distance(a).total_cmp(&self.distance(b)))
+            })
+            .map(|(&id, _)| id)
+    }
+    /// Chooses again when walking has brought the player to another boss. Nothing else tells,
+    /// because everything around may have been in sight all the time.
+    fn look_around(&mut self) {
+        if self.me.loading || !self.me.alive || self.me.combat || self.expected.is_some() {
+            return;
+        }
+        let Some(next) = self.nearest().filter(|&id| self.target != Some(id)) else {
+            return;
+        };
+        let closer = self.target.filter(|id| self.mobs.contains_key(id)).is_none_or(|id| {
+            let (old, new) = (&self.mobs[&id], &self.mobs[&next]);
+            // Much closer, so that two bosses at the same distance don't take turns. Of the same
+            // kind it would get the same cards.
+            !self.can_target(old)
+                || self.is_boss(new) != self.is_boss(old)
+                || self.kind(next) != self.kind(id)
+                    && self.distance(new) < self.distance(old) * 0.6
+        });
+        if closer {
+            self.choose_target(true);
+        }
     }
     fn choose_target(&mut self, allow: bool) {
         if self.me.loading {
             return;
         }
         let next = self
-            .mobs
-            .iter()
-            .filter(|&(&id, mob)| id != EXPECTED && self.can_target(mob))
-            .min_by(|(_, a), (_, b)| self.distance(a).total_cmp(&self.distance(b)))
-            .map(|(&id, _)| id)
+            .nearest()
             .or_else(|| {
                 let expected = self.mobs.get(&EXPECTED)?;
                 self.can_target(expected).then_some(EXPECTED)
@@ -545,6 +615,7 @@ impl Actor {
             return Ok(());
         }
         self.last_snapshot = Some(now);
+        self.asked += 1;
         packet::send(
             d,
             "C_REQUEST_OTHERS_CARD_DATA_WITH_GAMEID",
@@ -564,7 +635,8 @@ impl Actor {
             return;
         };
         if self.cards.cards_ready && stat.cards.is_none() {
-            stat.cards = self.cards.presets.get(&self.cards.preset).cloned();
+            // The game may leave out a preset without cards.
+            stat.cards = Some(self.cards.equipped());
         }
         if self.cards.cards_ready && self.cards.combines_ready && stat.collections.is_none() {
             if let Some(catalog) = &self.lookup.catalog {
@@ -603,18 +675,18 @@ impl Actor {
                     ..Default::default()
                 };
                 self.cards = Collection::default();
+                self.asked = 0;
+                self.told = None;
             }
             "S_SPAWN_ME" => {
-                let select = !self.me.reviving && self.me.alive;
                 self.me.loading = false;
                 self.me.loc = position(&e["loc"]);
                 self.life(e["alive"] != false);
-                self.me.reviving = !self.me.alive;
                 if !self.cards.cards_ready || !self.cards.combines_ready {
                     self.request_snapshots(d, true)?;
                 }
                 if self.target.is_none() {
-                    self.choose_target(select);
+                    self.choose_target(true);
                 }
             }
             "S_SKILL_LIST" if self.me.id != 0 => {
@@ -654,7 +726,11 @@ impl Actor {
                     self.expect_boss(boss);
                 }
             }
+            // Friendly creatures, and those that belong to a player.
+            "S_SPAWN_NPC" if e["villager"] == true || game_id(&e["owner"]) != 0 => {}
             "S_SPAWN_NPC" if game != 0 => {
+                // A boss that changes its shape is a new creature.
+                self.remove_mob(game_id(&e["replaceId"]));
                 self.gone.retain(|&id| id != game);
                 let prior = self.mobs.get(&game);
                 let ready = prior.is_some_and(|mob| self.can_target(mob));
@@ -692,7 +768,7 @@ impl Actor {
                     game
                 };
                 if game != 0 && !self.gone.contains(&game) {
-                    let before = self.mobs.get(&game).is_some_and(|mob| self.can_target(mob));
+                    let before = self.mobs.get(&game).is_some_and(|mob| mob.gauge);
                     self.mobs
                         .entry(game)
                         .or_insert_with(|| Mob {
@@ -705,6 +781,7 @@ impl Actor {
                         .gauge = true;
                     let mob = &self.mobs[&game];
                     self.lookup.note_boss(mob.zone, mob.template);
+                    // The one that is fought goes before others around it.
                     if !before && self.can_target(&self.mobs[&game]) {
                         self.choose_target(true);
                     }
@@ -810,11 +887,10 @@ impl Actor {
     fn next_operation(&self, plan: &Plan) -> Option<Operation> {
         if let Some(wanted_cards) = plan.cards.as_ref() {
             let preset = self.cards.preset;
-            let cards = self.cards.presets.get(&preset)?;
             if let Some((card, add)) = deck_step(
                 self.lookup.catalog.as_deref(),
                 self.cards.level,
-                cards,
+                &self.cards.equipped(),
                 wanted_cards,
             ) {
                 return Some(Operation::Equip { preset, card, add });
@@ -877,6 +953,64 @@ impl Actor {
         model.crit_rate = mode.crit_rate;
         Some(model)
     }
+    /// What is still missing to choose cards, as something the player can read.
+    fn missing(&self) -> Option<&'static str> {
+        if self.me.id == 0 || self.me.ranks.is_none() {
+            return Some(
+                "I was started after you logged in, so I don't know your skills yet. \
+                 Go back to the character list and log in again.",
+            );
+        }
+        let Some(catalog) = &self.lookup.catalog else {
+            return Some("Still reading the card list of the game.");
+        };
+        if !self.cards.cards_ready || !self.cards.combines_ready {
+            return Some("The game has not sent your cards yet. I keep asking.");
+        }
+        let Some(stats) = &self.me.stats else {
+            return Some(
+                "The game has not sent your stats yet. \
+                 Take off a piece of gear and put it back on, then it does.",
+            );
+        };
+        if !catalog.levels.contains_key(&self.cards.level) {
+            return Some("The game files don't know the level of your card book.");
+        }
+        match self.lookup.skills.get(&self.me.template) {
+            None => return Some("Still reading your skills from the game files."),
+            Some(skills) if skills.is_empty() => {
+                return Some(
+                    "Your skills could not be read from the game files. \
+                     Type /8 bcards refresh to try again.",
+                )
+            }
+            _ => {}
+        }
+        stats
+            .buffs
+            .iter()
+            .any(|id| catalog.ignored_procs.contains(id) && !catalog.abnormalities.contains_key(id))
+            .then_some("Waiting for a card bonus to run out, because I don't know what it does.")
+    }
+    /// Tells the player why a boss that is here gets no cards. Once for each reason.
+    fn explain(&mut self, d: &mut Dispatch, now: u64) -> Result<()> {
+        if !self.cfg.enabled
+            || self.me.loading
+            || self.blocked
+            || self.plan.is_some()
+            || self.computing.is_some()
+            || now < self.due.saturating_add(EXPLAIN_MS)
+            // Without the card list nothing is a target yet.
+            || !self.apply && !(self.lookup.catalog.is_none() && self.mobs.values().any(|mob| mob.gauge))
+        {
+            return Ok(());
+        }
+        let Some(text) = self.missing().filter(|&text| self.told != Some(text)) else {
+            return Ok(());
+        };
+        self.told = Some(text);
+        self.say(d, &format!("A boss is here, but I can't choose cards. {text}"))
+    }
     /// What a plan for this kind of boss would be made from, once everything is known.
     fn request(&self, npc: &Npc) -> Option<(Arc<Catalog>, Request)> {
         let catalog = self.lookup.catalog.clone()?;
@@ -886,7 +1020,7 @@ impl Actor {
             return None;
         }
         let limits = *catalog.levels.get(&self.cards.level)?;
-        let equipped = self.cards.presets.get(&self.cards.preset)?.clone();
+        let equipped = self.cards.equipped();
         let model = self.damage_model(&catalog, &mode, npc)?;
         let owned = self.cards.owned.clone();
         let manage_cards = self.cfg.change_deck && deck_known(&catalog, &owned, &equipped);
@@ -999,6 +1133,7 @@ impl Actor {
         Ok(())
     }
     fn use_plan(&mut self, d: &mut Dispatch, plan: Plan) -> Result<()> {
+        self.told = None;
         if self.apply {
             let message = self.plan_message(&plan);
             let tail = if self.me.combat {
@@ -1075,6 +1210,20 @@ impl Actor {
         }
         if !self.cards.combines_ready {
             flags.push("waiting for collection effects");
+        }
+        if self.me.ranks.is_none() {
+            flags.push("waiting for your skills, log in again");
+        }
+        if self.me.stats.is_none() {
+            flags.push("waiting for your stats");
+        }
+        if self.cfg.change_deck
+            && self.cards.cards_ready
+            && self.lookup.catalog.as_ref().is_some_and(|catalog| {
+                !deck_known(catalog, &self.cards.owned, &self.cards.equipped())
+            })
+        {
+            flags.push("your deck has a card that is not complete, so the deck stays as it is");
         }
         if self.me.loading {
             flags.push("loading");
@@ -1165,6 +1314,18 @@ impl Actor {
         if now >= self.next_config_read {
             self.next_config_read = now.saturating_add(250);
             self.sync_config();
+            self.look_around();
+            let ready = self.cards.cards_ready && self.cards.combines_ready;
+            if ready {
+                self.asked = 0;
+            } else if self.cfg.enabled
+                && self.me.alive
+                && self.last_snapshot.is_none_or(|last| {
+                    now.saturating_sub(last) >= SNAPSHOT_MS * self.asked.clamp(1, 6)
+                })
+            {
+                self.request_snapshots(d, true)?;
+            }
         }
         let template = (self.me.template != 0
             && self
@@ -1175,11 +1336,13 @@ impl Actor {
         let zone = self
             .mobs
             .values()
-            .find(|mob| (mob.hostile || mob.gauge) && !self.lookup.zones.contains_key(&mob.zone))
+            .find(|mob| {
+                (mob.hostile || self.is_boss(mob)) && !self.lookup.zones.contains_key(&mob.zone)
+            })
             .map(|mob| mob.zone);
         let had_catalog = self.lookup.catalog.is_some();
         let continent = (self.cfg.enabled && !self.me.loading).then_some(self.continent);
-        match self.lookup.poll(template, zone, continent) {
+        match self.lookup.poll(now, template, zone, continent) {
             Ok(true) => {
                 if !had_catalog {
                     if let Some(catalog) = &self.lookup.catalog {
@@ -1215,7 +1378,12 @@ impl Actor {
                     }
                     Err(error) if wanted => {
                         self.blocked = true;
-                        self.say(d, &format!("Selection paused. {error:#}"))?;
+                        self.say(
+                            d,
+                            &format!(
+                                "Could not choose cards for this boss. I try again at the next one. {error:#}"
+                            ),
+                        )?;
                     }
                     Err(_) if job.stop.load(Ordering::Relaxed) => self.prepared = 0,
                     // Trying the same again right away would fail the same way.
@@ -1234,6 +1402,13 @@ impl Actor {
         if let Some((op, deadline)) = self.pending {
             if now >= deadline {
                 self.pending = None;
+                self.unanswered += 1;
+                if self.unanswered <= RETRIES {
+                    // See what the game really did, and go on from there.
+                    self.cards.cards_ready = false;
+                    self.cards.combines_ready = false;
+                    return self.request_snapshots(d, true);
+                }
                 self.blocked = true;
                 self.say(
                     d,
@@ -1246,6 +1421,7 @@ impl Actor {
             }
             return Ok(());
         }
+        self.explain(d, now)?;
         self.send_next(d)
     }
     /// Sends the next change, one at a time. Also called as soon as the last one is confirmed.
@@ -1264,7 +1440,7 @@ impl Actor {
         if self.plan.is_none() {
             self.start_plan(d)?;
         }
-        if self.me.combat {
+        if self.me.combat || !self.cards.cards_ready || !self.cards.combines_ready {
             return Ok(());
         }
         let Some(plan) = self.plan.as_ref() else {
@@ -1285,6 +1461,24 @@ impl Actor {
     }
 }
 
+/// Who is playing, when the mod is switched on in the middle of it, and where.
+fn character(known: &Value, loading: bool) -> (Character, Id) {
+    let mut me = Character {
+        loading: true,
+        ..Default::default()
+    };
+    me.id = game_id(&known["gameId"]);
+    if me.id == 0 {
+        return (me, 0);
+    }
+    me.template = id(&known["templateId"]);
+    me.alive = known["alive"] != false;
+    me.reviving = !me.alive;
+    me.combat = known["status"] == 1;
+    me.loading = loading;
+    (me, id(&known["zone"]))
+}
+
 pub(crate) fn install(
     root: &Path,
     runtime: &mut Runtime,
@@ -1301,12 +1495,11 @@ pub(crate) fn install(
     wire::bind(dispatch)?;
     let settings = services.settings.get(ID)?;
     let cfg = Config::read(&settings.data_shared());
-    let me_id = Arc::new(AtomicU64::new(0));
+    let known = services.model.as_ref().map_or(Value::Null, |model| model.me.snapshot());
+    let (me, continent) = character(&known, services.game.is_loading());
+    let me_id = Arc::new(AtomicU64::new(me.id));
     let state = Arc::new(Mutex::new(Actor {
-        me: Character {
-            loading: true,
-            ..Default::default()
-        },
+        me,
         me_id: me_id.clone(),
         cards: Collection::default(),
         lookup: Lookup::new(client, owner, services.wake.clone())?,
@@ -1314,7 +1507,7 @@ pub(crate) fn install(
         gone: VecDeque::new(),
         target: None,
         expected: None,
-        continent: 0,
+        continent,
         root: root.to_path_buf(),
         settings,
         cfg,
@@ -1332,6 +1525,10 @@ pub(crate) fn install(
         pending: None,
         due: 0,
         last_snapshot: None,
+        asked: 0,
+        unanswered: 0,
+        after_revive: false,
+        told: None,
         next_config_read: 0,
     }));
     let hooks = HookOptions {
@@ -1549,6 +1746,7 @@ pub(crate) fn install(
             Some("mresist") => actor.handle_mresist(d, &args[1..])?,
             Some("refresh") => {
                 actor.lookup.retry();
+                actor.told = None;
                 actor.plans.clear();
                 actor.select(true);
                 actor.cards.cards_ready = false;

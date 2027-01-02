@@ -1,6 +1,6 @@
 //! What every game overlay has in common (`TccWidget`): its place, the buttons next to it, dimming,
 //! hiding, dragging and letting the mouse through.
-use crate::{anim::Glide, autosize::auto_size, hub::{self, Command, Entry, Hub}, native::{self, Handle, Rect, Style}, theme, ui::*};
+use crate::{anim::Glide, autosize::auto_size, hub::{self, Command, Entry, Hub, Waiting}, native::{self, Handle, Rect, Style}, theme, ui::*};
 use gpui::{prelude::*, *};
 use std::{cell::RefCell, rc::Rc, time::{Duration, Instant}};
 use toolbox_tcc::{flight, visibility, ButtonsPosition, ClickThruMode, FlowDirection, Tcc, WindowId};
@@ -10,6 +10,8 @@ use toolbox_tcc::{flight, visibility, ButtonsPosition, ClickThruMode, FlowDirect
 pub struct Buttons { pub any: bool, pub hide: bool, pub auto_dim: bool, pub close: bool }
 impl Buttons { pub const ALL: Self = Self { any: true, hide: true, auto_dim: true, close: true }; pub const NONE: Self = Self { any: false, ..Self::ALL }; }
 
+/// How long the buttons stay after the mouse left.
+const LINGER: Duration = Duration::from_secs(2);
 /// The smallest size of a chat window, the only kind the player can resize.
 const SMALLEST: (f64, f64) = (350., 84.);
 /// What one overlay shows. Everything around it is done by [`Frame`].
@@ -50,15 +52,19 @@ pub struct Frame<W: Widget> {
     opacity: Glide,
     buttons: Glide,
     boundary: Glide,
+    /// The mouse is over the window and in use, as the hub last said.
     mouse_inside: bool,
     left_at: Option<Instant>,
     dragging: bool,
     placed: bool,
+    /// What Windows was last asked for; it follows a little later.
+    showing: bool,
     drawn: Rect,
     solid: Solid,
     /// A draw is already planned.
     planned: bool,
     boundaries_shown: bool,
+    waiting: Waiting,
 }
 pub(crate) fn open<W: Widget>(id: WindowId, cx: &mut App) -> anyhow::Result<Option<Entry>> {
     let fixture = hub::is_fixture(cx);
@@ -69,6 +75,8 @@ pub(crate) fn open<W: Widget>(id: WindowId, cx: &mut App) -> anyhow::Result<Opti
     };
     let solid = Solid::default();
     let parts = solid.clone();
+    let waiting = Waiting::default();
+    let waits = waiting.clone();
     let window = cx.open_window(options, |window, cx| {
         window.set_window_title(&format!("TCC {}", W::TITLE));
         let native = native::handle(window).filter(|_| !fixture);
@@ -76,9 +84,12 @@ pub(crate) fn open<W: Widget>(id: WindowId, cx: &mut App) -> anyhow::Result<Opti
             native.no_system_frame();
             native.style(Style { topmost: true, no_focus: true, click_through: true });
         }
-        cx.new(|cx| Frame {
-            widget: W::new(id, cx), id, native, opacity: Glide::at(if fixture { 1. } else { 0. }), buttons: Glide::at(0.), boundary: Glide::at(0.),
-            mouse_inside: false, left_at: None, dragging: false, placed: false, drawn: Rect::default(), solid, planned: false, boundaries_shown: false,
+        cx.new(|cx| {
+            cx.observe_self(|this: &mut Frame<W>, _| this.waiting.begin()).detach();
+            Frame {
+                widget: W::new(id, cx), id, native, opacity: Glide::at(if fixture { 1. } else { 0. }), buttons: Glide::at(0.), boundary: Glide::at(0.),
+                mouse_inside: false, left_at: None, dragging: false, placed: false, showing: false, drawn: Rect::default(), solid, planned: false, boundaries_shown: false, waiting: waits,
+            }
         })
     })?;
     let native = window.update(cx, |_, window, _| native::handle(window))?.unwrap_or(Handle(0));
@@ -94,6 +105,7 @@ pub(crate) fn open<W: Widget>(id: WindowId, cx: &mut App) -> anyhow::Result<Opti
             let place = point(px((x - rect.x) as f32 / scale), px((y - rect.y) as f32 / scale));
             parts.borrow().iter().any(|part| part.contains(&place))
         })),
+        waiting,
     }))
 }
 /// A move to nowhere ends everything that shows while the mouse is over it.
@@ -127,7 +139,7 @@ impl<W: Widget> Frame<W> {
         match command {
             Command::Draw => { self.refresh(cx); cx.notify(); }
             Command::Show | Command::Hide => {}
-            Command::Reload => self.place_again(window, cx),
+            Command::Reload => self.place_again(cx),
             Command::Center => {
                 let (screen, id) = (hub::screen(cx), self.id);
                 let (w, h) = (self.drawn.w as f64, self.drawn.h as f64);
@@ -135,32 +147,40 @@ impl<W: Widget> Frame<W> {
                     let place = &mut base.place_mut(class).position;
                     (place.x, place.y) = ((1. - w / screen.w as f64) / 2., (1. - h / screen.h as f64) / 2.);
                 }));
-                self.place_again(window, cx);
+                self.place_again(cx);
             }
-            Command::MouseLeft => if !self.dragging {
+            Command::MouseHere { used } => self.hovered(used, cx),
+            Command::MouseLeft => {
+                self.hovered(false, cx);
                 // Once this update is over: the listeners need the frame.
                 cx.defer_in(window, |_, window, cx| window.defer(cx, mouse_left));
             }
             Command::Close => { hub::forget(self.id, cx); window.remove_window(); }
         }
     }
-    /// Bring opacity in line with the state; show or hide the real window.
+    /// Bring opacity, buttons and boundary in line with what is true now; show or hide the real window.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let Some(native) = self.native else { return };
         let tcc = hub::shared(cx);
-        let (wanted, boundaries) = {
+        let (wanted, boundaries, no_handles) = {
             let t = hub::lock(&tcc);
-            (if self.widget.hidden(&t) && !t.visibility.show_boundaries { 0. } else { wanted_opacity(&t, self.id) }, t.visibility.show_boundaries)
+            (if self.widget.hidden(&t) && !t.visibility.show_boundaries { 0. } else { wanted_opacity(&t, self.id) }, t.visibility.show_boundaries, t.settings.hide_handles)
         };
         self.opacity.go(wanted, 100);
-        if boundaries != self.boundaries_shown {
-            self.boundaries_shown = boundaries;
-            let (to, ms) = if boundaries { (1., 150) } else { (0., 1000) };
-            self.boundary.go(to, ms);
-            self.buttons.go(to, ms);
+        self.boundaries_shown = boundaries;
+        let near = self.mouse_inside || self.left_at.is_some_and(|at| at.elapsed() < LINGER);
+        for (part, on) in [(&mut self.buttons, near && !no_handles), (&mut self.boundary, self.dragging)] {
+            let (to, ms) = if on || boundaries { (1., 150) } else { (0., 1000) };
+            part.go(to, ms);
         }
-        if wanted > 0. && self.placed && !native.is_visible() { native.show(true, false); native.raise(true); }
-        if wanted == 0. && !self.opacity.running() && native.is_visible() { native.show(false, false); }
+        let visible = native.is_visible();
+        if wanted > 0. && self.placed && !(visible && self.showing) {
+            self.showing = true;
+            self.waiting.restart();
+            native.show(true, false);
+            native.raise(true);
+        }
+        if wanted == 0. && !self.opacity.running() && (visible || self.showing) { self.showing = false; native.show(false, false); }
     }
     /// Draw again after `ms`, once.
     fn plan(&mut self, ms: u64, cx: &mut Context<Self>) {
@@ -171,8 +191,8 @@ impl<W: Widget> Frame<W> {
         }).detach();
     }
     /// Go to the saved place now: a hidden window is not drawn, so it can't wait for that.
-    fn place_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.placed { self.put(self.drawn.w, self.drawn.h, window, cx); }
+    fn place_again(&mut self, cx: &mut Context<Self>) {
+        if self.placed { self.put(self.drawn.w, self.drawn.h, cx); }
         cx.notify();
     }
     /// Take the size of the content and stay on the screen (`CheckBounds`).
@@ -186,10 +206,10 @@ impl<W: Widget> Frame<W> {
             self.placed = true;
             return cx.defer_in(window, move |_, window, _| window.resize(natural));
         }
-        self.put(w, h, window, cx);
+        self.put(w, h, cx);
     }
     /// Move the window to its place on the game's screen.
-    fn put(&mut self, w: i32, h: i32, window: &mut Window, cx: &mut Context<Self>) {
+    fn put(&mut self, w: i32, h: i32, cx: &mut Context<Self>) {
         let Some(native) = self.native else { return };
         let (screen, id) = (hub::screen(cx), self.id);
         let tcc = hub::shared(cx);
@@ -207,24 +227,37 @@ impl<W: Widget> Frame<W> {
         }
         self.drawn = rect;
         native.place(rect, cx);
-        if !std::mem::replace(&mut self.placed, true) { cx.defer_in(window, |this, _, cx| this.refresh(cx)); }
+        if std::mem::replace(&mut self.placed, true) { return; }
+        let this = cx.weak_entity();
+        cx.defer(move |cx| { let _ = this.update(cx, |this, cx| this.refresh(cx)); });
     }
     pub fn start_drag(&mut self, cx: &mut Context<Self>) {
         let Some(native) = self.native.filter(|_| W::MOVABLE) else { return };
-        self.dragging = true;
-        self.boundary.go(1., 150);
+        let watched = std::mem::replace(&mut self.dragging, true);
         native.start_drag();
+        self.refresh(cx);
         cx.notify();
+        if watched { return; }
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(80)).await;
-            while native.is_moving() || native::left_button_down() { cx.background_executor().timer(Duration::from_millis(40)).await; }
+            // How often in a row the button was up: once may be a moment before Windows starts.
+            let (mut moved, mut up) = (false, 0);
+            loop {
+                cx.background_executor().timer(Duration::from_millis(40)).await;
+                let moving = native.is_moving();
+                moved |= moving;
+                up = if native::left_button_down() { 0 } else { up + 1 };
+                // Afterwards the button may be down again for the game: that is not this drag any more.
+                if !moving && (moved || up > 1) { break; }
+                // Windows missed that it was let go, and would keep the window on the mouse.
+                if moving && up > 3 { native.stop_drag(); }
+            }
             let _ = this.update(cx, |this, cx| this.dropped(cx));
         }).detach();
     }
     /// The window was let go: remember where, and put the buttons on the side with more room.
     fn dropped(&mut self, cx: &mut Context<Self>) {
         self.dragging = false;
-        if !self.boundaries_shown { self.boundary.go(0., 1000); }
+        self.refresh(cx);
         let (Some(rect), screen, id) = (self.native.and_then(Handle::rect), hub::screen(cx), self.id) else { return };
         let middle = rect.y + rect.h / 2 - screen.y;
         hub::with(cx, |t| {
@@ -239,7 +272,8 @@ impl<W: Widget> Frame<W> {
                 }
             });
         });
-        self.placed = false;
+        // Now, not with the next drawing: the window may be hidden by then, and hidden ones are not drawn.
+        self.put(self.drawn.w, self.drawn.h, cx);
         cx.notify();
     }
     /// Change the size with the mouse until the button is let go.
@@ -259,16 +293,18 @@ impl<W: Widget> Frame<W> {
             }).is_err() { break; }
         }).detach();
     }
+    /// The buttons show while the mouse is here, and a little longer.
     fn hovered(&mut self, inside: bool, cx: &mut Context<Self>) {
-        // Until the mouse first moves over a window, GPUI takes the corner for its place.
-        let (x, y) = native::cursor();
-        let inside = inside && self.native.and_then(Handle::rect).is_none_or(|rect| rect.contains(x, y));
-        if !inside && !self.mouse_inside { return; }
-        self.mouse_inside = inside;
-        let tcc = hub::shared(cx);
-        let hidden = hub::lock(&tcc).settings.hide_handles;
-        if inside { if !hidden { self.buttons.go(1., 150); } } else { self.left_at = Some(Instant::now()); }
+        if std::mem::replace(&mut self.mouse_inside, inside) == inside { return; }
+        self.left_at = (!inside).then(Instant::now);
+        self.refresh(cx);
         cx.notify();
+        if inside { return; }
+        // Not with a drawing: a hidden window would come back with its buttons.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(LINGER + Duration::from_millis(20)).await;
+            let _ = this.update(cx, |this, cx| { this.refresh(cx); cx.notify(); });
+        }).detach();
     }
     fn button_row(&self, t: &Tcc, cx: &mut Context<Self>) -> Div {
         let (id, base) = (self.id, t.window(self.id).cloned().unwrap_or_default());
@@ -296,10 +332,9 @@ fn keep_on_screen(rect: Rect) -> Rect {
 impl<W: Widget> Render for Frame<W> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let fixture = self.native.is_none();
-        if self.left_at.is_some_and(|at| at.elapsed() >= Duration::from_secs(2)) {
-            self.left_at = None;
-            if !self.mouse_inside && !self.boundaries_shown { self.buttons.go(0., 1000); }
-        }
+        self.waiting.end();
+        // The parts that take the mouse may change with this.
+        cx.global_mut::<Hub>().mouse_dirty = true;
         let tcc = hub::shared(cx);
         let mut t = hub::lock(&tcc);
         if !fixture { t.now = t.now.max(hub::clock()); }
@@ -307,6 +342,8 @@ impl<W: Widget> Render for Frame<W> {
         window.set_rem_size(px(16. * if base.scale > 0. { base.scale as f32 } else { 1. }));
         self.solid.borrow_mut().clear();
         SOLID.set(Some(self.solid.clone()));
+        #[cfg(test)]
+        hub::tests::drawn(self.id, self.buttons.value().max(self.boundary.value()));
         let content = self.widget.render(&mut t, window, cx);
         let above = base.place(t.my_class()).buttons == ButtonsPosition::Above;
         let shown = if fixture { 0. } else { self.buttons.value() };
@@ -317,7 +354,7 @@ impl<W: Widget> Render for Frame<W> {
         drop(t);
         if !fixture {
             let moving = self.opacity.running() || self.buttons.running() || self.boundary.running();
-            let next = if moving { Some(16) } else { animating.or(self.left_at.map(|_| 200)) };
+            let next = if moving { Some(16) } else { animating };
             // Faded out but still there: one more look, or an invisible window would keep taking clicks.
             let leaving = !moving && self.opacity.value() == 0. && self.native.is_some_and(Handle::is_visible);
             if leaving { self.plan(16, cx); }
@@ -336,7 +373,8 @@ impl<W: Widget> Render for Frame<W> {
                 .child(div().absolute().right_0().bottom_0().size(px(10.)).cursor_nwse_resize().on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| { cx.stop_propagation(); this.start_resize(true, true, window, cx) }))));
         let whole = div().id("frame").col().map(|s| if at_end { s.items_end() } else { s.items_start() }).font_family(FONT).text_color(theme::WHITE)
             .opacity(if self.dragging { 0.7 } else { 1. }).children(above_row).child(div().opacity(self.opacity.value()).child(body)).children(below_row)
-            .on_hover(cx.listener(|this, inside: &bool, _, cx| this.hovered(*inside, cx)))
+            // GPUI says so, the hub finds out whether it's true.
+            .on_hover(cx.listener(|this, inside: &bool, _, cx| if *inside { cx.global_mut::<Hub>().hovered.insert(this.id); }))
             .when(W::MOVABLE && !W::BUTTONS.any, |s| s.on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.start_drag(cx))));
         let view = cx.weak_entity();
         // A picture gets a game-like colour behind it, to judge see-through parts.

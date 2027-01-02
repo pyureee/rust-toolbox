@@ -27,6 +27,12 @@ pub struct Key {
     pub scan: u16,
     pub extended: bool,
 }
+impl Key {
+    /// A button or the wheel of the mouse.
+    pub fn is_mouse(&self) -> bool {
+        matches!(self.code, 1 | 2 | 4..=6 | 256..=259)
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Binding {
     pub key: Key,
@@ -54,6 +60,15 @@ pub struct Stroke {
     pub key: Key,
     pub down: bool,
 }
+/// Which keys wait for the mouse pointer of the game. Mouse buttons always do.
+#[derive(Clone)]
+pub enum PointerKeys {
+    /// None, so that someone who tries a repeated key in the chat box sees it repeat.
+    Never,
+    /// All, but not while the chat box is open, and not while Alt is held if that belongs to the
+    /// player's keys: both bring the pointer too.
+    Unless { chat: Arc<AtomicBool>, alt_is_used: bool },
+}
 pub trait Session: Send + Sync {
     fn poll(&self) -> Vec<Event>;
     /// Physical event time on the same wall clock as the PR packet log.
@@ -67,6 +82,9 @@ pub trait Session: Send + Sync {
     /// Observe this control key at the Windows level even when the game (or
     /// one of its text-input windows) is not the foreground process.
     fn set_global_control(&self, _binding: Binding) {}
+    /// From now on presses wait while the game shows its mouse pointer: its windows can keep
+    /// what was under the pointer lit when a press comes as it moves away.
+    fn wait_for_pointer(&self, _keys: PointerKeys) {}
     /// Install a hook-side chat observer, if supported by this backend.
     fn observe_chat(&self, _chat: Arc<ChatBox>) -> bool {
         false
@@ -148,6 +166,10 @@ mod control_tests {
 }
 pub trait Factory: Send + Sync {
     fn open(&self, pid: u32, wake: WakeSlot) -> Result<Arc<dyn Session>>;
+    /// For someone who needs no mouse button: then the mouse is not watched at all.
+    fn open_keyboard(&self, pid: u32, wake: WakeSlot) -> Result<Arc<dyn Session>> {
+        self.open(pid, wake)
+    }
 }
 static INSTEAD: LazyLock<Mutex<HashMap<usize, (Weak<Slot>, Arc<dyn Factory>)>>> = LazyLock::new(Default::default);
 /// Tests give a connection a keyboard that isn't real. A connection is known by its `wake`.
@@ -167,13 +189,17 @@ impl Factory for NativeFactory {
     fn open(&self, pid: u32, wake: WakeSlot) -> Result<Arc<dyn Session>> {
         #[cfg(windows)]
         {
-            windows::open(pid, wake)
+            windows::open(pid, wake, true)
         }
         #[cfg(not(windows))]
         {
             let _ = (pid, wake);
             anyhow::bail!("Native input requires Windows")
         }
+    }
+    #[cfg(windows)]
+    fn open_keyboard(&self, pid: u32, wake: WakeSlot) -> Result<Arc<dyn Session>> {
+        windows::open(pid, wake, false)
     }
 }
 impl Binding {

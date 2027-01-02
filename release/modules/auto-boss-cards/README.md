@@ -16,13 +16,27 @@ The cards in your deck stay as they are, unless you turn on **Also change my dec
 - It counts normal hits and critical hits, with the usual critical hit rate of your class.
 - A bonus that is only up some of the time counts for the time it is up.
 - Healers get the most magic defense first.
+- Having many cards is no problem. Choosing takes a moment at most.
 
 ## When it changes
 
+- Bosses come first. Other big monsters only count when no boss is near. The one with the boss bar is always the right one.
+- When you walk from one boss to another, it changes for the one you are close to.
 - In a dungeon it works out the bosses ahead of time, so the change starts soon after a boss appears.
 - In Exalted Dreadspire it gets ready for the next boss as soon as that boss is announced.
 - It never changes anything in combat. It waits until the fight is over.
+- If you die, it changes a few seconds after you are back, so the next try has the right cards.
 - If you change cards yourself, it leaves them alone until the next boss.
+
+## When nothing happens
+
+If a boss is there and it can't choose cards, it tells you why in chat. These are the most common reasons:
+
+- **I was started after you logged in.** The game only sends your skills when you log in. Go back to the character list and log in again.
+- **The game has not sent your cards yet.** It keeps asking by itself. You can also type `/8 bcards refresh`.
+- **Your deck has a card that is not complete.** Then it only changes the card bonuses. Take that card out, and it can change your deck again.
+
+`/8 bcards refresh` shows what it is waiting for.
 
 ## Commands
 
