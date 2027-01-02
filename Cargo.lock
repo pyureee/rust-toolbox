@@ -5683,7 +5683,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-core"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -6189,7 +6189,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-mod-ping-remover-legacy"
-version = "1.0.9"
+version = "1.0.10"
 dependencies = [
  "aes",
  "anyhow",
@@ -6524,7 +6524,7 @@ dependencies = [
 
 [[package]]
 name = "toolbox-native-gui"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "anyhow",
  "async-channel",
